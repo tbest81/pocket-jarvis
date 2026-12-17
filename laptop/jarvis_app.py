@@ -54,7 +54,7 @@ SPEAK_LOCAL = False
 YES_NO_RE = re.compile(r"(?:yes|yeah|yep|sure|do it|go ahead|confirm|no|nope|cancel|evet|tamam|olur|yap|hayır|hayir|iptal)"
                        r"(?:,? (?:please|sir|jarvis))?", re.I)
 SHORT_CMD_RE = re.compile(r"(?:pause|stop|resume|continue|next|skip|previous|louder|quieter|"
-                          r"volume (?:up|down|\d{1,3}(?: ?(?:%|percent))?)|close (?:the )?doc\w*|"
+                          r"volume (?:up|down|\d{1,3}(?: ?(?:%|percent))?)|close (?:the )?doc\w*|wake up(?: jarvis)?|"
                           r"durdur|duraklat|dur|devam(?: et)?|sonraki(?: şarkı)?|geç|önceki|sesi? (?:aç|kıs|\d{1,3}))",
                           re.I)
 CLOSE_DOC_RE = re.compile(r"^\W*(?:please\s+)?(?:close|clear|forget|end|drop)\W+(?:the\s+|that\s+|this\s+)?"

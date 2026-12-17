@@ -94,3 +94,10 @@ def test_server_address_comes_from_laptop_env(tmp_path, monkeypatch):
     (tmp_path / "jarvis-data" / "laptop.env").write_text("OTHER=1\nJARVIS_SERVER=root@203.0.113.10\n")
     m = load(os.path.join(APP, "jarvis_app.py"), "app_env")
     assert m.SERVER == "root@203.0.113.10"
+
+
+def test_follow_up_accepts_wake_up_but_not_chatter():
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_follow")
+    ok = lambda t: bool(m.SHORT_CMD_RE.fullmatch(t.strip(" .,!?")))
+    assert ok("Wake up.") and ok("wake up jarvis") and ok("pause") and ok("sesi kıs")
+    assert not ok("wake up early tomorrow") and not ok("I need to wake up") and not ok("what's up")
