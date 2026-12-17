@@ -29,7 +29,7 @@ STATE = {"ui": "thinking", "level": 0.0, "listening": True, "follow": False, "fo
 
 
 def log(*a):
-    print(time.strftime("%H:%M:%S"), *a, flush=True)
+    print(time.strftime("%m-%d %H:%M:%S"), *a, flush=True)     # with the date: voice.log spans many days
 
 
 BOT_URL = "http://127.0.0.1:8765"
