@@ -1,0 +1,236 @@
+"""Offline tests for the brain and the model layer: a fake Gemini that misbehaves on purpose.
+Run: python3 -m pytest -q tests"""
+import os
+import sys
+import tempfile
+import threading
+import time
+import types as pytypes
+
+os.environ["JARVIS_DATA"] = tempfile.mkdtemp()
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from google.genai import types  # noqa: E402
+
+from jarvis import brain, config, llm, registry, storage  # noqa: E402
+
+registry.load(["reminders", "weather"])
+
+from jarvis.skills import weather  # noqa: E402
+
+
+def _no_network(url):
+    raise OSError("offline test")
+
+
+weather._get = _no_network            # tests never touch the internet
+
+
+class Resp:
+    """What the fake model says. calls=[(tool, args)]: it first asks for those tools, then says text."""
+
+    def __init__(self, text, calls=(), delay=0.0):
+        self.text_value, self.calls, self.delay = text, list(calls), delay
+
+
+def _text_response(text):
+    return pytypes.SimpleNamespace(text=text, function_calls=None, candidates=[])
+
+
+def _call_response(calls):
+    parts = [types.Part.from_function_call(name=n, args=a) for n, a in calls]
+    return pytypes.SimpleNamespace(        # newer Gemini versions give each call an id that must be echoed back
+        text=None, function_calls=[pytypes.SimpleNamespace(name=n, args=a, id="call-%d" % i)
+                                   for i, (n, a) in enumerate(calls)],
+        candidates=[pytypes.SimpleNamespace(content=types.Content(role="model", parts=parts))])
+
+
+class FakeModels:
+    """Each script item answers one fresh question. A tool-using item answers twice: the call, then the text
+    (recognised because the request then ends with the tool results)."""
+    followups = {}
+
+    def __init__(self):
+        self.script, self.seen, self.lock = [], [], threading.Lock()
+
+    def generate_content(self, model, contents, config=None):
+        with self.lock:
+            self.seen.append(model)
+            last = contents[-1] if isinstance(contents, list) and contents else None
+            parts = getattr(last, "parts", None) or []
+            if any(getattr(p, "function_response", None) for p in parts):
+                name = parts[0].function_response.name
+                return _text_response("after %s: %s" % (name, FakeModels.followups.pop(name, "done, sir.")))
+            step = self.script.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        time.sleep(step.delay)
+        if step.calls:
+            for n, _ in step.calls:
+                FakeModels.followups[n] = step.text_value
+            return _call_response(step.calls)
+        return _text_response(step.text_value)
+
+
+fake = FakeModels()
+
+
+def run(text, script, **kw):
+    llm._client = pytypes.SimpleNamespace(models=fake)
+    fake.script[:] = script
+    fake.seen.clear()
+    FakeModels.followups = {}
+    brain._strong_rest_until[0] = 0
+    return brain.ask(text, store=False, **kw)
+
+
+def test_command_needs_no_model():
+    assert "Nothing saved" in run("memory?", [])
+    assert fake.seen == []
+
+
+def test_tools_really_run_and_answer_comes_back():
+    r = run("remind me tomorrow at 10:00 to study",
+            [Resp("Reminder set, sir.", [("set_reminder", {"when": "2099-01-01T10:00", "text": "study"})])])
+    assert r == "after set_reminder: Reminder set, sir."
+    assert [i["text"] for i in storage.load("reminders.json", [])][-1] == "study"
+
+
+def test_fake_action_is_retried_then_accepted():
+    r = run("remind me at 10 to study", [Resp("Your reminder is set for 10:00, sir."),
+                                          Resp("Reminder set.", [("set_reminder", {"when": "2099-01-02T10:00", "text": "x"})])])
+    assert r == "after set_reminder: Reminder set."
+
+
+def test_fake_action_twice_gives_honest_failure():
+    r = run("remind me at 10 to study", [Resp("Your reminder is set, sir."), Resp("All set, your reminder is active.")])
+    assert r == brain.HONEST_FAIL
+
+
+def test_honest_refusal_is_not_a_claim():
+    assert run("remind me yesterday", [Resp("I could not set that reminder, sir; the time is in the past.")]).startswith("I could not")
+
+
+def test_live_question_without_tool_is_retried():
+    r = run("what's the weather today?", [Resp("It is sunny, sir."), Resp("Overcast, 7 C, sir.", [("get_weather", {})])])
+    assert r.endswith("Overcast, 7 C, sir.")
+
+
+def test_innocent_question_matching_live_pattern_is_answered():
+    r = run("what's the weather like in songs about Paris?", [Resp("Rainy, poetically, sir."), Resp("Usually rainy, sir.")])
+    assert r == "Usually rainy, sir."
+
+
+def test_busy_models_fall_through_the_chain():
+    r = run("hello", [RuntimeError("503 UNAVAILABLE"), Resp("Good evening, sir.")])
+    assert r == "Good evening, sir." and fake.seen == config.FAST_MODELS[:2]
+
+
+def test_everything_busy_is_reported_honestly():
+    r = run("hello", [RuntimeError("503 UNAVAILABLE"), RuntimeError("429 RESOURCE_EXHAUSTED"),
+                      RuntimeError("503 UNAVAILABLE")])
+    assert r == brain.BRAIN_DOWN
+
+
+def test_bad_request_is_never_retried_without_tools():
+    r = run("hello", [RuntimeError("400 INVALID_ARGUMENT: Duplicate function declaration")])
+    assert "broken" in r and len(fake.seen) == 1
+
+
+def test_slow_model_is_raced_and_the_fast_one_wins():
+    llm.HEDGE_AFTER = 0.5
+    try:
+        t0 = time.time()
+        r = run("hello", [Resp("slow answer", delay=3.0), Resp("quick answer")])
+        assert r == "quick answer" and time.time() - t0 < 2.0
+    finally:
+        llm.HEDGE_AFTER = 2.5
+
+
+def test_racing_never_runs_a_tool_twice():
+    llm.HEDGE_AFTER = 0.3
+    try:
+        before = len(storage.load("reminders.json", []))
+        r = run("remind me at 9 to call mum", [
+            Resp("Set.", [("set_reminder", {"when": "2099-03-01T09:00", "text": "call mum"})], delay=1.5),
+            Resp("Set.", [("set_reminder", {"when": "2099-03-01T09:00", "text": "call mum"})])])
+        time.sleep(1.6)                                    # let the slow loser finish too
+        new = storage.load("reminders.json", [])[before:]
+        assert r.endswith("Set.") and [i["text"] for i in new] == ["call mum"]
+    finally:
+        llm.HEDGE_AFTER = 2.5
+
+
+def test_stalled_strong_models_are_overtaken_and_rest():
+    llm.HEDGE_AFTER = 0.3
+    try:
+        t0 = time.time()
+        config.DEEP_HEDGE = 0.3
+        script = [Resp("slow strong %d" % i, delay=3.0) for i in range(2)]
+        r = run("what strategy should I use for my crypto budget?", script + [Resp("Keep it small and steady, sir.")])
+        assert r == "Keep it small and steady, sir." and time.time() - t0 < 1.5
+        assert brain._strong_rest_until[0] > time.time()
+    finally:
+        llm.HEDGE_AFTER = 2.5
+        config.DEEP_HEDGE = 4.0
+    time.sleep(3.1)                                        # let the slow strong requests finish
+    fake.script[:] = [Resp("fast again")]
+    fake.seen.clear()
+    assert brain.ask("what strategy now?", store=False) == "fast again"
+    assert fake.seen == [config.FAST_MODELS[0]]              # strong chain skipped while resting
+
+
+def test_duplicate_tool_names_stop_startup():
+    def get_weather(city: str) -> str:
+        return ""
+    try:
+        registry.check_unique(list(registry.TOOLS) + [get_weather])
+        assert False, "duplicate not detected"
+    except RuntimeError as e:
+        assert "duplicate tool name" in str(e)
+
+
+def test_unknown_tool_does_not_crash():
+    r = run("hello", [Resp("Done.", [("delete_everything", {})])])
+    assert r.endswith("Done.")
+
+
+def test_wrong_tool_arguments_do_not_crash():
+    r = run("weather?", [Resp("Sorry, sir.", [("get_weather", {"town": "Paris"})])])
+    assert r.endswith("Sorry, sir.")
+
+
+def test_history_is_saved_for_normal_messages():
+    llm._client = pytypes.SimpleNamespace(models=fake)
+    fake.script[:] = [Resp("Hi, sir.")]
+    brain._strong_rest_until[0] = 0
+    brain.ask("hi there", store=True)
+    assert brain._history()[-2:] == [["user", "hi there"], ["model", "Hi, sir."]]
+
+
+def test_briefing_allows_many_tool_calls():
+    import inspect
+    from jarvis.skills import briefing
+    assert "max_calls=25" in inspect.getsource(briefing._brief)
+
+
+def test_tool_result_part_works_with_and_without_call_ids():
+    for call_id in ("abc", None):
+        part = llm._tool_result_part(pytypes.SimpleNamespace(name="get_weather", id=call_id), "8 C")
+        assert part.function_response.name == "get_weather"
+        assert part.function_response.response == {"result": "8 C"}
+
+
+def test_tool_result_part_on_old_library_without_ids():
+    real = llm.types.FunctionResponse
+
+    def old_style(**kw):                         # like the server's older google-genai: no 'id' field
+        if "id" in kw:
+            raise TypeError("unexpected keyword argument 'id'")
+        return real(**kw)
+    llm.types.FunctionResponse = old_style
+    try:
+        part = llm._tool_result_part(pytypes.SimpleNamespace(name="get_weather", id="abc"), "8 C")
+        assert part.function_response.name == "get_weather"
+    finally:
+        llm.types.FunctionResponse = real

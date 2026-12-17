@@ -1,0 +1,96 @@
+"""Morning briefing on WhatsApp, and nightly learning of lasting facts from the day's chats."""
+import datetime
+import json
+import os
+import threading
+import time
+
+from .. import config, llm, memory, prompt, registry, storage
+from ..log import log
+
+MORNING = os.environ.get("MORNING_TIME", "08:30")
+LEARN = os.environ.get("LEARN_TIME", "03:30")
+BRIEF_DEADLINE = 120
+
+BRIEF = (
+    "(automatic morning check-in) Greet me briefly, mention the day, and give one useful nudge based on what you know "
+    "about me. Build the briefing in this order using the tools: first my BingX status (bingx_trade_status) titled "
+    "*Trading*, with each open position's profit or loss in dollars and percent, its take profit and stop loss, "
+    "anything closed in the last 24 hours and the balance, in a few short lines (one line with the balance if there "
+    "is no position); then the weather in my city (get_weather), my calendar for today (calendar_events days=1), my "
+    "unread important mail (check_mail, sender and subject only, at most 5), the market overview (market_overview), "
+    "then headlines with get_news: turkey 3, turkey_markets 2, us 2, us_markets 2, world 3, crypto 3. Write the Turkey "
+    "sections in Turkish and everything else in English. Short bold section titles with single asterisks, one line "
+    "per headline, then my exams and appointments in the next 21 days (upcoming_dates) and my open tasks and "
+    "reminders if there are any. Keep it under 30 lines.")
+
+
+def _brief():
+    res = llm.run([llm.content("user", BRIEF)], models=config.FAST_MODELS + config.STRONG_MODELS,
+                  deadline_s=BRIEF_DEADLINE, system=prompt.build(registry.RULES), tools=registry.TOOLS,
+                  max_calls=25)                       # the briefing calls ~13 tools
+    return res.text or "Good morning, sir. (The briefing came back empty.)"
+
+
+def _learn_once(ctx):
+    done_n = int(storage.read_text("learn_offset.txt", "0").strip() or 0)
+    rows = [json.loads(l) for l in storage.read_text("archive.jsonl").splitlines() if l.strip()]
+    done_n = min(done_n, len(rows))        # a shorter archive (e.g. restored) must not stop learning for good
+    new = rows[done_n:][-150:]
+    if new:
+        convo = "\n".join("User: %s\nJarvis: %s" % (r["u"], r["a"]) for r in new)[:30000]
+        ask = ("You maintain the long-term memory about the user (%s) for a personal assistant. Current memory:\n%s\n\n"
+               "New conversations:\n%s\n\nList NEW lasting facts worth remembering: preferences, plans, courses and "
+               "deadlines, goals, habits, projects, and people he mentions with their role. Skip small talk, one-off "
+               "questions, test messages and anything already in memory. Never store passwords, ID numbers, banking, "
+               "card or health details. One short line per fact starting with '- ' (maximum 10). If nothing is new, "
+               "answer exactly NONE." % (config.OWNER_NAME, "\n".join(memory.lines()) or "(empty)", convo))
+        out = llm.text_of(llm.call(ask, models=config.FAST_MODELS + config.STRONG_MODELS, deadline_s=90))
+        facts = [l.strip()[2:].strip() for l in out.splitlines() if l.strip().startswith("- ")][:10]
+        for f in facts:
+            memory.add(f)
+        if facts:
+            start = len(memory.lines()) - len(facts)
+            ctx.notify("I learned this from our chats:\n" + "\n".join("%d. %s" % (start + i + 1, f) for i, f in enumerate(facts))
+                       + "\nTo remove one, send: forget NUMBER")
+    storage.write_text("learn_offset.txt", str(len(rows)))
+
+
+def _at(hhmm):
+    h, m = hhmm.split(":")
+    return int(h), int(m)
+
+
+def _tick(ctx, st, now):
+    """One look at the clock (every 20 s): the briefing once at MORNING, learning once in the 30 minutes after
+    LEARN (at most 3 tries if it fails). st keeps what was done today."""
+    if (now.hour, now.minute) == _at(MORNING) and st["sent"] != now.date():
+        st["sent"] = now.date()
+        try:
+            ctx.notify(_brief())
+        except Exception as e:
+            log("briefing", "failed:", str(e)[:150])
+            ctx.notify("Good morning, sir. My briefing failed today (%s)." % str(e)[:80])
+    h, m = _at(LEARN)
+    if now.hour == h and m <= now.minute < m + 30 and st["learned"] != now.date():
+        st["tries"] += 1
+        try:
+            _learn_once(ctx)
+            st["learned"] = now.date()
+        except Exception as e:
+            log("briefing", "learning failed:", str(e)[:150])
+            if st["tries"] >= 3:
+                st["learned"] = now.date()
+    elif st["learned"] == now.date():
+        st["tries"] = 0
+
+
+def _loop(ctx):
+    st = {"sent": None, "learned": None, "tries": 0}
+    while True:
+        _tick(ctx, st, datetime.datetime.now(config.TZ))
+        time.sleep(20)
+
+
+def start(ctx):
+    threading.Thread(target=_loop, args=(ctx,), daemon=True, name="briefing").start()

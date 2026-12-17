@@ -1,0 +1,104 @@
+# Pocket Jarvis
+
+[![tests](https://github.com/tbest81/pocket-jarvis/actions/workflows/tests.yml/badge.svg)](https://github.com/tbest81/pocket-jarvis/actions/workflows/tests.yml)
+
+A personal AI assistant I built for myself and use every day: I talk to it on **WhatsApp** (text or voice notes)
+and on my **Windows laptop** ("Hey Jarvis"). It runs on a small Linux server, uses Google's Gemini models as
+its brain and can reach my laptop, my trading account (read-only), my mail and the live markets.
+
+This is a personal project, not a product: it is built around my own setup (one server, one laptop, free
+Gemini tier). It is published to show how it works, not as a ready-to-install app.
+
+## What it does
+
+| | |
+|---|---|
+| **WhatsApp** | Chat by text; send a voice note and get the transcript plus a spoken answer; send a PDF or photo and ask about it |
+| **Laptop** | "Hey Jarvis" wake word, cloud speech in and out, Spotify / YouTube / volume / apps by voice (English and Turkish), a full-screen HUD |
+| **PC remote control** | From WhatsApp: run a command, take a screenshot, send a file, lock / sleep / shut down (shutdown needs a "yes" in the next message) |
+| **Markets** | Live crypto prices from BingX every second, stocks, FX and indices; price alerts on WhatsApp; read-only BingX account with open positions and a message when one closes |
+| **Daily life** | Reminders and tasks, exam and appointment countdowns, weather, news, web search, Gmail and Calendar (read-only), a morning briefing |
+| **Memory** | Remembers facts I tell it; once a night it reads the day's chats and suggests what to remember |
+| **Looks after itself** | Tracks every quota (Gemini, voice credits, web searches, Gmail permission), checks its own health every 5 minutes and tells me when something breaks — and when it is fixed |
+
+## How it works
+
+```mermaid
+flowchart LR
+    phone[WhatsApp on my phone] <--> bridge[WhatsApp bridge<br/>Node + Baileys]
+    laptop[Laptop app<br/>wake word, HUD, Spotify] <-- SSH tunnel --> api
+    bridge <--> api[Jarvis API<br/>127.0.0.1:8765]
+    api --> brain[Brain<br/>prompt + honesty checks]
+    brain <--> llm[Gemini models<br/>raced]
+    brain --> skills[14 skills / 33 tools<br/>market, BingX, mail, reminders, PC ...]
+    skills -- reverse tunnel --> laptop
+```
+
+More detail in [docs/architecture.md](docs/architecture.md). The parts I find most interesting:
+
+- **Racing models instead of waiting.** The free Gemini tier is often slow or "busy". Each request starts on the
+  first model; if it has not answered within 2.5 s the next model joins, and the first good answer wins. A model
+  whose quota is used up is skipped for 10 minutes. One step never waits more than 25 s.
+- **Tools run exactly once.** Gemini only *asks* for tool calls; my own loop runs each one once and hands back the
+  result, so racing two models can never, say, set the same alarm twice.
+- **It may not claim what it did not do.** If a reply says "I've set the reminder" but no reminder tool ran, or
+  quotes a live price without looking it up, the answer is rejected and retried once; if it still fails, Jarvis
+  says honestly that it could not do it.
+- **Safe updates.** `deploy.sh install` copies the new code next to the running one and runs all tests there;
+  only if every test passes does it replace the old version. Rollback is one command.
+
+## Tests
+
+About 90 offline tests, run on every push by GitHub Actions (badge above). They use a fake Gemini, fake voices and
+a fake WhatsApp, so they need no keys and touch no real data:
+
+- the brain: tool loop, racing, busy and slow models, honesty checks, commands
+- every skill: PC confirmations, voice-credit guard, mail filtering, reminders and alerts that are retried if
+  WhatsApp is down, the HUD data format, the self-check
+- **the real WhatsApp bridge code**, driven end to end against the real API (who may talk to Jarvis, voice notes,
+  PDFs, messages queued while offline)
+- the laptop's command parser (English, Turkish, misheard speech)
+
+Each important check was verified by deliberately breaking the code and confirming the test fails.
+`server/tests/selftest.py` is a separate live test against the running server.
+
+## Layout
+
+```
+server/     the brain: API, Gemini, skills, tests        (Python, runs on the Linux server)
+bridge/     WhatsApp bridge + its end-to-end test         (Node, runs on the server)
+laptop/     Windows app: wake word, HUD, local commands   (Python + Qt)
+examples/   settings templates (no real values)
+docs/       architecture notes
+deploy.sh   install / switch / rollback on the server
+```
+
+## Setting it up (outline)
+
+You need a Linux server, a Gemini API key and a spare WhatsApp number for the bot. Optional: ElevenLabs (voice),
+Tavily (web search), BingX read-only key, Google OAuth app (Gmail), Spotify app.
+
+1. Server: user `jarvis`, Python venv with `server/requirements.txt`, `ffmpeg`, Node with `baileys` and `pino`.
+   Settings and keys go in `/home/jarvis/jarvis-data/.env` and `/home/jarvis/secrets/` (see `examples/`).
+2. Run `bash deploy.sh install` (runs the tests) and start `server/main.py` as a systemd service; run
+   `bridge/wa_bridge.mjs` as a second service and link it to the bot's WhatsApp number with the pairing code.
+3. Laptop: Python venv in `laptop/.venv` with `laptop/requirements.txt`, settings in
+   `%USERPROFILE%\jarvis-data\laptop.env`, SSH key access to the server, then `install_shortcut.ps1`.
+
+## Privacy and security
+
+- No keys, tokens, phone numbers, chats or personal data are in this repository; everything personal lives in
+  settings files outside it (`.gitignore` blocks them) and the tests run on empty temporary folders.
+- The API and the bridge listen on `127.0.0.1` only; the laptop reaches them through SSH tunnels.
+- Only the owner's own WhatsApp number is answered; groups and other people are ignored.
+- The BingX key is read-only: Jarvis cannot trade. Mail is read-only: it cannot send mail.
+- PC control from WhatsApp needs a token, and power actions need a confirmation in the next message.
+
+## Credits and licences
+
+- Built with a lot of help from **Claude** (Anthropic's AI assistant), which wrote much of the code in our
+  sessions. The design decisions, the server and laptop setup, the testing on real use, and the daily use are mine.
+- Code: MIT (see `LICENSE`). Libraries: google-genai, Baileys, PySide6, sounddevice, openWakeWord.
+- The "hey jarvis" wake-word model from openWakeWord is downloaded at runtime, not included here; its pre-trained
+  models are licensed CC BY-NC-SA 4.0 (non-commercial).
+- "Jarvis" is a nod to the Iron Man films; this project is not affiliated with Marvel or Disney.

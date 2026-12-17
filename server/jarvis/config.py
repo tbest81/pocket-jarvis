@@ -1,0 +1,56 @@
+"""Paths, settings and secrets locations. Everything configurable lives here."""
+import os
+from zoneinfo import ZoneInfo
+
+HOME = os.environ.get("JARVIS_HOME", "/home/jarvis")
+DATA = os.environ.get("JARVIS_DATA", os.path.join(HOME, "jarvis-data"))
+SECRETS = os.environ.get("JARVIS_SECRETS", os.path.join(HOME, "secrets"))
+os.makedirs(DATA, exist_ok=True)
+
+
+def _load_env():
+    """KEY=VALUE lines from jarvis-data/.env (e.g. GEMINI_API_KEY) become environment variables."""
+    try:
+        with open(os.path.join(DATA, ".env"), encoding="utf-8-sig") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    os.environ.setdefault(k.strip(), v.strip())
+    except FileNotFoundError:
+        pass
+
+
+_load_env()
+
+# Personal settings live in DATA/.env (or the environment), never in the code:
+#   JARVIS_OWNER_NAME, JARVIS_CITY, JARVIS_TZ, JARVIS_BILL_DAY (day of month for a server-invoice reminder, 0 = off)
+#   and JARVIS_BILL_NOTE (what that reminder says)
+TZ = ZoneInfo(os.environ.get("JARVIS_TZ", "UTC"))
+OWNER_NAME = os.environ.get("JARVIS_OWNER_NAME", "the user")
+CITY = os.environ.get("JARVIS_CITY", "London")
+BILL_DAY = int(os.environ.get("JARVIS_BILL_DAY", "0") or 0)
+BILL_NOTE = os.environ.get("JARVIS_BILL_NOTE", "the server invoice is due soon.")
+
+# Gemini model chains: the first that answers wins.
+# The fast chain ends with a bigger model as a third racer for moments when both lite models are slow.
+FAST_MODELS = [os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"), "gemini-3.1-flash-lite", "gemini-3.5-flash"]
+STRONG_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash"]
+
+FAST_DEADLINE = 45        # seconds for a normal answer incl. tool calls (PC file transfer can take ~30 s)
+MODEL_WAIT = 25           # seconds one model step may take (all models raced); then give up honestly instead of 45 s
+QUOTA_REST = 10 * 60      # a model that says its quota is used up is skipped for this long
+STRONG_REST = 15 * 60     # after the strong chain stalls, deep questions use the fast chain for this long
+DEEP_HEDGE = 4.0          # deep questions: strong models get 4 s each before the next joins (fast ones join at 8 s)
+HISTORY_MESSAGES = 24     # chat messages sent as context (12 exchanges)
+
+API_HOST, API_PORT = "127.0.0.1", 8765          # bot API (laptop reaches it through an SSH tunnel)
+WHATSAPP_PUSH = "http://127.0.0.1:8767"         # WhatsApp bridge push endpoint
+
+
+def secret_path(name):
+    return os.path.join(SECRETS, name)
+
+
+def data_path(name):
+    return os.path.join(DATA, name)

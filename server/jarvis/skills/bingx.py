@@ -1,0 +1,524 @@
+"""His own BingX perpetual-futures account (read-only key: Jarvis never trades).
+
+Tools: live contract data, the account status (positions, P&L, TP/SL, liquidation, balance, recent closes),
+risk/position-size math. Background: watches positions every 2 s and tells him on WhatsApp when one closes
+(take profit, stop loss, liquidation or manual) with the result. A position only counts as closed after it
+is missing from 3 snapshots in a row, so a momentary empty answer from BingX never fakes a close.
+"""
+import hashlib
+import hmac
+import http.client
+import json
+import re
+import socket
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime
+
+from .. import config, storage
+from ..claims import live
+from ..log import log
+
+STATE = "bx_state.json"
+TZ = config.TZ
+POLL = 2           # seconds between position checks
+CONFIRM = 3        # snapshots a position must be missing from before it counts as closed
+_lock = threading.Lock()
+
+
+class _V4Conn(http.client.HTTPSConnection):
+    def connect(self):
+        addr = socket.getaddrinfo(self.host, self.port, socket.AF_INET, socket.SOCK_STREAM)[0][4]
+        sock = socket.create_connection(addr, self.timeout, self.source_address)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+class _V4Handler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_V4Conn, req, context=self._context)
+
+
+_OPENER = urllib.request.build_opener(_V4Handler())
+
+BASE = "https://open-api.bingx.com"
+KEY_FILE = config.secret_path("bingx.json")
+
+
+def _creds():
+    try:
+        with open(KEY_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+        k = str(d.get("key", "")).strip()
+        s = str(d.get("secret", "")).strip()
+        return (k, s) if k and s else ("", "")
+    except Exception:
+        return ("", "")
+
+
+def _num(x):
+    try:
+        return float(str(x).replace("%", ""))
+    except Exception:
+        return 0.0
+
+
+def _p(x):
+    if x >= 100:
+        return "%.2f" % x
+    if x >= 1:
+        return "%.4f" % x
+    return "%.6g" % x
+
+
+def _usd(x):
+    if x >= 1e9:
+        return "%.2fB" % (x / 1e9)
+    if x >= 1e6:
+        return "%.1fM" % (x / 1e6)
+    return "%.0f" % x
+
+
+def _sym(s):
+    t = re.sub(r"[^A-Za-z0-9]", "", str(s)).upper()
+    if t.endswith("USDT") and len(t) > 4:
+        t = t[:-4]
+    return t + "-USDT"
+
+
+def _first(d):
+    if isinstance(d, list):
+        return d[0] if d else {}
+    return d if isinstance(d, dict) else {}
+
+
+def _get(path, params=None, signed=False):
+    p = dict(params or {})
+    headers = {"User-Agent": "jarvis"}
+    secret = ""
+    if signed:
+        k, secret = _creds()
+        if not k:
+            raise RuntimeError("no_key")
+        p["timestamp"] = str(int(time.time() * 1000))
+        p["recvWindow"] = "10000"
+        headers["X-BX-APIKEY"] = k
+    qs = "&".join("%s=%s" % (a, urllib.parse.quote(str(p[a]), safe="")) for a in sorted(p))
+    if signed:
+        sig = hmac.new(secret.encode("utf-8"), qs.encode("utf-8"), hashlib.sha256).hexdigest()
+        qs += "&signature=" + sig
+    url = BASE + path + ("?" + qs if qs else "")
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with _OPENER.open(req, timeout=15) as r:
+            body = r.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "replace")
+    try:
+        j = json.loads(body)
+    except Exception:
+        raise RuntimeError("unreadable reply: " + body[:100])
+    if isinstance(j, dict) and str(j.get("code", "0")) != "0":
+        raise RuntimeError("BingX error %s: %s" % (j.get("code"), str(j.get("msg"))[:120]))
+    return j.get("data") if isinstance(j, dict) else j
+
+
+def _find_balance(d):
+    if isinstance(d, dict) and isinstance(d.get("balance"), dict):
+        return d["balance"]
+    if isinstance(d, dict) and ("equity" in d or "availableMargin" in d):
+        return d
+    if isinstance(d, dict) and isinstance(d.get("balances"), list):
+        d = d["balances"]
+    if isinstance(d, list):
+        for x in d:
+            if isinstance(x, dict) and str(x.get("asset", "")).upper() in ("USDT", "USDC"):
+                return x
+        for x in d:
+            if isinstance(x, dict):
+                return x
+    return {}
+
+
+def _balance():
+    last = None
+    for path in ("/openApi/swap/v3/user/balance", "/openApi/swap/v2/user/balance"):
+        try:
+            b = _find_balance(_get(path, signed=True))
+            if b:
+                return b
+        except RuntimeError as e:
+            if str(e) == "no_key":
+                raise
+            last = e
+    if last:
+        raise last
+    return {}
+
+
+def _positions():
+    d = _get("/openApi/swap/v2/user/positions", signed=True)
+    if isinstance(d, dict):
+        d = d.get("positions") or []
+    return [p for p in (d or []) if isinstance(p, dict) and abs(_num(p.get("positionAmt"))) > 0]
+
+
+def _tpsl(sym):
+    tp = sl = 0.0
+    try:
+        d = _get("/openApi/swap/v2/trade/openOrders", {"symbol": sym}, signed=True)
+        orders = d.get("orders", []) if isinstance(d, dict) else (d or [])
+        for o in orders:
+            typ = str(o.get("type", "")).upper()
+            px = _num(o.get("stopPrice")) or _num(o.get("price"))
+            if "TAKE_PROFIT" in typ:
+                tp = px
+            elif "STOP" in typ:
+                sl = px
+    except Exception:
+        return None
+    return tp, sl
+
+
+def bingx_market(symbol: str) -> str:
+    """Live data for one BingX perpetual futures contract: last and mark price, 24h change, 24h range, volume and funding rate. Use when the user asks about a BingX price or market, or before discussing a trade. Coin names look like BTC, ETH, SOL."""
+    sym = _sym(symbol)
+    try:
+        t = _first(_get("/openApi/swap/v2/quote/ticker", {"symbol": sym}))
+        pi = _first(_get("/openApi/swap/v2/quote/premiumIndex", {"symbol": sym}))
+    except Exception as e:
+        return "BingX data is not available right now: " + str(e)[:150]
+    last = _num(t.get("lastPrice"))
+    if not last:
+        return "I found no BingX perpetual named %s." % sym
+    mark = _num(pi.get("markPrice")) or last
+    out = "%s perpetual on BingX: last price %s, mark price %s, 24h change %+.2f%%, 24h range %s to %s" % (
+        sym, _p(last), _p(mark), _num(t.get("priceChangePercent")), _p(_num(t.get("lowPrice"))), _p(_num(t.get("highPrice"))))
+    vol = _num(t.get("quoteVolume"))
+    if vol:
+        out += ", 24h volume about %s USDT" % _usd(vol)
+    fr = pi.get("lastFundingRate")
+    if fr not in (None, ""):
+        out += ", funding rate %+.4f%% per funding interval (usually every 8 hours, positive means longs pay shorts)" % (_num(fr) * 100)
+    return out + ". Live data."
+
+
+def bingx_trade_status() -> str:
+    """Status of the user's own BingX perpetual futures account: open positions with profit or loss in dollars and percent, the exchange's own liquidation price, take profit and stop loss levels, and the balance in USDT. Also lists positions that closed in the last 24 hours. Use it first in the morning briefing and whenever he asks about his BingX trades, positions, profit or balance."""
+    k, _ = _creds()
+    if not k:
+        return "No BingX API key is saved on the server yet."
+    try:
+        bal = _balance()
+        pos = _positions()
+    except Exception as e:
+        return "BingX account data is not available right now: " + str(e)[:150]
+    lines = []
+    for p in pos:
+        sym = p.get("symbol", "?")
+        amt = _num(p.get("positionAmt"))
+        side = str(p.get("positionSide", "")).upper()
+        if side not in ("LONG", "SHORT"):
+            side = "LONG" if amt > 0 else "SHORT"
+        entry = _num(p.get("avgPrice")) or _num(p.get("entryPrice"))
+        mark = _num(p.get("markPrice"))
+        if not mark:
+            try:
+                mark = _num(_first(_get("/openApi/swap/v2/quote/premiumIndex", {"symbol": sym})).get("markPrice"))
+            except Exception:
+                mark = 0.0
+        lev = _num(p.get("leverage"))
+        upnl = _num(p.get("unrealizedProfit"))
+        margin = _num(p.get("initialMargin")) or _num(p.get("margin"))
+        if not margin and mark and lev:
+            margin = abs(amt) * mark / lev
+        move = ((mark / entry - 1) * 100 * (1 if side == "LONG" else -1)) if entry and mark else 0.0
+        roe = upnl / margin * 100 if margin else 0.0
+        liq = _num(p.get("liquidationPrice"))
+        liq_txt = "none"
+        if liq > 0:
+            liq_txt = _p(liq) + ((" (%.1f%% from the current price)" % (abs(liq - mark) / mark * 100)) if mark else "")
+        tpsl = _tpsl(sym)
+        if tpsl is None:
+            tps = ", take profit and stop loss could not be read"
+        else:
+            tps = ", take profit %s, stop loss %s" % (_p(tpsl[0]) if tpsl[0] else "not set", _p(tpsl[1]) if tpsl[1] else "not set")
+        lines.append(
+            "%s %s: entry %s, now %s (%+.2f%% price move), unrealized %+.2f USDT (%+.1f%% on margin), leverage %gx, liquidation %s%s."
+            % (sym, side.lower(), _p(entry), _p(mark), move, upnl, roe, lev, liq_txt, tps))
+    if not lines:
+        lines.append("No open positions.")
+    if bal:
+        eq = _num(bal.get("equity")) or _num(bal.get("balance"))
+        lines.append("Balance: equity %.2f USDT, available margin %.2f USDT, unrealized %+.2f USDT. Live data."
+                     % (eq, _num(bal.get("availableMargin")), _num(bal.get("unrealizedProfit"))))
+    else:
+        lines.append("I could not read the balance.")
+    cutoff = (time.time() - 24 * 3600) * 1000
+    for r in _read_state().get("last_closed", []):
+        if r.get("ts", 0) >= cutoff:
+            when = datetime.fromtimestamp(r["ts"] / 1000, TZ).strftime("%d %b %H:%M")
+            lines.append("Closed %s: %s %s, entry %s, exit about %s (%+.2f%% move), result %+.2f USDT after fees "
+                         "(%+.1f%% on margin), %s." % (when, r["symbol"], r["side"], _p(r["entry"]), _p(r["exit"]),
+                                                       r["move"], r["net"], r["roe"],
+                                                       _HOW_SHORT.get(r.get("how"), "closed manually or by another trigger")))
+    return "\n".join(lines)
+
+
+def bingx_risk(balance: float, entry: float, stop: float, leverage: float = 3, risk_percent: float = 2, take_profit: float = 0, fee_percent: float = 0.05, maintenance_percent: float = 1.0) -> str:
+    """Position sizing and risk math for a leveraged BingX perpetual trade, with fees included. It is a long if the stop is below the entry and a short if above. Use it for any position size, margin, fee, liquidation or reward to risk number instead of calculating yourself. Say that the liquidation price is an estimate (the exchange shows the real one) and that this is not financial advice. Use only when the user asks about sizing or risk."""
+    try:
+        balance, entry, stop = float(balance), float(entry), float(stop)
+        lev, rp = float(leverage), float(risk_percent)
+        tp = float(take_profit or 0)
+        fee = float(fee_percent) / 100.0
+        mm = float(maintenance_percent) / 100.0
+    except Exception:
+        return "I need numbers for balance, entry, stop, leverage and risk percent."
+    if min(balance, entry, stop, lev, rp) <= 0 or entry == stop or fee < 0 or mm < 0:
+        return "Balance, entry, stop, leverage and risk percent must be positive, and the stop must differ from the entry."
+    if 1.0 / lev <= mm:
+        return "At %.1fx with %.2f%% maintenance margin the position would be liquidated right away. Lower the leverage." % (lev, mm * 100)
+    is_long = stop < entry
+    dist = abs(entry - stop) / entry
+    risk_usd = balance * rp / 100.0
+    notional = risk_usd / (dist + 2 * fee)
+    note = ""
+    if notional / lev > balance:
+        notional = balance * lev
+        note = " The size is capped by your balance, so the real risk is lower than requested."
+    margin = notional / lev
+    fees = notional * 2 * fee
+    loss = notional * dist + fees
+    liq = entry * (1 - 1.0 / lev + mm) if is_long else entry * (1 + 1.0 / lev - mm)
+    liq_dist = abs(liq - entry) / entry
+    warn = ""
+    if liq_dist <= dist:
+        warn = " WARNING: the estimated liquidation price is at or beyond your stop, so liquidation would come before the stop. Lower the leverage."
+    elif liq_dist < dist * 1.5:
+        warn = " Warning: liquidation is only %.1f%% from entry versus a stop %.1f%% away, which is too tight with slippage. Consider lower leverage." % (liq_dist * 100, dist * 100)
+    out = ("%s: entry %s, stop %s (%.2f%% away). Position about %.2f USDT (%s units), margin about %.2f USDT at %.1fx, "
+           "fees about %.2f USDT for entry and exit at %.3f%% each. Loss at the stop including fees: about %.2f USDT (%.1f%% of your balance). "
+           "Estimated liquidation %s (%.1f%% from entry, assuming %.2f%% maintenance margin).%s%s"
+           % ("Long" if is_long else "Short", _p(entry), _p(stop), dist * 100, notional, "%.6g" % (notional / entry),
+              margin, lev, fees, fee * 100, loss, loss / balance * 100, _p(liq), liq_dist * 100, mm * 100, note, warn))
+    if tp > 0:
+        if (is_long and tp <= entry) or ((not is_long) and tp >= entry):
+            out += " The take profit is on the wrong side of the entry."
+        else:
+            gain = notional * abs(tp - entry) / entry - fees
+            if gain <= 0:
+                out += " The take profit does not even cover the fees."
+            else:
+                out += " At the take profit %s: net gain about %.2f USDT after fees, reward to risk %.2f, and you must win at least %.0f%% of such trades to break even." % (
+                    _p(tp), gain, gain / loss, loss / (gain + loss) * 100)
+    return out + " Funding is not included. Not financial advice."
+
+
+
+_HOW = {"take profit": "your take profit was hit", "stop loss": "your stop loss was hit", "liquidated": "you were LIQUIDATED"}
+_HOW_SHORT = {"take profit": "take profit hit", "stop loss": "stop loss hit", "liquidated": "liquidated"}
+
+
+def _read_state():
+    return storage.load(STATE, {})
+
+
+def _write_state(d):
+    storage.save(STATE, d)
+
+
+def _snapshot():
+    out = {}
+    for p in _positions():
+        sym = p.get("symbol", "?")
+        amt = _num(p.get("positionAmt"))
+        side = str(p.get("positionSide", "")).upper()
+        if side not in ("LONG", "SHORT"):
+            side = "LONG" if amt > 0 else "SHORT"
+        mark = _num(p.get("markPrice"))
+        if not mark:
+            try:
+                mark = _num(_first(_get("/openApi/swap/v2/quote/premiumIndex", {"symbol": sym})).get("markPrice"))
+            except Exception:
+                mark = 0.0
+        lev = _num(p.get("leverage"))
+        margin = _num(p.get("initialMargin")) or _num(p.get("margin"))
+        if not margin and lev and mark:
+            margin = abs(amt) * mark / lev
+        tpsl = _tpsl(sym) or (0.0, 0.0)
+        out["%s|%s" % (sym, side)] = {
+            "symbol": sym, "side": side, "amt": abs(amt),
+            "entry": _num(p.get("avgPrice")) or _num(p.get("entryPrice")),
+            "mark": mark, "margin": margin,
+            "upnl": _num(p.get("unrealizedProfit")),
+            "liq": _num(p.get("liquidationPrice")),
+            "tp": tpsl[0], "sl": tpsl[1],
+        }
+    return out
+
+
+def _income(sym, start_ms):
+    try:
+        d = _get("/openApi/swap/v2/user/income", {
+            "symbol": sym, "startTime": int(start_ms),
+            "endTime": int(time.time() * 1000) + 60000, "limit": 100}, signed=True)
+    except Exception:
+        return None
+    rows = d if isinstance(d, list) else (d.get("data", []) if isinstance(d, dict) else [])
+    pnl = fee = fund = 0.0
+    liq = False
+    for r in rows or []:
+        t = str(r.get("incomeType", "")).upper()
+        v = _num(r.get("income"))
+        if t == "REALIZED_PNL":
+            pnl += v
+        elif t == "TRADING_FEE":
+            fee += v
+        elif t == "FUNDING_FEE":
+            fund += v
+        elif t == "INSURANCE_CLEAR":
+            liq = True
+    return {"pnl": pnl, "fee": fee, "fund": fund, "liq": liq, "n": len(rows or [])}
+
+
+def _close_record(prev, inc):
+    entry, amt = prev["entry"], prev["amt"]
+    is_long = prev["side"] == "LONG"
+    if inc and inc["n"]:
+        pnl, fee, fund, known = inc["pnl"], inc["fee"], inc["fund"], True
+        if amt:
+            exit_px = entry + pnl / amt if is_long else entry - pnl / amt
+        else:
+            exit_px = prev["mark"]
+    else:
+        pnl, fee, fund, known = prev["upnl"], 0.0, 0.0, False
+        exit_px = prev["mark"]
+    how = ""
+    if inc and inc.get("liq"):
+        how = "liquidated"
+    else:
+        for name, lvl in (("take profit", prev["tp"]), ("stop loss", prev["sl"])):
+            if lvl and exit_px and abs(exit_px / lvl - 1) < 0.01:
+                how = name
+        if not how and prev["liq"] and exit_px and abs(exit_px / prev["liq"] - 1) < 0.01:
+            how = "liquidated"
+    move = ((exit_px / entry - 1) * 100 * (1 if is_long else -1)) if entry and exit_px else 0.0
+    net = pnl + fee + fund
+    roe = net / prev["margin"] * 100 if prev["margin"] else 0.0
+    return {"symbol": prev["symbol"], "side": prev["side"].lower(), "entry": entry, "exit": exit_px,
+            "move": move, "net": net, "fee": fee, "fund": fund, "roe": roe, "how": how,
+            "known": known, "ts": int(time.time() * 1000)}
+
+
+def _close_text(r, eq):
+    how = _HOW.get(r["how"], "it was closed (manually, or by a trigger I could not identify)")
+    est = "" if r["known"] else " (estimate, I could not read the closing trade yet)"
+    s = ("Sir, your %s %s on BingX is closed: %s.\nEntry %s, exit about %s (%+.2f%% price move).\n"
+         "Result: %+.2f USDT after fees and funding (%+.1f%% on margin)%s. Fees %+.3f, funding %+.3f USDT.\n"
+         % (r["symbol"], r["side"], how, _p(r["entry"]), _p(r["exit"]), r["move"], r["net"], r["roe"], est, r["fee"], r["fund"]))
+    if eq is not None:
+        s += "Balance now: %.2f USDT." % eq
+    return s
+
+
+def _cycle(notify):
+    snap = _snapshot()
+    with _lock:
+        state = _read_state()
+        now_ms = int(time.time() * 1000)
+        if "positions" not in state:
+            _write_state({"positions": snap, "ts": now_ms, "last_closed": []})
+            return
+        prev = state.get("positions", {})
+        missing = state.get("missing", {})
+        closed = []
+        for k in prev:
+            if k in snap:
+                missing.pop(k, None)
+            else:
+                missing[k] = missing.get(k, 0) + 1
+                if missing[k] >= CONFIRM:
+                    closed.append(k)
+        newpos = dict(snap)
+        for k in prev:                       # not confirmed closed yet: keep remembering it
+            if k not in snap and k not in closed:
+                newpos[k] = prev[k]
+        last_closed = state.get("last_closed", [])
+        ts = now_ms
+        for k in closed:
+            p = prev[k]
+            rec = _close_record(p, _income(p["symbol"], state.get("ts", now_ms) - 180000))
+            try:
+                b = _balance()
+                eq = _num(b.get("equity")) or _num(b.get("balance"))
+            except Exception:
+                eq = None
+            try:
+                notify(_close_text(rec, eq))
+            except Exception as e:
+                print("bx notify failed:", str(e)[:100], flush=True)
+                newpos[k] = p
+                ts = state.get("ts", now_ms)
+                continue
+            last_closed.append(rec)
+            missing.pop(k, None)
+        _write_state({"positions": newpos, "ts": ts, "last_closed": last_closed[-10:], "missing": missing})
+
+
+def _loop(ctx):
+    time.sleep(10)
+    while True:
+        try:
+            if _creds()[0]:
+                _cycle(ctx.notify)
+        except Exception as e:
+            log("bingx", "monitor error:", str(e)[:150])
+        time.sleep(POLL)
+
+
+def start(ctx):
+    threading.Thread(target=_loop, args=(ctx,), daemon=True, name="bingx").start()
+
+
+
+
+def _status():
+    """HUD BingX card: equity, available margin and every open position."""
+    if not _creds()[0]:
+        return None
+    try:
+        bal, pos = _balance(), _positions()
+    except Exception:
+        return None
+    positions = []
+    for p0 in pos:
+        amt = _num(p0.get("positionAmt"))
+        side = str(p0.get("positionSide", "")).upper()
+        if side not in ("LONG", "SHORT"):
+            side = "LONG" if amt > 0 else "SHORT"
+        upnl = _num(p0.get("unrealizedProfit"))
+        margin = _num(p0.get("initialMargin")) or _num(p0.get("margin"))
+        positions.append({"symbol": p0.get("symbol", "?"), "side": side, "leverage": int(_num(p0.get("leverage"))),
+                          "pnl": round(upnl, 2), "pnl_pct": round(upnl / margin * 100, 1) if margin else 0.0})
+    return {"balance": round(_num(bal.get("availableMargin")), 2),
+            "equity": round(_num(bal.get("equity")) or _num(bal.get("balance")), 2),
+            "positions": positions}
+
+
+_status_cache = {"t": 0.0, "v": None}
+
+
+def status():
+    if time.time() - _status_cache["t"] > 3:
+        _status_cache["v"], _status_cache["t"] = _status(), time.time()
+    return _status_cache["v"]
+
+
+TOOLS = [bingx_market, bingx_trade_status, bingx_risk]
+STATUS = {"bingx": status}
+RULE = ("BINGX: the key is read-only; you can report and analyse, never trade. For his account, positions, profit "
+        "or balance call bingx_trade_status; for sizing or liquidation maths call bingx_risk instead of calculating.")
+LIVE = live(r"\b(?:balance|positions?|my trades?|pnl|profit|bakiye|pozisyon\w*|equity)\b")

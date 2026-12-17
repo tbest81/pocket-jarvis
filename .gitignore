@@ -1,0 +1,24 @@
+# Never commit personal data, keys or tokens
+*.env
+!examples/*.env.example
+.env
+secrets/
+jarvis-data/
+*token*.json
+*credentials*.json
+*.key
+pairing.txt
+auth/
+auth_info*/
+owner.json
+*.log
+
+# Python / Node / editors
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+node_modules/
+.vscode/
+.idea/

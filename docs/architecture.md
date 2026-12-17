@@ -1,0 +1,76 @@
+# Architecture
+
+## Server (`server/`)
+
+```
+main.py              loads the skills, starts their background jobs, serves the API
+jarvis/config.py     settings (all personal values come from DATA/.env), model chains, time limits
+jarvis/api.py        local HTTP API: POST /ask, GET /status (laptop HUD), plus routes added by skills
+jarvis/brain.py      one question -> one answer: direct commands, prompt, model + tools, honesty checks, history
+jarvis/llm.py        Gemini: racing several models, skipping models whose quota ran out, our own tool loop
+jarvis/prompt.py     the single system prompt, built in a fixed order from the persona, rules, skills and memory
+jarvis/claims.py     detects "I did X" sentences and live-data questions that need a tool behind them
+jarvis/registry.py   loads skills in a fixed order; tool names must be unique or startup stops
+jarvis/memory.py     facts he asked Jarvis to remember
+jarvis/events.py     problems noticed at runtime, for the self-check
+jarvis/storage.py    small JSON files, written atomically, with per-file locks
+jarvis/notify.py     sending him a WhatsApp message through the bridge
+jarvis/skills/       one file per area (below)
+```
+
+A skill is a plain module that may define:
+
+| name | meaning |
+|---|---|
+| `TOOLS` | functions Gemini can call (docstring = description, type hints = schema) |
+| `RULE` | a line added to the system prompt |
+| `COMMANDS` | `(regex, handler)` answered directly, without the model ("usage?", "health?", "close doc") |
+| `CLAIMS` | sentences that count as "I did X" only if one of these tools ran |
+| `LIVE` | questions that must be answered with a tool (prices, my alerts ...) |
+| `ROUTES` / `STATUS` | extra HTTP endpoints / fields of `GET /status` |
+| `start(ctx)` | starts a background job; `ctx.notify(text)` sends him a WhatsApp message |
+
+Skills: reminders, school, weather, market, bingx, news, web, mail, pc, voice, docs, usage, health, briefing.
+
+### One question, step by step
+
+1. A direct command (`memory?`, `forget 3`, `usage?`, `health?` ...) is answered at once, no model.
+2. Otherwise the prompt is built and the question goes to the fast model chain (deep questions — strategy, money,
+   long messages, or starting with `think:` — try the strong models first).
+3. `llm.run`: the model answers or asks for tools; each asked tool runs once; repeat until there is a text answer.
+   Every model step is raced (`HEDGE_AFTER` 2.5 s) and limited (`MODEL_WAIT` 25 s); the whole answer has 45 s.
+4. Honesty check: an action claimed without its tool, or a live-data answer without any tool, is retried once
+   with a note; a false action claim that survives becomes an honest "I could not do that".
+5. The answer and question are kept in the history (and an archive the nightly learning reads).
+
+### Background jobs
+
+market (prices every 1 s, alerts every 5 s), bingx (positions every 2 s; a close counts only after 3 missing
+snapshots), reminders, school countdowns, mail alerts, usage warnings, health (every 5 min), briefing (morning
+brief and nightly learning). Messages that cannot be delivered because WhatsApp is down are retried.
+
+## WhatsApp bridge (`bridge/`)
+
+Node + Baileys, linked to a spare number. Only the owner's private messages reach Jarvis. Text goes to `/ask`;
+voice notes go to `/transcribe`, the transcript is shown, and the answer comes back as a voice note (`/tts`);
+PDFs and photos go to `/doc`. Jarvis pushes messages through `127.0.0.1:8767` (`/send`, `/say`, `/media`);
+while WhatsApp is disconnected, text messages are queued.
+
+## Laptop (`laptop/`)
+
+`jarvis_app.py` listens for "Hey Jarvis" (openWakeWord), records the command, sends it to the server for
+transcription, runs it locally if it is a local command (`local_commands.py`: Spotify, YouTube, apps, volume,
+English and Turkish), otherwise asks the server and speaks the answer. `jarvis_hud.py` is the full-screen HUD fed
+by `GET /status`. `pc_remote.py` is the token-protected API the server uses (over a reverse SSH tunnel) for
+WhatsApp PC control.
+
+## Settings and secrets
+
+| where | what |
+|---|---|
+| server `jarvis-data/.env` | Gemini key, owner name, city, time zone, bill reminder |
+| server `secrets/` | BingX (read-only), ElevenLabs, Tavily keys, the PC token |
+| server `wa/config.env` | owner and bot numbers |
+| laptop `jarvis-data/laptop.env` | server address, Spotify / YouTube / Google client ids |
+
+None of these are in the repository.

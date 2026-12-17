@@ -1,0 +1,481 @@
+"""Commands the laptop runs itself, without the server: Spotify, YouTube, opening sites and apps, volume,
+"wake up". Turkish and mixed commands are mapped to English first. Spoken greetings ("Welcome home, sir")
+come from here too; commands arriving from WhatsApp (pc_remote) are QUIET and never speak on the PC.
+Run directly:  python local_commands.py auth | devices | <command text>"""
+import base64
+import datetime
+import difflib
+import hashlib
+import json
+import os
+import random
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+from http.server import HTTPServer, BaseHTTPRequestHandler
+
+DATA = os.path.join(os.path.expanduser("~"), "jarvis-data")
+ENV_FILE = os.path.join(DATA, "laptop.env")
+TOKEN_FILE = os.path.join(DATA, "spotify_token.json")
+REDIRECT = "http://127.0.0.1:8888/callback"
+SCOPES = "user-modify-playback-state user-read-playback-state"
+
+# Sites Jarvis may open by voice ("open tradingview"). Add your own lines here.
+SITES = {
+    "youtube": "https://www.youtube.com",
+    "binance": "https://www.binance.com",
+    "hyperliquid": "https://app.hyperliquid.xyz/trade",
+    "bingx": "https://bingx.com/en/perpetual/BTC-USDT",
+    "tradingview": "https://www.tradingview.com/chart/",
+    "gmail": "https://mail.google.com",
+    "github": "https://github.com",
+    "claude": "https://claude.ai",
+}
+# Programs Jarvis may start ("open calculator"). A value with a colon is a protocol link.
+APPS = {"spotify": "spotify:", "calculator": "calc", "notepad": "notepad", "code": "code"}
+# What "wake up" opens.
+WAKE_UP = ["tradingview", "bingx"]
+FIXMAP = {"peace": "pause", "paws": "pause", "pores": "pause", "pose": "pause", "pours": "pause", "presume": "resume", "next one": "next", "pass": "pause", "pausch": "pause", "paus": "pause", "pas": "pause", "pawns": "pause", "passed": "pause"}
+
+
+def _cfg(name):
+    try:
+        with open(ENV_FILE, encoding="utf-8-sig") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith(name + "="):
+                    return line.split("=", 1)[1].strip()
+    except FileNotFoundError:
+        pass
+    return ""
+
+
+# ---------------------------------------------------------------- spoken greetings
+GREET_FILE = os.path.join(DATA, "greet_state.json")
+WAKE_LATER = ["Welcome back to work, sir.", "Back to work, sir.", "Right on schedule, sir."]
+MUSIC_LATER = ["Where were we, sir?", "Shall we pick up where we left off, sir?", "Back to the music, sir."]
+VIDEO_LINES = ["Enjoy the show, sir.", "Enjoy watching, sir.", "Enjoy, sir."]
+QUIET = threading.local()     # set by pc_remote: commands from WhatsApp don't talk out loud on the PC
+
+
+def _greet_count(kind):
+    """How often 'kind' happened today before now (a day starts at 05:00), and count this one."""
+    day = (datetime.datetime.now() - datetime.timedelta(hours=5)).strftime("%Y-%m-%d")
+    try:
+        with open(GREET_FILE, "r", encoding="utf-8") as f:
+            st = json.load(f)
+    except Exception:
+        st = {}
+    if st.get("day") != day:
+        st = {"day": day}
+    n = int(st.get(kind, 0))
+    st[kind] = n + 1
+    try:
+        os.makedirs(os.path.dirname(GREET_FILE), exist_ok=True)
+        with open(GREET_FILE, "w", encoding="utf-8") as f:
+            json.dump(st, f)
+    except Exception:
+        pass
+    return n
+
+
+def _say_now(text):
+    if getattr(QUIET, "on", False):
+        return
+    for name in ("__main__", "jarvis_app"):
+        fn = getattr(sys.modules.get(name), "say", None)
+        if callable(fn):
+            try:
+                fn(text)
+            except Exception as e:
+                print("greeting speak failed:", e, flush=True)
+            return
+    print("greeting: say() not found", flush=True)
+
+
+def _greet(kind, first, later):
+    try:
+        n = _greet_count(kind) if kind else 1
+        _say_now(first if n == 0 else random.choice(later))
+    except Exception as e:
+        print("greeting failed:", e, flush=True)
+
+
+def _post_form(url, data):
+    body = urllib.parse.urlencode(data).encode()
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def _get_json(url):
+    with urllib.request.urlopen(url, timeout=20) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+class _Callback(BaseHTTPRequestHandler):
+    result = {}
+
+    def do_GET(self):
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        _Callback.result = {k: v[0] for k, v in q.items()}
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(b"<html><body style='font-family:sans-serif'>Jarvis is connected to Spotify. You can close this tab.</body></html>")
+
+    def log_message(self, *args):
+        pass
+
+
+def _save_token(tok, old=None):
+    data = {
+        "access_token": tok["access_token"],
+        "refresh_token": tok.get("refresh_token") or (old or {}).get("refresh_token", ""),
+        "expires_at": time.time() + int(tok.get("expires_in", 3600)) - 60,
+    }
+    os.makedirs(DATA, exist_ok=True)
+    with open(TOKEN_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+
+
+def spotify_auth():
+    cid = _cfg("SPOTIFY_CLIENT_ID")
+    if not cid:
+        raise RuntimeError("SPOTIFY_CLIENT_ID is missing in laptop.env")
+    verifier = secrets.token_urlsafe(64)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    state = secrets.token_urlsafe(12)
+    url = "https://accounts.spotify.com/authorize?" + urllib.parse.urlencode({
+        "client_id": cid, "response_type": "code", "redirect_uri": REDIRECT, "scope": SCOPES,
+        "code_challenge_method": "S256", "code_challenge": challenge, "state": state})
+    srv = HTTPServer(("127.0.0.1", 8888), _Callback)
+    srv.timeout = 180
+    webbrowser.open(url)
+    srv.handle_request()
+    srv.server_close()
+    res = _Callback.result
+    if res.get("state") != state or "code" not in res:
+        raise RuntimeError("Spotify authorization failed: " + str(res.get("error", "no code")))
+    tok = _post_form("https://accounts.spotify.com/api/token", {
+        "grant_type": "authorization_code", "code": res["code"], "redirect_uri": REDIRECT,
+        "client_id": cid, "code_verifier": verifier})
+    _save_token(tok)
+
+
+def _token():
+    try:
+        with open(TOKEN_FILE, encoding="utf-8") as f:
+            tok = json.load(f)
+    except (FileNotFoundError, ValueError):
+        raise RuntimeError("Spotify is not connected yet. Run: python local_commands.py auth")
+    if time.time() >= tok["expires_at"]:
+        new = _post_form("https://accounts.spotify.com/api/token", {
+            "grant_type": "refresh_token", "refresh_token": tok["refresh_token"], "client_id": _cfg("SPOTIFY_CLIENT_ID")})
+        _save_token(new, tok)
+        return new["access_token"]
+    return tok["access_token"]
+
+
+def _spotify(method, path, params=None, body=None):
+    url = "https://api.spotify.com/v1" + path
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    if body is not None:
+        data = json.dumps(body).encode()
+    else:
+        data = b"" if method in ("PUT", "POST") else None
+    req = urllib.request.Request(url, data=data, method=method,
+                                 headers={"Authorization": "Bearer " + _token(), "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            raw = r.read().decode()
+            if os.environ.get("JARVIS_DEBUG"):
+                print("spotify", method, path, r.status, raw[:150], flush=True)
+            if not raw:
+                return {}
+            try:
+                return json.loads(raw)
+            except ValueError:
+                return {}
+    except urllib.error.HTTPError as e:
+        raise RuntimeError("Spotify " + str(e.code) + ": " + e.read().decode()[:200])
+
+
+def _device():
+    devs = _spotify("GET", "/me/player/devices").get("devices", [])
+    for d in devs:
+        if d.get("type") == "Computer" and d.get("is_active"):
+            return d["id"]
+    for d in devs:
+        if d.get("type") == "Computer":
+            return d["id"]
+    return None
+
+
+def _ensure_device():
+    dev = _device()
+    if dev:
+        return dev
+    try:
+        os.startfile("spotify:")
+    except Exception:
+        pass
+    for _ in range(15):
+        time.sleep(1)
+        dev = _device()
+        if dev:
+            return dev
+    return None
+
+
+def spotify_play(query):
+    _greet("music", "Welcome home, sir.", MUSIC_LATER)
+    res = _spotify("GET", "/search", {"q": query, "type": "track", "limit": 5})
+    items = res.get("tracks", {}).get("items", [])
+    if not items:
+        return "I could not find " + query + " on Spotify."
+    ql = query.lower()
+
+    def score(it):
+        cand = (it["name"] + " " + it["artists"][0]["name"]).lower()
+        return difflib.SequenceMatcher(None, ql, cand).ratio() + (0.3 if it["name"].lower() in ql else 0.0)
+
+    t = max(items, key=score)
+    dev = _ensure_device()
+    if not dev:
+        return "I could not reach Spotify. Please open it once."
+    _spotify("PUT", "/me/player/play", {"device_id": dev},
+             {"context_uri": t["album"]["uri"], "offset": {"uri": t["uri"]}})
+    st = {}
+    ok = False
+    for _ in range(8):
+        time.sleep(1)
+        st = _spotify("GET", "/me/player") or {}
+        item = st.get("item") or {}
+        if st.get("is_playing") and (item.get("uri") == t["uri"] or item.get("name") == t["name"]):
+            ok = True
+            break
+    if not ok:                       # Spotify just started: it often ignores the first play request
+        print("not playing yet, retrying:", st.get("is_playing"), (st.get("item") or {}).get("name"), flush=True)
+        try:
+            _spotify("PUT", "/me/player/play", {"device_id": dev},
+                     {"context_uri": t["album"]["uri"], "offset": {"uri": t["uri"]}})
+        except RuntimeError as e:
+            print("retry failed:", e, flush=True)
+        for _ in range(8):
+            time.sleep(1)
+            st = _spotify("GET", "/me/player") or {}
+            item = st.get("item") or {}
+            if st.get("is_playing") and (item.get("uri") == t["uri"] or item.get("name") == t["name"]):
+                ok = True
+                break
+    if not ok:
+        print("not playing yet:", st.get("is_playing"), (st.get("item") or {}).get("name"), flush=True)
+        return "I sent it to Spotify but it did not start."
+    short = re.sub(r"\s*[\(\[].*", "", t["name"])
+    return "Playing " + short + "."
+
+
+def _control(action, value=None):
+    try:
+        return _control_raw(action, value)
+    except RuntimeError as e:
+        msg = str(e)
+        if "NO_ACTIVE_DEVICE" in msg or "Spotify 404" in msg:
+            if action in ("pause", "next", "previous"):
+                return "Nothing is playing on Spotify, sir."
+            dev = _ensure_device()          # Spotify was idle: wake the PC player and send it there
+            if not dev:
+                return "I could not reach Spotify. Please open it once."
+            if action == "resume":
+                _spotify("PUT", "/me/player/play", {"device_id": dev})
+                return "Resuming."
+            _spotify("PUT", "/me/player", None, {"device_ids": [dev], "play": False})
+            time.sleep(1)
+            return _control_raw(action, value)
+        if "Spotify 403" in msg:               # e.g. pausing something already paused
+            return "Already paused, sir." if action == "pause" else ("Already playing, sir." if action == "resume" else "Spotify refused that, sir.")
+        raise
+
+
+def _control_raw(action, value=None):
+    if action == "pause":
+        _spotify("PUT", "/me/player/pause")
+        return "Paused."
+    if action == "resume":
+        _spotify("PUT", "/me/player/play")
+        return "Resuming."
+    if action == "next":
+        _spotify("POST", "/me/player/next")
+        return "Next track."
+    if action == "previous":
+        _spotify("POST", "/me/player/previous")
+        return "Previous track."
+    if action == "volume":
+        _spotify("PUT", "/me/player/volume", {"volume_percent": int(value)})
+        return "Volume " + str(int(value)) + " percent."
+    st = _spotify("GET", "/me/player")
+    cur = int(((st or {}).get("device") or {}).get("volume_percent", 50))
+    new = max(0, min(100, cur + (15 if action == "louder" else -15)))
+    _spotify("PUT", "/me/player/volume", {"volume_percent": new})
+    return "Volume " + str(new) + " percent."
+
+
+def youtube_play(query):
+    _greet(None, "", VIDEO_LINES)
+    key = _cfg("YOUTUBE_API_KEY")
+    if not key:
+        return "My YouTube key is missing."
+    url = "https://www.googleapis.com/youtube/v3/search?" + urllib.parse.urlencode(
+        {"part": "snippet", "maxResults": 1, "type": "video", "q": query, "key": key})
+    items = _get_json(url).get("items", [])
+    if not items:
+        return "I found nothing on YouTube for " + query + "."
+    webbrowser.open("https://www.youtube.com/watch?v=" + items[0]["id"]["videoId"])
+    return "Opening the top YouTube result for " + query + "."
+
+
+def open_target(name):
+    key = re.sub(r"[^a-z0-9]", "", name.lower())
+    if key in SITES:
+        webbrowser.open(SITES[key])
+        return "Opening " + name + "."
+    if key in APPS:
+        target = APPS[key]
+        if ":" in target:
+            os.startfile(target)
+        elif shutil.which(target):
+            subprocess.Popen(target, shell=True)
+        else:
+            return "I cannot find " + name + " on this computer."
+        return "Opening " + name + "."
+    # Not a known site or app name: most likely a song/video title, so try
+    # YouTube before giving up (fixes "open <song name>" doing nothing).
+    return youtube_play(name)
+
+
+def _handle(s, low):
+    if re.fullmatch(r"(pause|stop)( the)?( music| song| playback)?", low):
+        return _control("pause")
+    if re.fullmatch(r"(resume|continue)( the)?( music| song| playback)?|play( the| some)? music", low):
+        return _control("resume")
+    if re.fullmatch(r"(next|skip)( the)?( song| track)?", low):
+        return _control("next")
+    if re.fullmatch(r"(previous|go back)( the)?( song| track)?|last song", low):
+        return _control("previous")
+    m = re.fullmatch(r"(?:set )?volume (?:to )?(\d{1,3})(?: percent)?", low)
+    if m:
+        return _control("volume", min(100, int(m.group(1))))
+    if low in ("volume up", "louder", "turn it up"):
+        return _control("louder")
+    if low in ("volume down", "quieter", "turn it down"):
+        return _control("quieter")
+    m = (re.fullmatch(r"(?:play|open|watch|put on) (.+) on youtube", s, re.I)
+         or re.fullmatch(r"(?:open |go to )?youtube (?:and )?(?:play|watch|search for|open) (.+)", s, re.I)
+         or re.fullmatch(r"open youtube (.+)", s, re.I))
+    if m:
+        return youtube_play(m.group(1))
+    m = (re.fullmatch(r"(?:play|put on) (.+) on spotify", s, re.I)
+         or re.fullmatch(r"(?:open )?spotify (?:and )?play (.+)", s, re.I))
+    if m:
+        return spotify_play(m.group(1))
+    m = re.fullmatch(r"(?:search|look up|find) (?:on )?youtube (?:for )?(.+)", s, re.I)
+    if m:
+        webbrowser.open("https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(m.group(1)))
+        return "Searching YouTube for " + m.group(1) + "."
+    m = re.fullmatch(r"(?:play|put on) (.+)", s, re.I)
+    if m:
+        return spotify_play(m.group(1))
+    m = re.fullmatch(r"open (.+)", s, re.I)
+    if m:
+        return open_target(m.group(1))
+    if low in ("wake up", "wake up jarvis"):
+        _greet("wake", "Good morning, sir.", WAKE_LATER)
+        for name in WAKE_UP:
+            open_target(name)
+            time.sleep(1)
+        return "Good to have you back, sir. Your workspace is opening."
+    return None
+
+
+TR_RULES = [
+    (r"(?:müziği |şarkıyı )?(?:durdur|duraklat|dur)(?: lütfen)?", "pause"),
+    (r"(?:müziğe |şarkıya )?devam(?: et| ettir)?(?: lütfen)?", "resume"),
+    (r"(?:sonraki|diğer|öbür)(?: şarkı| şarkıya geç)?|(?:şarkıyı )?geç", "next"),
+    (r"önceki(?: şarkı)?|geri al", "previous"),
+    (r"sesi? (?:aç|artır|yükselt)", "louder"),
+    (r"sesi? (?:kıs|azalt|düşür)", "quieter"),
+]
+
+
+def _turkish(s):
+    """Map Turkish / mixed commands ("anarchy high çalır mısın", "sesi 40 yap", "durdur") to the English ones."""
+    t = s.strip().strip(" .,!?")
+    low = t.lower()
+    for pat, eng in TR_RULES:
+        if re.fullmatch(pat, low):
+            return eng
+    m = re.fullmatch(r"ses(?:i|ini)? (?:yüzde |%)?(\d{1,3})(?: yap| olsun)?", low)
+    if m:
+        return "volume " + m.group(1)
+    m = re.fullmatch(r"(.+?)(?:['’]?(?:y?[ıiuü]|n[ıiuü]))? (?:çal|çalar mısın|çalır mısın|çalar misin|çalabilir misin|çalsana|aç bakalım çal|çal bakalım|çal lütfen|dinlet|dinletir misin)", t, re.I)
+    if m:
+        return "play " + m.group(1)
+    m = re.fullmatch(r"(?:şunu |bana )?çal[:,]? (.+)", t, re.I)
+    if m:
+        return "play " + m.group(1)
+    m = re.fullmatch(r"(.+?)(?:['’](?:y?[ıiuü]|n[ıiuü]))? (?:aç|açar mısın|açsana)", t, re.I)
+    if m and not re.search(r"\bses", m.group(1), re.I):
+        return "open " + m.group(1)
+    return s
+
+
+def handle(text):
+    """Return a spoken reply if text is a local laptop command, otherwise None."""
+    s = _turkish(text.strip().strip(" .,!?"))
+    s = FIXMAP.get(s.lower(), s)
+    s = re.sub(r"\s*%", " percent", s)
+    # STT sometimes glues the verb to the next word with no space
+    # ("OpenMetcan Bahar"); split it back so the open/play regexes still match.
+    s = re.sub(r"^((?i:open|play|watch))(?=[A-Z])", r"\1 ", s)    # also "OpenMertcan" with a capital O
+    w = s.lower()
+    if " " not in w and len(w) >= 4:
+        best = difflib.get_close_matches(w, ["pause", "resume", "next", "previous", "louder", "quieter"], n=1, cutoff=0.6)
+        if best:
+            s = best[0]
+    err = None
+    for attempt in range(3):
+        try:
+            return _handle(s, s.lower())
+        except urllib.error.HTTPError as e:
+            err = e
+            break
+        except urllib.error.URLError as e:
+            err = e
+            time.sleep(2)
+        except Exception as e:
+            err = e
+            break
+    print("local command error:", str(err)[:300], flush=True)
+    return "Something went wrong with that command, sir."
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "auth":
+        spotify_auth()
+        print("Spotify connected.")
+    elif len(sys.argv) > 1 and sys.argv[1] == "devices":
+        for d in _spotify("GET", "/me/player/devices").get("devices", []):
+            print(d.get("name"), "|", d.get("type"), "| active:", d.get("is_active"), "| volume:", d.get("volume_percent"))
+        st = _spotify("GET", "/me/player") or {}
+        print("playing:", st.get("is_playing"), "|", (st.get("item") or {}).get("name"), "|", (st.get("device") or {}).get("name"))
+    else:
+        print(handle(" ".join(sys.argv[1:])) or "(not a local command)")

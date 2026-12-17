@@ -1,0 +1,224 @@
+"""Answering one message: direct commands, history, model choice, and honesty checks.
+
+Flow for every message (WhatsApp text, voice transcript or laptop voice):
+  1. Direct commands (memory?, usage?, close doc ...) are answered without a model.
+  2. Deep questions (strategy, money, long messages) try the strong models first, with a deadline;
+     if they stall, the fast models answer and the strong ones rest for a while.
+  3. The answer is checked: if it claims an action ("alert set", "sent to your PC") or gives live data
+     without the matching tool having run, it is retried once; if it still cheats, the user gets an
+     honest "I could not do that" instead.
+"""
+import datetime
+import json
+import re
+import threading
+import time
+
+from . import config, events, llm, memory, prompt, registry, storage
+from .log import log
+
+HIST = "history.json"
+ARCHIVE = "archive.jsonl"
+_strong_rest_until = [0.0]
+
+
+class _Current(threading.local):
+    """The message being answered, per request thread (tools that need his own words read it). Separate per
+    thread so a WhatsApp message and a laptop question arriving together never see each other's words."""
+
+    def __init__(self):
+        self.text = ""
+
+    def get(self, key, default=None):
+        return getattr(self, key, default)
+
+    def __setitem__(self, key, value):
+        setattr(self, key, value)
+
+
+CURRENT = _Current()
+_lock = threading.Lock()
+
+DEEP = re.compile(
+    r"\b(?:strateg\w*|plan(?:s|ning)?|analy[sz]\w*|compar\w*|pros and cons|trade-?offs?|should i|"
+    r"what would you do|which (?:one )?is better|worth it|recommend\w*|advi[cs]e|explain why|"
+    r"why (?:does|did|is|are|would)|how (?:should|can) (?:i|we)|think (?:about|through|it)|decid\w*|"
+    r"invest\w*|portfolio|risk|budget|long[- ]term|strateji|analiz|karşılaştır|sence|düşün\w*|tavsiye|yatırım\w*)\b",
+    re.I)
+SIMPLE = re.compile(r"^\W*(?:remind|set|cancel|open|play|close|what(?:'s| is) the (?:weather|time|price)|hi|hello|"
+                    r"hey|thanks?)\b", re.I)
+
+HONEST_FAIL = "I am sorry, sir, I could not actually do that just now. Please ask me again in a moment."
+BRAIN_DOWN = ("I cannot reach my language model right now (Google's servers are busy or not answering), sir. "
+              "Please try again in a minute.")
+
+
+def needs_thinking(text):
+    t = (text or "").strip()
+    if not t or t.startswith("(document:"):
+        return False
+    if SIMPLE.match(t) and len(t.split()) < 12:
+        return False
+    return bool(DEEP.search(t)) or len(t.split()) >= 22
+
+
+# ---------------------------------------------------------------- history
+def _history():
+    return storage.load(HIST, [])
+
+
+def _remember(user_text, reply):
+    with storage.lock(HIST):
+        h = _history()
+        h += [["user", user_text], ["model", reply]]
+        storage.save(HIST, h[-60:])
+    storage.append_line(ARCHIVE, json.dumps({"t": datetime.datetime.now(config.TZ).isoformat(),
+                                             "u": user_text, "a": reply}, ensure_ascii=False))
+
+
+def _contents(text, doc_part=None):
+    recent = _history()[-(config.HISTORY_MESSAGES - 1):]
+    while recent and recent[0][0] == "model":
+        recent.pop(0)
+    contents = [llm.content(r, t) for r, t in recent] + [llm.content("user", text)]
+    if doc_part is not None:
+        contents[-1].parts.insert(0, doc_part)
+    return contents
+
+
+# ---------------------------------------------------------------- honesty checks
+def _violation(question, reply, called):
+    """(kind, reason) if this answer cannot be trusted, else None.
+    kind "claim": the reply says something was done, but no matching tool ran -> must never reach him.
+    kind "live":  a live-data question answered without any tool -> retried once, then accepted
+                  (the question may not really need live data, e.g. "how much is 5+5")."""
+    called = set(called)
+    for rx, tools in registry.CLAIMS:
+        if rx.search(reply) and not (called & tools):
+            return "claim", "claims an action without calling " + "/".join(sorted(tools))
+    if not called:
+        for rx in registry.LIVE:
+            if rx.search(question):
+                return "live", "live-data question answered without any tool"
+    return None
+
+
+def _generate(contents, deep):
+    """llm.Result for these contents. Deep questions race the strong models first, with the fast models
+    joining later as backups; if a fast model ends up answering, the strong ones rest for a while."""
+    system = prompt.build(registry.RULES)
+    if deep and time.time() >= _strong_rest_until[0]:
+        # two strong models first, then the fast ones join: a stalled strong chain costs at most ~8 s
+        fast = [m for m in config.FAST_MODELS if m not in config.STRONG_MODELS]
+        chain = config.STRONG_MODELS[:2] + fast + config.STRONG_MODELS[2:]
+        res = llm.run(contents, models=chain, deadline_s=config.FAST_DEADLINE, system=system, tools=registry.TOOLS,
+                      hedge_after=config.DEEP_HEDGE)
+        if res.model not in config.STRONG_MODELS:
+            _strong_rest_until[0] = time.time() + config.STRONG_REST
+            log("brain", "strong models too slow (%s answered); strong rest %d min" % (res.model, config.STRONG_REST // 60))
+        return res
+    return llm.run(contents, models=config.FAST_MODELS, deadline_s=config.FAST_DEADLINE,
+                   system=system, tools=registry.TOOLS)
+
+
+def answer(text, doc_part=None, deep=None):
+    """The model's checked reply to text (no history saved)."""
+    if deep is None:
+        deep = needs_thinking(text)
+    contents = _contents(text, doc_part)
+    res = _generate(contents, deep)
+    reply, called = res.text, res.called
+    problem = _violation(text, reply, called)
+    if problem is None:
+        return reply or "I have nothing to say, sir."
+    kind, why = problem
+    log("brain", "untrustworthy answer (%s), retrying once: %r" % (why, reply[:120]))
+    note = ("\n\n(Your previous draft was rejected because it %s. Call the right tool now, or say plainly "
+            "that you cannot.)" % why)
+    contents[-1].parts.append(llm.part_text(note))
+    try:
+        res2 = _generate(contents, deep)
+    except (llm.LLMUnavailable, llm.LLMBadRequest):
+        return HONEST_FAIL
+    reply2, called2 = res2.text, called + res2.called
+    problem2 = _violation(text, reply2, called2)
+    if reply2 and (problem2 is None or problem2[0] == "live"):
+        return reply2
+    log("brain", "still claims an action without a tool after retry -> honest failure")
+    return HONEST_FAIL
+
+
+def ask(text, store=True, doc_part=None):
+    """Full handling of one user message. Never raises; always returns something to say."""
+    text = (text or "").strip()
+    if not text:
+        return "I did not catch that, sir."
+    for rx, handler in registry.COMMANDS:
+        m = rx.search(text)
+        if m:
+            reply = handler(text, m)
+            if store:
+                _remember(text, reply)
+            return reply
+    deep = None
+    for prefix in ("think:", "deep:", "detail:"):
+        if text.lower().startswith(prefix):
+            text, deep = text[len(prefix):].strip(), True
+    if doc_part is None:
+        doc_part = _doc_part()
+    CURRENT["text"] = text
+    t0 = time.monotonic()
+    try:
+        reply = answer(text, doc_part, deep)
+        events.ok("model")
+    except llm.LLMUnavailable as e:
+        log("brain", "no model answered:", e)
+        events.record("model", str(e))
+        reply = BRAIN_DOWN
+    except llm.LLMBadRequest:
+        reply = "Something in my set-up is broken (the request was rejected), sir. I have logged it."
+    except Exception as e:
+        log("brain", "error:", repr(e)[:300])
+        events.record("bug", "answering crashed: " + repr(e)[:150])
+        reply = "Something went wrong on my side, sir: " + str(e)[:150]
+    log("ask", "%.1fs %r" % (time.monotonic() - t0, text[:60]))
+    if store:
+        _remember(text, reply)
+    return reply
+
+
+def _doc_part():
+    for mod in registry.skills:
+        fn = getattr(mod, "current_doc_part", None)
+        if fn:
+            return fn()
+    return None
+
+
+# ---------------------------------------------------------------- core commands (memory)
+def _cmd_memory(text, m):
+    items = memory.lines()
+    return "\n".join("%d. %s" % (i + 1, l) for i, l in enumerate(items)) or "Nothing saved yet, sir."
+
+
+def _cmd_forget(text, m):
+    removed = memory.remove(int(m.group(1)))
+    return ("Forgot: " + removed) if removed else "There is no memory with that number, sir."
+
+
+def _cmd_forget_all(text, m):
+    memory.clear()
+    return "Memory cleared, sir."
+
+
+def _cmd_remember(text, m):
+    memory.add(m.group(1))
+    return "Noted. I will remember that, sir."
+
+
+CORE_COMMANDS = [
+    (re.compile(r"^\s*(?:memory|hafıza|hafiza)\s*\?\s*$", re.I), _cmd_memory),
+    (re.compile(r"^\s*forget\s+(\d+)\s*$", re.I), _cmd_forget),
+    (re.compile(r"^\s*(?:forget everything|hepsini unut)\s*$", re.I), _cmd_forget_all),
+    (re.compile(r"^\s*(?:remember|hatırla|hatirla)\s*:\s*(.+)$", re.I | re.S), _cmd_remember),
+]
