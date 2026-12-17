@@ -51,8 +51,13 @@ def _fake_env():
     sys.path.insert(0, APP)
 
 
+LAPTOP_MODULES = ("common", "speech_text", "server_link", "audio", "bubble", "jarvis_hud", "local_commands")
+
+
 def load(path, name):
     _fake_env()
+    for m in LAPTOP_MODULES:                      # fresh copies, so settings are read again for every test
+        sys.modules.pop(m, None)
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -85,8 +90,11 @@ def test_text_helpers_unchanged():
 
 
 def test_server_address_comes_from_laptop_env(tmp_path, monkeypatch):
-    src = open(os.path.join(APP, "jarvis_app.py"), encoding="utf-8").read()
-    assert not __import__("re").search(r"\d+\.\d+\.\d+\.\d+", src.replace("127.0.0.1", "").replace("203.0.113.10", ""))   # no real IPs
+    for f in os.listdir(APP):                     # no real IP address in any laptop file
+        if f.endswith(".py"):
+            src = open(os.path.join(APP, f), encoding="utf-8").read()
+            assert not __import__("re").search(r"\d+\.\d+\.\d+\.\d+",
+                                               src.replace("127.0.0.1", "").replace("203.0.113.10", "")), f
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.delenv("JARVIS_SERVER", raising=False)
@@ -101,3 +109,82 @@ def test_follow_up_accepts_wake_up_but_not_chatter():
     ok = lambda t: bool(m.SHORT_CMD_RE.fullmatch(t.strip(" .,!?")))
     assert ok("Wake up.") and ok("wake up jarvis") and ok("pause") and ok("sesi kıs")
     assert not ok("wake up early tomorrow") and not ok("I need to wake up") and not ok("what's up")
+
+
+# ---------------------------------------------------------------- the split into modules
+def test_app_is_split_into_small_modules():
+    for f in ("common", "speech_text", "server_link", "audio", "bubble", "jarvis_app"):
+        n = len(open(os.path.join(APP, f + ".py"), encoding="utf-8").read().splitlines())
+        assert n < 320, (f, n)
+
+
+def test_quit_stops_the_live_tunnel():
+    """The tunnel is created later by server_link; quitting must stop that one (not a stale copy)."""
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_quit")
+    stopped = []
+    m.server_link.tunnel = types.SimpleNamespace(terminate=lambda: stopped.append(1))
+    m.Controller(types.SimpleNamespace(quit=lambda: stopped.append("quit"))).on_quit()
+    assert stopped == [1, "quit"]
+
+
+def test_wake_word_uses_the_model_and_microphone_set_at_startup():
+    import numpy as np
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_wake")
+    m.audio_mod.oww = types.SimpleNamespace(reset=lambda: None, predict=lambda frame: {"hey_jarvis": 0.9})
+    m.audio_mod.stream = types.SimpleNamespace(read=lambda n: (np.full((n, 1), 0.05, dtype=np.float32), None))
+    m.STATE["listening"] = True
+    assert m.wait_for_wake() is True
+
+
+def test_say_is_reachable_for_local_commands_greetings():
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_say")
+    assert callable(m.say) and m.say is m.audio_mod.say
+
+
+def test_main_loop_never_keeps_a_copy_of_live_state():
+    """stream, oww, tunnel and BRIDGE change while running; jarvis_app must always reach them through their
+    module (audio.stream, server_link.tunnel ...), never by a bare name that could be a stale copy."""
+    import ast
+    tree = ast.parse(open(os.path.join(APP, "jarvis_app.py"), encoding="utf-8").read())
+    bare = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} & {"stream", "oww", "tunnel", "BRIDGE"}
+    assert not bare, bare
+    assert not any(isinstance(n, ast.Call) and getattr(n.func, "id", "") == "globals" for n in ast.walk(tree))
+
+
+def test_no_function_hides_a_module_with_a_local_variable():
+    """A local variable named like an imported module (e.g. 'audio') makes every use of the module in that
+    function fail at run time ('cannot access local variable'). This happened once; never again."""
+    import ast
+    for f in os.listdir(APP):
+        if not f.endswith(".py"):
+            continue
+        tree = ast.parse(open(os.path.join(APP, f), encoding="utf-8").read())
+        modules = {a.asname or a.name.split(".")[0] for n in tree.body if isinstance(n, ast.Import) for a in n.names}
+        for fn in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+            assigned = {t.id for n in ast.walk(fn) if isinstance(n, (ast.Assign, ast.AugAssign, ast.For, ast.With))
+                        for t in ast.walk(n.targets[0] if isinstance(n, ast.Assign) else
+                                          (n.target if not isinstance(n, ast.With) else n))
+                        if isinstance(t, ast.Name) and isinstance(t.ctx, ast.Store)}
+            assert not (assigned & modules), (f, fn.name, assigned & modules)
+
+
+def test_main_loop_starts_up():
+    """Run the real start-up part of the main loop with a fake microphone and wake-word model."""
+    import numpy as np
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_start")
+    owm = types.ModuleType("openwakeword.model")
+    owm.Model = lambda **k: types.SimpleNamespace(reset=lambda: None, predict=lambda f: {"hey_jarvis": 0.0})
+    sys.modules["openwakeword"] = types.ModuleType("openwakeword")
+    sys.modules["openwakeword.model"] = owm
+    sys.modules["openwakeword.utils"] = types.SimpleNamespace(download_models=lambda names: None)
+    m.ensure_tunnel = lambda: None
+    m.open_stream = lambda: setattr(m.audio_mod, "stream", types.SimpleNamespace(
+        read=lambda n: (np.full((n, 1), 0.01, dtype=np.float32), None)))
+    m.STATE["listening"] = False                       # stop right after start-up
+    logged = []
+    m.log = lambda *a: logged.append(" ".join(map(str, a)))
+    t = __import__("threading").Thread(target=m.voice_loop, daemon=True)
+    t.start()
+    t.join(2)
+    assert any("ready (cloud voice" in l for l in logged), logged
+    assert not any("startup error" in l for l in logged), logged

@@ -1,0 +1,105 @@
+"""Text rules: misheard words, command patterns, and turning an answer into something worth speaking."""
+import re
+
+
+SPEAK_MAX = 400
+# Artists he plays: kept for item 8 (better speech recognition), to hint the transcriber at these names.
+ARTISTS = (
+    "Ati242 Uzi Era7capone Khontkar 13 Killoki Motive Lvbel C5 Blok3 Organize "
+    "Cakal ElMusto Swirf Ben Fero Heijan Muti Keisan Zen-G Gazapizm Contra Vio "
+    "Ceza Sagopa Kajmer Sanisher Ezhel Hidra Sehinsah Tepki Reynmen Mode XL "
+    "Server Uraz Young Bego No Microphone Patron Allame Mertcan Bahar Da Poet"
+)
+HALLUC = {"thank you", "thanks for watching", "thank you for watching", "thanks for listening", "please subscribe", "subscribe", "see you next time", "see you in the next video", "thanks", "you", "bye", "okay", "so", "yeah", "hmm", "uh", "oh", "um"}
+
+
+YES_NO_RE = re.compile(r"(?:yes|yeah|yep|sure|do it|go ahead|confirm|no|nope|cancel|evet|tamam|olur|yap|hayır|hayir|iptal)"
+                       r"(?:,? (?:please|sir|jarvis))?", re.I)
+SHORT_CMD_RE = re.compile(r"(?:pause|stop|resume|continue|next|skip|previous|louder|quieter|"
+                          r"volume (?:up|down|\d{1,3}(?: ?(?:%|percent))?)|close (?:the )?doc\w*|wake up(?: jarvis)?|"
+                          r"durdur|duraklat|dur|devam(?: et)?|sonraki(?: şarkı)?|geç|önceki|sesi? (?:aç|kıs|\d{1,3}))",
+                          re.I)
+CLOSE_DOC_RE = re.compile(r"^\W*(?:please\s+)?(?:close|clear|forget|end|drop)\W+(?:the\s+|that\s+|this\s+)?"
+                          r"(?:doc|docs|dock|doc\.|document|dodge|pdf|file|duck)\b", re.I)
+
+
+def _local_failed(t):
+    return t.startswith(("Something went wrong", "I could not", "I found nothing", "My YouTube", "I cannot"))
+
+
+WAKE_RE = re.compile(r"\b(jarvis|jarvas|jervis|garvis|jarvus|harvis|jairus|jarvish|jarves|jarvez|jarvice|jarvic|gervis|jervas)\b", re.I)
+
+# Whisper often garbles longer/less-common crypto terms into real dictionary
+# words it knows ("Ethereum" -> "Eterio"/"Aeternium"). A blind fuzzy-match
+# against a coin-name list was tried and rejected here: it also mis-fires on
+# ordinary words ("reminder" -> "render" at 0.86 similarity, "weather" ->
+# "tether" at 0.77, "please" -> "pepe" at 0.60), which would silently break
+# unrelated commands like setting reminders. So this uses two safer layers
+# instead: (1) exact ticker-word matching, only applied when the sentence
+# already contains a clear crypto-context word, and (2) an explicit, easily
+# extended list of mishearings actually observed in voice.log. It won't catch
+# every possible coin sight-unseen, but it never corrupts unrelated commands,
+# and extending it when a new coin trips it up is a one-line addition.
+# Only tickers that aren't also ordinary Turkish/English words, so they never
+# get pulled out of a song title, a Turkish sentence, or any other command
+# ("sol"=left, "ada"=island, "ton", "dot", "uni", "sui", "sei", "atom", "link"
+# are all real words in everyday use and were deliberately left out).
+_COIN_TICKERS = {
+    "btc": "bitcoin", "eth": "ethereum", "xrp": "ripple", "doge": "dogecoin",
+    "ltc": "litecoin", "avax": "avalanche", "matic": "polygon", "trx": "tron",
+    "shib": "shiba inu", "xmr": "monero", "xlm": "stellar",
+    "bnb": "binance coin", "usdt": "tether", "usdc": "usd coin",
+}
+_CRYPTO_TRIGGERS = {"price", "worth", "coin", "crypto", "trading", "chart", "ath",
+                     "portfolio", "position", "pump", "dump", "buy", "sell", "token",
+                     "market", "ticker", "value", "bingx", "futures"}
+_MISHEAR = {
+    r"\b(eterio|etherio|aeternium|aeterium|etherium|etherum|ethirium|atherium|a theorem|a theorum|ether ium)\b": "ethereum",
+    r"\bbit coin\b": "bitcoin",
+    r"\b(prayer|praise|prize)\b": "price",
+    r"\ba+\.?a+\.?t+\.?h+\.?\b": "ATH",
+    r"\ball time high\b": "ATH",
+}
+
+
+def _fix_misheard(text):
+    lower = text.lower()
+    has_crypto_context = any(re.search(r"\b" + re.escape(t) + r"\b", lower) for t in _CRYPTO_TRIGGERS)
+    if has_crypto_context:
+        words = text.split()
+        for idx, w in enumerate(words):
+            m = re.match(r"^([A-Za-z]+)([’']s)?[,.!?]*$", w)
+            if m and m.group(1).lower() in _COIN_TICKERS:
+                words[idx] = _COIN_TICKERS[m.group(1).lower()] + (m.group(2) or "")
+        text = " ".join(words)
+    for pat, repl in _MISHEAR.items():
+        text = re.sub(pat, repl, text, flags=re.I)
+    return text
+
+
+def _speakable(t):
+    t = re.sub(r"[*_`#]+", "", t)
+    t = re.sub(r"\s*,\s*sir\s*,", ",", t, flags=re.I)
+    t = t.strip()  # sir-once
+    if t and not re.search(r"\bsir\b", t, flags=re.I):
+        m = re.search(r"[.!?]*\s*$", t)
+        end = m.group(0).strip() or "."
+        body = t[: len(t) - len(m.group(0))].rstrip(" ,;:")
+        t = body + ", sir" + end
+    return t
+
+
+# what the transcriber writes when there was no real speech ("<noise>", "[inaudible]", "(silence)")
+NONSPEECH = re.compile(r"^\W*(?:[<\[(][^>\])]*[>\])]|noise|silence|inaudible|unintelligible|music|no speech)?\W*$", re.I)
+
+
+def _tts_chunks(text):
+    """Split into sentences, merging very short ones, so the first one can play sooner."""
+    parts = [x for x in re.split(r"(?<=[.!?])\s+", text) if x.strip()]
+    chunks = []
+    for part in parts:
+        if chunks and len(chunks[-1]) < 40:
+            chunks[-1] += " " + part
+        else:
+            chunks.append(part)
+    return chunks or [text]

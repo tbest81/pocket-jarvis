@@ -1,0 +1,185 @@
+"""Microphone and speaker: recording a command, the "hey jarvis" wake word, and playing answers."""
+import os
+import queue
+import threading
+import time
+from collections import deque
+
+import numpy as np
+import sounddevice as sd
+
+from common import HOME, SR, STATE, bubble, log
+from server_link import _fetch_wav
+from speech_text import SPEAK_MAX, _speakable, _tts_chunks
+
+
+BLOCK = 800
+SIL_BLOCKS = int(1.0 * SR / BLOCK)  # was 0.6s: too quick, cut sentences off mid-pause (e.g. recalling a song title)
+MAX_BLOCKS = int(30 * SR / BLOCK)
+PRE_BLOCKS = int(0.6 * SR / BLOCK)
+NOISE = {"floor": 0.004}
+stream = None
+
+
+def open_stream():
+    global stream
+    try:
+        if stream is not None:
+            stream.stop()
+            stream.close()
+    except Exception:
+        pass
+    stream = sd.InputStream(samplerate=SR, channels=1, dtype="float32", blocksize=BLOCK)
+    stream.start()
+
+
+def flush():
+    if stream is None:
+        return
+    n = stream.read_available
+    if n:
+        stream.read(n)
+
+
+def listen(threshold, max_wait, long_ok=False):
+    pre = deque(maxlen=PRE_BLOCKS)
+    frames = []
+    started = False
+    silent = 0
+    waited = 0.0
+    while True:
+        if not STATE["listening"]:
+            return None
+        block = stream.read(BLOCK)[0][:, 0].copy()
+        rms = float(np.sqrt(np.mean(block ** 2)))
+        thr = max(0.010, NOISE["floor"] * 3.0)
+        loud = rms > thr
+        if not started and not loud:
+            NOISE["floor"] = 0.97 * NOISE["floor"] + 0.03 * rms
+        if not STATE["busy"]:
+            if started or STATE["follow"] or long_ok:
+                STATE["ui"] = "listening"
+                STATE["level"] = min(1.0, rms * 9.0)
+            else:
+                STATE["ui"] = "idle"
+                STATE["level"] = 0.0
+        if not started:
+            if loud:
+                started = True
+                frames = list(pre) + [block]
+            else:
+                pre.append(block)
+                waited += BLOCK / SR
+                if waited >= max_wait:
+                    return None
+        else:
+            frames.append(block)
+            silent = 0 if loud else silent + 1
+            # long sentences get a bit more pause tolerance (thinking mid-sentence), no 7 s cut any more
+            sil_need = SIL_BLOCKS if len(frames) * BLOCK / SR < 4.0 else int(1.4 * SR / BLOCK)
+            cap = MAX_BLOCKS if (long_ok or not STATE["follow"]) else int(15 * SR / BLOCK)
+            if silent >= sil_need or len(frames) >= cap:
+                return np.concatenate(frames)
+
+
+# ---------------------------------------------------------------- cloud voice
+# Hearing and speaking now happen on the server: Gemini transcribes (much better
+# with Turkish names than local Whisper), ElevenLabs speaks with the same voice as
+# WhatsApp (set there with /voice). Locally only the tiny "hey jarvis" detector runs.
+WAKE_THRESHOLD = 0.3   # his 'hey jarvis' scores 0.2-0.5; other sounds stay at 0.00-0.03
+# The laptop mic records very quietly (speech peaks ~0.03-0.1), and the wake model expects
+# normal levels, so the audio is boosted before it. Tunable in jarvis-data/wake_gain.txt.
+WAKE_GAIN = 8.0
+oww = None
+
+
+def say(text):
+    """Speak with the cloud voice. Sentence 1 starts playing while the rest is still being made."""
+    text = _speakable(text)
+    if not text:
+        return
+    if len(text) > SPEAK_MAX:      # long answers: speak the start, the full text is in Recent (saves credits)
+        cut = text[:SPEAK_MAX]
+        end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+        text = cut[:end + 1] if end > SPEAK_MAX // 3 else cut.rsplit(" ", 1)[0] + "..."
+    t0 = time.time()
+    q = queue.Queue()
+
+    def producer():
+        for chunk in _tts_chunks(text):
+            try:
+                q.put(_fetch_wav(chunk))
+            except Exception as e:
+                log("cloud tts error", e)
+                q.put(e)
+        q.put(None)
+
+    threading.Thread(target=producer, daemon=True).start()
+    out, played_any = None, False
+    try:
+        while True:
+            item = q.get()
+            if item is None:
+                break
+            if isinstance(item, Exception):
+                continue
+            rate, data, voice = item
+            if out is None:
+                log("tts first audio %.1fs (%s)" % (time.time() - t0, voice))
+                STATE["ui"] = "speaking"
+                out = sd.OutputStream(samplerate=rate, channels=1, dtype="float32")
+                out.start()
+            played_any = True
+            step = rate // 20
+            for i in range(0, len(data), step):
+                blk = data[i:i + step]
+                STATE["level"] = min(1.0, float(np.sqrt(np.mean(blk ** 2))) * 5.0) if len(blk) else 0.0
+                out.write(blk.reshape(-1, 1))
+    finally:
+        STATE["level"] = 0.0
+        if out is not None:
+            try:
+                out.stop()
+                out.close()
+            except Exception:
+                pass
+    if not played_any:
+        bubble(text)                      # at least show it if the voice is unavailable
+    time.sleep(0.2)
+    flush()
+
+
+def _wake_gain():
+    try:
+        with open(os.path.join(HOME, "jarvis-data", "wake_gain.txt"), encoding="utf-8") as f:
+            return float(f.read().strip())
+    except Exception:
+        return WAKE_GAIN
+
+
+def wait_for_wake():
+    """Block until 'hey jarvis' is heard (True) or listening is switched off (False)."""
+    oww.reset()
+    gain = _wake_gain()
+    buf = np.zeros(0, dtype=np.int16)
+    best, best_t, peak = 0.0, time.time(), 0.0
+    while True:
+        if not STATE["listening"]:
+            return False
+        block = stream.read(BLOCK)[0][:, 0]
+        if not STATE["busy"]:
+            STATE["ui"] = "idle"
+            STATE["level"] = 0.0
+        peak = max(peak, float(np.max(np.abs(block))))
+        buf = np.concatenate([buf, (np.clip(block * gain, -1.0, 1.0) * 32767).astype(np.int16)])
+        while len(buf) >= 1280:
+            frame, buf = buf[:1280], buf[1280:]
+            score = max(oww.predict(frame).values())
+            best = max(best, score)
+            if score >= WAKE_THRESHOLD:
+                log("wake word (%.2f, gain %.0f)" % (score, gain))
+                return True
+        if time.time() - best_t >= 3.0:          # diagnostics: something was said but not enough
+            if best >= 0.05 or peak >= 0.05:
+                log("wake check: best score %.2f, mic peak %.3f (gain %.0f)" % (best, peak, gain))
+            best, best_t, peak = 0.0, time.time(), 0.0

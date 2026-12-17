@@ -58,11 +58,20 @@ while WhatsApp is disconnected, text messages are queued.
 
 ## Laptop (`laptop/`)
 
-`jarvis_app.py` listens for "Hey Jarvis" (openWakeWord), records the command, sends it to the server for
-transcription, runs it locally if it is a local command (`local_commands.py`: Spotify, YouTube, apps, volume,
-English and Turkish), otherwise asks the server and speaks the answer. `jarvis_hud.py` is the full-screen HUD fed
-by `GET /status`. `pc_remote.py` is the token-protected API the server uses (over a reverse SSH tunnel) for
-WhatsApp PC control.
+| file | what it does |
+|---|---|
+| `jarvis_app.py` | the main loop: wait for "hey jarvis", record, run a local command or ask the server, speak; starts the window |
+| `audio.py` | microphone stream, recording a command, the openWakeWord "hey jarvis" detector, playing answers |
+| `server_link.py` | SSH tunnel to the server, `/ask`, cloud speech-to-text and text-to-speech |
+| `speech_text.py` | text rules: misheard words, command patterns, cleaning an answer for speech |
+| `common.py` | settings from `laptop.env`, the log, the shared `STATE` the HUD draws |
+| `bubble.py` | the short notice bubble at the top of the screen |
+| `jarvis_hud.py` | the full-screen HUD fed by `GET /status` |
+| `local_commands.py` | Spotify, YouTube, apps, volume, "wake up" — English and Turkish |
+| `pc_remote.py` | token-protected API the server uses (reverse SSH tunnel) for WhatsApp PC control |
+
+Values that change while the app runs (the microphone stream, the wake-word model, the tunnel) live in one module
+and are always reached through it (`audio.stream`, `server_link.tunnel`); a test checks that.
 
 ## Settings and secrets
 
