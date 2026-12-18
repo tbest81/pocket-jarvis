@@ -11,7 +11,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from .. import storage
+from .. import config, storage
 from ..claims import claim, live
 from ..log import log
 
@@ -198,7 +198,7 @@ def _check_alerts(ctx):
             hits.append((it, q))
     # an alert is finished only once WhatsApp took the message; otherwise it is tried again
     ids = {it["id"] for it, q in hits
-           if ctx.notify("Price alert %d, sir: %s (%s %s)" % (it["id"], _fmt(q), it["cond"].replace("_", " "),
+           if ctx.notify(config.URGENT + "Price alert %d, sir: %s (%s %s)" % (it["id"], _fmt(q), it["cond"].replace("_", " "),
                                                                it["value"])) is not False}
     if not ids:
         return

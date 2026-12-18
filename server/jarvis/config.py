@@ -33,6 +33,10 @@ BILL_DAY = int(os.environ.get("JARVIS_BILL_DAY", "0") or 0)
 BILL_NOTE = os.environ.get("JARVIS_BILL_NOTE", "the server invoice is due soon.")
 
 
+URGENT = "\U0001F6A8 "   # leads every message that needs him now: money moved, a position hit stop/liquidation,
+                          # a price alert; quiet news, reminders and digests never carry it
+
+
 def today_text():
     """e.g. "Friday 18 December 2026" in his time zone; put next to web and news results."""
     import datetime

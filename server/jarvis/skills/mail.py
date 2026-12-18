@@ -344,7 +344,7 @@ def _bank_line(it):
     m = WITHDRAWAL.search(html.unescape(it.get("snippet", "")))
     what = ("cash withdrawal on %s at the ATM in %s" % (m.group("date"), m.group("place").strip(" ,."))
             if m else "\"%s\"" % it["subject"])
-    return ("UniCredit: " + what + ". If this was not you, block the card in the UniCredit app now, sir.")
+    return (config.URGENT + "UniCredit: " + what + ". If this was not you, block the card in the UniCredit app now, sir.")
 
 
 def _poll(notify):
