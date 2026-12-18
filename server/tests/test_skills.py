@@ -619,7 +619,7 @@ def test_price_alert_fires_once_and_is_retried_if_whatsapp_is_down():
         ctx = Ctx()
         market._check_alerts(ctx)
         market._check_alerts(ctx)
-        assert [s.split(",")[0] for s in ctx.sent] == ["Price alert 1", "Price alert 3"]
+        assert [s.split(",")[0] for s in ctx.sent] == [config.URGENT + "Price alert 1", config.URGENT + "Price alert 3"]
         assert market.remove_price_alert("2") == "Alert 2 removed."
     finally:
         market.quote = saved
@@ -690,7 +690,7 @@ def test_bank_withdrawal_is_sent_at_once_even_at_night(gmail, monkeypatch):
         mail.QUIET_UNTIL_HOUR = 25                              # night: only the bank mail goes out
         mail._poll(sent.append)
         mail._poll(sent.append)
-        assert sent == ["UniCredit: cash withdrawal on 03/12/2026 at the ATM in TORINO - VIA D'OVIDIO, 6. "
+        assert sent == [config.URGENT + "UniCredit: cash withdrawal on 03/12/2026 at the ATM in TORINO - VIA D'OVIDIO, 6. "
                         "If this was not you, block the card in the UniCredit app now, sir."]
         mail.QUIET_UNTIL_HOUR = 0                               # morning: the rest, the withdrawal not again
         mail._poll(sent.append)
@@ -700,8 +700,16 @@ def test_bank_withdrawal_is_sent_at_once_even_at_night(gmail, monkeypatch):
         gmail["ids"].append("a1b2c3d4e5f60013")
         mail._poll(sent.append)
         mail._poll(sent.append)
-        assert len(sent) == 3 and sent[2].startswith('UniCredit: "Prelievo Smart')
+        assert len(sent) == 3 and sent[2].startswith(config.URGENT + 'UniCredit: "Prelievo Smart')
     finally:
         mail.QUIET_UNTIL_HOUR = saved
         for k in ("a1b2c3d4e5f60010", "a1b2c3d4e5f60011", "a1b2c3d4e5f60012", "a1b2c3d4e5f60013"):
             MSGS.pop(k, None)
+
+
+def test_only_bad_closes_are_marked_urgent():
+    r = {"symbol": "BTC-USDT", "side": "long", "entry": 100.0, "exit": 90.0, "move": -10.0, "net": -5.0,
+         "roe": -50.0, "known": True, "fee": -0.1, "fund": 0.0}
+    assert bingx._close_text(dict(r, how="stop loss"), 10.0).startswith(config.URGENT)
+    assert bingx._close_text(dict(r, how="liquidated"), None).startswith(config.URGENT)
+    assert not bingx._close_text(dict(r, how="take profit"), 10.0).startswith(config.URGENT)

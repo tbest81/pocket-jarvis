@@ -421,7 +421,7 @@ def _close_text(r, eq):
          % (r["symbol"], r["side"], how, _p(r["entry"]), _p(r["exit"]), r["move"], r["net"], r["roe"], est, r["fee"], r["fund"]))
     if eq is not None:
         s += "Balance now: %.2f USDT." % eq
-    return s
+    return (config.URGENT + s) if r["how"] in ("stop loss", "liquidated") else s
 
 
 def _cycle(notify):
