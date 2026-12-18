@@ -219,3 +219,52 @@ def test_bring_to_front_restores_a_minimised_window():
                                 activateWindow=lambda: calls.append("activate"))
     m._bring_to_front(win)
     assert calls == ["normal", "raise", "activate"]
+
+
+def test_start_up_logs_each_step_and_skips_download_when_model_is_there(tmp_path):
+    import numpy as np
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_steps")
+    pkg = tmp_path / "openwakeword"
+    (pkg / "resources" / "models").mkdir(parents=True)
+    (pkg / "resources" / "models" / "hey_jarvis_v0.1.onnx").write_text("x")
+    oww = types.ModuleType("openwakeword")
+    oww.__file__ = str(pkg / "__init__.py")
+    owm = types.ModuleType("openwakeword.model")
+    owm.Model = lambda **k: types.SimpleNamespace(reset=lambda: None, predict=lambda f: {"hey_jarvis": 0.0})
+    downloads = []
+    sys.modules["openwakeword"] = oww
+    sys.modules["openwakeword.model"] = owm
+    sys.modules["openwakeword.utils"] = types.SimpleNamespace(download_models=lambda n: downloads.append(n))
+    m.ensure_tunnel = lambda: None
+    m.open_stream = lambda: setattr(m.audio_mod, "stream", types.SimpleNamespace(
+        read=lambda n: (np.full((n, 1), 0.01, dtype=np.float32), None)))
+    m.STATE["listening"] = False
+    logged = []
+    m.log = lambda *a: logged.append(" ".join(map(str, a)))
+    th = __import__("threading").Thread(target=m.voice_loop, daemon=True)
+    th.start()
+    th.join(2)
+    steps = [l for l in logged if l.startswith("start-up steps:")]
+    assert steps and "tunnel" in steps[0] and "wake model" in steps[0] and "microphone" in steps[0], logged
+    assert downloads == [] and "wake download" not in steps[0]        # model on disk: no online check
+
+
+def test_two_threads_never_start_two_tunnels():
+    import threading as _t
+    load(os.path.join(APP, "jarvis_app.py"), "app_tun")
+    sl = sys.modules["server_link"]
+    started = []
+    sl.port_open = lambda: False
+    sl.SERVER = "root@203.0.113.10"
+    sl.tunnel = None
+
+    def fake_popen(*a, **k):
+        time.sleep(0.2)
+        started.append(1)
+        return types.SimpleNamespace(poll=lambda: None)
+
+    sl.subprocess = types.SimpleNamespace(Popen=fake_popen)
+    ts = [_t.Thread(target=sl.ensure_tunnel) for _ in range(2)]
+    [x.start() for x in ts]
+    [x.join() for x in ts]
+    assert started == [1]

@@ -183,3 +183,13 @@ def wait_for_wake():
             if best >= 0.05 or peak >= 0.05:
                 log("wake check: best score %.2f, mic peak %.3f (gain %.0f)" % (best, peak, gain))
             best, best_t, peak = 0.0, time.time(), 0.0
+
+
+def wake_model_present():
+    """True if the "hey jarvis" model is already on disk, so start-up needs no download check online."""
+    try:
+        import openwakeword
+        folder = os.path.join(os.path.dirname(openwakeword.__file__), "resources", "models")
+        return any(f.startswith("hey_jarvis") for f in os.listdir(folder))
+    except Exception:
+        return False

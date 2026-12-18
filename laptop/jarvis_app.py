@@ -60,19 +60,33 @@ def run_text(text):
 
 
 def voice_loop():
+    steps, t = [], time.time()
+
+    def step(name):
+        nonlocal t
+        steps.append("%s %.1fs" % (name, time.time() - t))
+        t = time.time()
+
     try:
         ensure_tunnel()
+        step("tunnel")
         from openwakeword.model import Model
-        try:
-            import openwakeword.utils as owu
-            owu.download_models(["hey_jarvis"])
-        except Exception as e:
-            log("wake model download skipped:", e)
+        step("wake import")
+        if not audio_mod.wake_model_present():
+            try:
+                import openwakeword.utils as owu
+                owu.download_models(["hey_jarvis"])
+            except Exception as e:
+                log("wake model download skipped:", e)
+            step("wake download")
         audio_mod.oww = Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
+        step("wake model")
         open_stream()
         levels = [float(np.sqrt(np.mean(audio_mod.stream.read(BLOCK)[0] ** 2))) for _ in range(20)]
         threshold = max(0.005, float(np.mean(levels)) * 2.5)
         NOISE["floor"] = max(0.002, float(np.mean(levels)))
+        step("microphone")
+        log("start-up steps:", ", ".join(steps))
     except Exception as e:
         log("startup error", e)
         STATE["ui"] = "paused"

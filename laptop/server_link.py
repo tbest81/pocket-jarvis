@@ -31,7 +31,15 @@ def port_open():
         s.close()
 
 
+_tunnel_lock = threading.Lock()     # the watchdog and a question may both find the tunnel down at once
+
+
 def ensure_tunnel():
+    with _tunnel_lock:
+        _ensure_tunnel()
+
+
+def _ensure_tunnel():
     global tunnel
     if port_open():
         return
