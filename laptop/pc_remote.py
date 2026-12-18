@@ -11,6 +11,7 @@ Routes (POST, JSON):
   /screenshot                    -> {"jpg_b64"}
   /power     {"action","target"} -> lock | sleep | shutdown | restart | cancel | close_app
   /file      {"name"}           -> {"name","mime","b64"} from Desktop / Downloads / Documents
+  /save      {"name","b64"}     -> saves a file sent on WhatsApp into Downloads (never overwrites)
 """
 import base64
 import json
@@ -28,6 +29,7 @@ HOME = os.path.expanduser("~")
 TOKEN_FILE = os.path.join(HOME, "jarvis-data", "pc_token.txt")
 FILE_DIRS = [os.path.join(HOME, d) for d in ("Desktop", "Downloads", "Documents")]
 MAX_FILE = 15 * 1024 * 1024
+MAX_SAVE = 50 * 1024 * 1024
 NO_WINDOW = 0x08000000
 
 
@@ -97,6 +99,22 @@ def _find_file(name):
     return best
 
 
+def save_download(name, data, folder=None):
+    """Save a file into Downloads under its own name; only the bare file name is used (no folders, no '..'),
+    and an existing file is never overwritten: 'notes.pdf' -> 'notes (1).pdf'."""
+    folder = folder or os.path.join(HOME, "Downloads")
+    os.makedirs(folder, exist_ok=True)
+    base = os.path.basename((name or "").replace("\\", "/"))
+    safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).strip(" .") or "file"
+    stem, ext = os.path.splitext(safe)
+    path, i = os.path.join(folder, safe), 1
+    while os.path.exists(path):
+        path, i = os.path.join(folder, "%s (%d)%s" % (stem, i, ext)), i + 1
+    with open(path, "wb") as f:
+        f.write(data)
+    return path
+
+
 def serve(lc, screenshot):
     """lc: the local_commands module (or None); screenshot(): returns JPEG bytes, thread-safe."""
     tok = token()
@@ -144,6 +162,14 @@ def serve(lc, screenshot):
                     return self._reply(200, {"name": os.path.basename(p),
                                              "mime": mimetypes.guess_type(p)[0] or "application/octet-stream",
                                              "b64": base64.b64encode(data).decode("ascii")})
+                if self.path == "/save":
+                    data = base64.b64decode(req.get("b64", ""))
+                    if not data:
+                        return self._reply(200, {"error": "the file was empty"})
+                    if len(data) > MAX_SAVE:
+                        return self._reply(200, {"error": "the file is larger than 50 MB"})
+                    p = save_download(req.get("name", "file"), data)
+                    return self._reply(200, {"reply": "saved to Downloads as " + os.path.basename(p)})
                 return self._reply(404, {"error": "unknown route"})
             except Exception as e:
                 return self._reply(500, {"error": str(e)[:300]})

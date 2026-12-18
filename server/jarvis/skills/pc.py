@@ -5,6 +5,7 @@ The laptop's Jarvis app keeps a reverse SSH tunnel open, so its small API is rea
 WhatsApp through the bridge. Sleep, shutdown, restart and closing apps need his "yes" in the NEXT message:
 the check reads his actual words, so the model cannot confirm on its own.
 """
+import base64
 import json
 import re
 import time
@@ -32,14 +33,30 @@ OFFLINE = ("FAILED - nothing was done: the PC is not reachable right now (it is 
 _pending = {}          # {"action", "target", "t"}
 
 
+def _short(body):
+    """What to write in the log: long values (file contents) are only counted, never written out."""
+    return {k: (v if len(str(v)) <= 120 else "<%d chars>" % len(str(v))) for k, v in (body or {}).items()}
+
+
 def _pc(path, body=None, timeout=25):
     try:
         d = _pc_raw(path, body, timeout)
-        log("pc", path, body or {}, "->", str(d.get("reply", "ok"))[:120])
+        log("pc", path, _short(body), "->", str(d.get("reply", "ok"))[:120])
         return d
     except Exception as e:
-        log("pc", path, body or {}, "-> FAILED", str(e)[:150])
+        log("pc", path, _short(body), "-> FAILED", str(e)[:150])
         raise
+
+
+def save_to_pc(name, data):
+    """Put a file he sent on WhatsApp into the laptop's Downloads folder (not a tool: used by the docs commands)."""
+    try:
+        d = _pc("/save", {"name": name, "b64": base64.b64encode(data).decode("ascii")}, timeout=110)   # below the WhatsApp bridge's 120 s
+        return "Done, sir: %s on your PC." % d.get("reply", "saved to Downloads")
+    except ConnectionError:
+        return OFFLINE
+    except Exception as e:
+        return "FAILED - could not save it on the PC: %s" % str(e)[:120]
 
 
 def _pc_raw(path, body=None, timeout=25):

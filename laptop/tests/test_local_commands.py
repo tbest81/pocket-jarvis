@@ -113,3 +113,18 @@ def test_errors_become_a_polite_reply():
 
     m._control = boom
     assert m.handle("pause") == "Something went wrong with that command, sir."
+
+
+def test_files_from_whatsapp_are_saved_only_in_downloads_and_never_overwrite(tmp_path):
+    sys.modules.setdefault("mss", type(sys)("mss"))
+    spec = importlib.util.spec_from_file_location("pc_remote_t", os.path.join(HERE, "..", "pc_remote.py"))
+    pr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pr)
+    d = tmp_path / "Downloads"
+    a = pr.save_download("notes.pdf", b"1", str(d))
+    b = pr.save_download("notes.pdf", b"2", str(d))
+    assert os.path.basename(a) == "notes.pdf" and os.path.basename(b) == "notes (1).pdf"
+    assert open(a, "rb").read() == b"1"                           # the first one is untouched
+    for evil in ("..\\..\\Windows\\evil.exe", "../../etc/passwd", "C:\\Users\\x\\a.txt", "con:..."):
+        p = pr.save_download(evil, b"x", str(d))
+        assert os.path.dirname(p) == str(d), evil                  # always inside Downloads
