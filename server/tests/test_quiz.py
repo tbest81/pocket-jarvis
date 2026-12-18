@@ -86,7 +86,7 @@ def test_quiz_from_his_slides_uses_the_document(model):
 
 
 def test_quiz_me_with_nothing_to_quiz_on_goes_to_the_model(model):
-    assert quiz._cmd_start("quiz me", quiz.COMMANDS[0][0].search("quiz me")) is None
+    assert quiz._cmd_start("quiz me", quiz.START[0][0].search("quiz me")) is None
 
 
 def test_stop_in_the_middle_keeps_the_partial_score(model):
@@ -131,3 +131,11 @@ def test_an_early_stop_is_not_reported_as_a_full_result(model):
     assert "1/1" in brain.ask("quiz stop", store=False)
     h = quiz.quiz_history()
     assert "stopped early: answered 1 of 3" in h and "very little to judge from" in h
+
+
+def test_a_quiz_on_past_mistakes(model):
+    assert brain.ask("review my mistakes", store=False) == "No mistakes on record yet, sir."
+    storage.save(quiz.HISTORY, [{"date": "d", "topic": "a", "score": 0, "total": 2, "wrong": ["ionic bond", "mole"]},
+                                {"date": "d", "topic": "b", "score": 0, "total": 1, "wrong": ["mole"]}])
+    r = brain.ask("quiz me on my mistakes", store=False)
+    assert r.startswith("3 questions on mole, ionic bond") and "Question 1/3" in r
