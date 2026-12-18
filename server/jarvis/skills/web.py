@@ -49,16 +49,18 @@ def web_search(query: str) -> str:
     q = (query or "").strip()
     if not q:
         return "No query given."
+    dated = ("Today is %s. These pages were written on other days: their 'today'/'tomorrow' are relative to "
+             "when they were written.\n" % config.today_text())
     hit = _cache.get(q.lower())
     if hit and time.time() - hit[0] < 300:
-        return hit[1]
+        return dated + hit[1]
     t0 = time.time()
     for name, fn in (("tavily", _tavily), ("ddg", _ddg)):
         try:
             out = "Search results for: %s\n%s" % (q, fn(q))
             log("web", "%s %.1fs: %s" % (name, time.time() - t0, q[:80]))
             _cache[q.lower()] = (time.time(), out)
-            return out
+            return dated + out
         except Exception as e:
             log("web", name, "failed:", str(e)[:120])
     return "SEARCH FAILED: nothing could be fetched. Tell him you could not check this online; do not guess."

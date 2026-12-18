@@ -643,3 +643,22 @@ def test_no_personal_defaults_and_city_setting_is_used():
         assert all(u.endswith("name=Paris") for u in asked) and len(asked) == 2
     finally:
         weather._get, config.CITY = saved
+
+
+# ================================================================ dates: "today" in a web page is not today
+def test_web_and_news_results_start_with_todays_date():
+    from jarvis import prompt
+    from jarvis.skills import news, web
+    today = config.today_text()
+    saved = web._tavily, news._fetch if hasattr(news, "_fetch") else None
+    web._tavily = lambda q: "Galatasaray vs Alanyaspor today, 19 December"
+    web._cache.clear()
+    try:
+        first = web.web_search("galatasaray next match")
+        again = web.web_search("galatasaray next match")          # from the cache: date still added
+        for out in (first, again):
+            assert out.startswith("Today is %s." % today) and "relative to when they were written" in out
+    finally:
+        web._tavily = saved[0]
+        web._cache.clear()
+    assert "DATES:" in prompt.build() and "say 'today'" in prompt.build()

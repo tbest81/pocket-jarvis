@@ -32,6 +32,12 @@ CITY = os.environ.get("JARVIS_CITY", "London")
 BILL_DAY = int(os.environ.get("JARVIS_BILL_DAY", "0") or 0)
 BILL_NOTE = os.environ.get("JARVIS_BILL_NOTE", "the server invoice is due soon.")
 
+
+def today_text():
+    """e.g. "Friday 18 December 2026" in his time zone; put next to web and news results."""
+    import datetime
+    return datetime.datetime.now(TZ).strftime("%A %d %B %Y")
+
 # Gemini model chains: the first that answers wins.
 # The fast chain ends with a bigger model as a third racer for moments when both lite models are slow.
 FAST_MODELS = [os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"), "gemini-3.1-flash-lite", "gemini-3.5-flash"]

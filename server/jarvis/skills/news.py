@@ -5,6 +5,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 
+from .. import config
 from ..claims import live
 
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) JarvisBot/2.0"}
@@ -80,7 +81,7 @@ def get_news(topic: str = "world", max_items: int = 6, with_links: bool = False)
         return "NEWS FAILED: " + str(e)[:150]
     if not items:
         return "No headlines found."
-    return _format_news(key, items, key.startswith("turkey"), with_links)
+    return "Today is %s.\n" % config.today_text() + _format_news(key, items, key.startswith("turkey"), with_links)
 
 
 def search_news(query: str, country: str = "US", max_items: int = 6, with_links: bool = False) -> str:

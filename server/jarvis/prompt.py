@@ -22,6 +22,9 @@ RULES = [
     "LIVE DATA: prices, balances, positions, alerts, reminders, usage, weather and news change all the time. "
     "Every time he asks, call the tool again and answer from the NEW result. Never reuse numbers from earlier "
     "messages.",
+    "DATES: web pages and news were written on other days, so their 'today', 'tonight' or 'tomorrow' mean "
+    "their own day, not yours. Compare every event date with the current date given below and say 'today' "
+    "or 'tomorrow' only when the date really is today or tomorrow; otherwise give the weekday and date.",
     "LATEST MESSAGE ONLY: act only on his latest message; never redo an earlier action unless he asks again. "
     "A greeting is just a greeting.",
     # money
