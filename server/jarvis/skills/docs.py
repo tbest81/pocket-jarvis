@@ -34,6 +34,11 @@ def current_doc_part():
         return llm.types.Part.from_bytes(data=f.read(), mime_type=info["mime"])
 
 
+def current_doc_name():
+    info = storage.load(INFO, None)
+    return os.path.splitext(info.get("name", ""))[0] if info else ""
+
+
 def close():
     try:
         os.remove(config.data_path(INFO))
@@ -63,6 +68,13 @@ def _route_doc(req):
         return {"reply": "That file is bigger than 18 MB, sir. Split it or send fewer pages."}
     path = kept or _keep(name, data)
     storage.save(INFO, {"path": path, "mime": mime, "name": name, "t": time.time()})
+    from . import quiz
+    for pattern, handler in quiz.START:                     # "quiz me" as the caption: start the quiz right away
+        m = pattern.search(caption)
+        if m:
+            reply = handler(caption, m)
+            if reply:
+                return {"reply": reply}
     task = caption or "Summarize this document in a clear structure and list the key concepts I should know."
     return {"reply": brain.ask("(document: %s) %s" % (name, task))}
 

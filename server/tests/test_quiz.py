@@ -115,3 +115,19 @@ def test_language_detection():
         assert not t(en), en
     for tr in ("kimyasal bağlardan beni test et", "limitler hakkında quiz yap", "beni test et"):
         assert t(tr), tr
+
+
+def test_quiz_me_as_the_caption_of_the_slides_starts_at_once(model):
+    import base64
+    r = docs._route_doc({"data_b64": base64.b64encode(b"%PDF-1.4 fake").decode(), "name": "kimya ders 2.pdf",
+                         "mime": "application/pdf", "caption": "quiz me"})["reply"]
+    assert r.startswith("3 questions on kimya ders 2") and "Question 1/3" in r
+    assert "Use ONLY the attached document" in model["contents"][-1]
+
+
+def test_an_early_stop_is_not_reported_as_a_full_result(model):
+    brain.ask("quiz me on chemical bonds", store=False)
+    brain.ask("b", store=False)
+    assert "1/1" in brain.ask("quiz stop", store=False)
+    h = quiz.quiz_history()
+    assert "stopped early: answered 1 of 3" in h and "very little to judge from" in h

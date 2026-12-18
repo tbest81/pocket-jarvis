@@ -80,6 +80,8 @@ def _cmd_start(text, m):
     except Exception as e:
         log("quiz", "could not make a quiz:", str(e)[:150])
         return "I could not put a proper quiz together this time, sir. Try again, perhaps with a narrower topic."
+    if part and topic == "the attached document":
+        topic = docs.current_doc_name() or topic
     st = {"topic": topic, "questions": questions, "i": 0, "score": 0, "wrong": [], "t": time.time(),
           "turkish": turkish}
     storage.save(STATE, st)
@@ -115,7 +117,8 @@ def _finish(st):
     storage.save(STATE, None)
     hist = storage.load(HISTORY, [])
     hist.append({"date": time.strftime("%Y-%m-%d"), "topic": st["topic"], "score": st["score"],
-                 "total": len(st["questions"]), "wrong": st["wrong"]})
+                 "total": len(st["questions"]), "planned": st.get("planned", len(st["questions"])),
+                 "wrong": st["wrong"]})
     storage.save(HISTORY, hist[-500:])
     done = "%d/%d" % (st["score"], len(st["questions"]))
     if st["turkish"]:
@@ -129,6 +132,7 @@ def _cmd_stop(text, m):
     st = _active()
     if not st:
         return None
+    st["planned"] = len(st["questions"])
     st["questions"] = st["questions"][:st["i"]] or st["questions"][:1]
     if st["i"] == 0:
         storage.save(STATE, None)
@@ -144,20 +148,29 @@ def quiz_history(topic: str = "") -> str:
         hist = [h for h in hist if topic.lower() in h["topic"].lower()]
     if not hist:
         return "No quiz results yet."
-    return "\n".join("%s %s: %d/%d%s" % (h["date"], h["topic"], h["score"], h["total"],
-                                          (" - wrong: " + ", ".join(h["wrong"])) if h["wrong"] else "")
-                     for h in hist[-20:])
+    def line(h):
+        planned = h.get("planned", h["total"])
+        early = " (stopped early: answered %d of %d)" % (h["total"], planned) if planned > h["total"] else ""
+        wrong = (" - wrong: " + ", ".join(h["wrong"])) if h["wrong"] else ""
+        return "%s %s: %d/%d%s%s" % (h["date"], h["topic"], h["score"], h["total"], early, wrong)
+    answered = sum(h["total"] for h in hist)
+    head = "%d quizzes, %d questions answered in total.%s\n" % (
+        len(hist), answered, " That is very little to judge from; say so plainly, no praise." if answered < 10 else "")
+    return head + "\n".join(line(h) for h in hist[-20:])
 
 
 TOOLS = [quiz_history]
 RULE = ("QUIZ: he starts a study quiz by writing \"quiz me on <topic>\"; it is run by commands, not by you. If he "
         "asks for a quiz in other words, tell him to write \"quiz me on <topic>\" (with his slides sent first if "
         "he wants it from them).")
-COMMANDS = [
+START = [
     (re.compile(r"^\W*(?:jarvis\W+)?(?:quiz me|test me|make (?:me )?a quiz|beni test et|quiz yap)"
                 r"(?:\s+with\s+(?P<n>\d{1,2})\s+questions)?(?:\s+(?:on|about|from|hakkında|konusunda))?"
                 r"(?P<topic>[^\n]*)$", re.I), _cmd_start),
     (re.compile(r"^\W*(?P<topic>[^\n]{3,80}?)\s+(?:beni test et|quiz yap)\W*$", re.I), _cmd_start),   # Turkish order
+]
+COMMANDS = [
+    *START,
     (re.compile(r"^\W*(?P<letter>[a-dA-D])\W*$"), _cmd_answer),
     (re.compile(r"^\W*(?:quiz\s+(?:stop|end|bitir|dur)|stop\s+(?:the\s+)?quiz|end\s+(?:the\s+)?quiz|quizi bitir)\W*$",
                 re.I), _cmd_stop),
