@@ -355,7 +355,7 @@ def _snapshot():
             "mark": mark, "margin": margin,
             "upnl": _num(p.get("unrealizedProfit")),
             "liq": _num(p.get("liquidationPrice")),
-            "tp": tpsl[0], "sl": tpsl[1],
+            "tp": tpsl[0], "sl": tpsl[1], "lev": lev,
         }
     return out
 
@@ -421,7 +421,16 @@ def _close_text(r, eq):
          % (r["symbol"], r["side"], how, _p(r["entry"]), _p(r["exit"]), r["move"], r["net"], r["roe"], est, r["fee"], r["fund"]))
     if eq is not None:
         s += "Balance now: %.2f USDT." % eq
-    return (config.URGENT + s) if r["how"] in ("stop loss", "liquidated") else s
+    return config.URGENT + s                        # he wants every BingX event to ring, good or bad
+
+
+def _open_text(p):
+    lev = (" at %gx" % p["lev"]) if p.get("lev") else ""
+    tp = ("take profit %s" % _p(p["tp"])) if p.get("tp") else "no take profit"
+    sl = ("stop loss %s" % _p(p["sl"])) if p.get("sl") else "NO STOP LOSS"
+    liq = (", liquidation at %s" % _p(p["liq"])) if p.get("liq") else ""
+    return (config.URGENT + "Sir, a %s %s opened on BingX%s: entry %s, margin %.2f USDT. %s, %s%s."
+            % (p["symbol"], p["side"].lower(), lev, _p(p["entry"]), p["margin"], tp, sl, liq))
 
 
 def _cycle(notify):
@@ -446,6 +455,13 @@ def _cycle(notify):
         for k in prev:                       # not confirmed closed yet: keep remembering it
             if k not in snap and k not in closed:
                 newpos[k] = prev[k]
+        for k in snap:
+            if k not in prev:
+                try:
+                    notify(_open_text(snap[k]))
+                except Exception as e:
+                    print("bx notify failed:", str(e)[:100], flush=True)
+                    newpos.pop(k)                    # not remembered, so it is announced on the next check
         last_closed = state.get("last_closed", [])
         ts = now_ms
         for k in closed:

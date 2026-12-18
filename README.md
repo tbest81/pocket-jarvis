@@ -16,7 +16,7 @@ Gemini tier). It is published to show how it works, not as a ready-to-install ap
 | **WhatsApp** | Chat by text; send a voice note and get the transcript plus a spoken answer; send a PDF or photo and ask about it |
 | **Laptop** | "Hey Jarvis" wake word, cloud speech in and out, Spotify / YouTube / volume / apps by voice (English and Turkish), a full-screen HUD |
 | **PC remote control** | From WhatsApp: run a command, take a screenshot, get a file from the PC, send a file to the PC's Downloads ("send this to my PC" — the AI never reads it), lock / sleep / shut down (shutdown needs a "yes" in the next message) |
-| **Markets** | Live crypto prices from BingX every second, stocks, FX and indices; price alerts on WhatsApp; read-only BingX account with open positions and a message when one closes |
+| **Markets** | Live crypto prices from BingX every second, stocks, FX and indices; price alerts on WhatsApp; read-only BingX account with open positions and a message when one opens (with its stop loss, or a warning if there is none) or closes |
 | **Daily life** | Reminders and tasks, exam and appointment countdowns, weather, news, web search, Gmail (read, plus drafts I approve before they are sent; bank cash-withdrawal mails forwarded at once, day or night), Calendar, a morning briefing |
 | **Studying** | "quiz me on <topic>": multiple-choice questions from the slides I sent (or the topic), one at a time on WhatsApp, graded in code, results kept; "review my mistakes" quizzes me again on what I got wrong |
 | **Memory** | Remembers facts I tell it; once a night it reads the day's chats and suggests what to remember |

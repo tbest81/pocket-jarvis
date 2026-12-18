@@ -707,9 +707,9 @@ def test_bank_withdrawal_is_sent_at_once_even_at_night(gmail, monkeypatch):
             MSGS.pop(k, None)
 
 
-def test_only_bad_closes_are_marked_urgent():
+def test_every_close_is_marked_urgent():
     r = {"symbol": "BTC-USDT", "side": "long", "entry": 100.0, "exit": 90.0, "move": -10.0, "net": -5.0,
          "roe": -50.0, "known": True, "fee": -0.1, "fund": 0.0}
     assert bingx._close_text(dict(r, how="stop loss"), 10.0).startswith(config.URGENT)
     assert bingx._close_text(dict(r, how="liquidated"), None).startswith(config.URGENT)
-    assert not bingx._close_text(dict(r, how="take profit"), 10.0).startswith(config.URGENT)
+    assert bingx._close_text(dict(r, how="take profit"), 10.0).startswith(config.URGENT)
