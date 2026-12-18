@@ -662,3 +662,12 @@ def test_web_and_news_results_start_with_todays_date():
         web._tavily = saved[0]
         web._cache.clear()
     assert "DATES:" in prompt.build() and "say 'today'" in prompt.build()
+
+
+def test_security_mails_are_hidden_in_turkish_and_italian_too():
+    for subject in ("Güvenlik uyarısı", "Doğrulama kodunuz", "Şifre sıfırlama", "Tek kullanımlık şifre",
+                    "Avviso di sicurezza", "Il tuo codice di verifica", "Nuovo accesso al tuo conto",
+                    "Security alert", "Your code is 123456"):
+        assert mail.SENSITIVE.search(subject), subject
+    for normal in ("Exam room changed", "Sınav tarihi değişti", "Cena stasera?", "EDISU borsa di studio"):
+        assert not mail.SENSITIVE.search(normal), normal
