@@ -3,6 +3,7 @@ helpers must behave exactly like before. Qt, the microphone and Windows sounds a
 import importlib.util
 import os
 import sys
+import time
 import types
 
 import pytest
@@ -51,7 +52,7 @@ def _fake_env():
     sys.path.insert(0, APP)
 
 
-LAPTOP_MODULES = ("common", "speech_text", "server_link", "audio", "bubble", "jarvis_hud", "local_commands")
+LAPTOP_MODULES = ("instance", "common", "speech_text", "server_link", "audio", "bubble", "jarvis_hud", "local_commands")
 
 
 def load(path, name):
@@ -113,7 +114,7 @@ def test_follow_up_accepts_wake_up_but_not_chatter():
 
 # ---------------------------------------------------------------- the split into modules
 def test_app_is_split_into_small_modules():
-    for f in ("common", "speech_text", "server_link", "audio", "bubble", "jarvis_app"):
+    for f in ("common", "speech_text", "server_link", "audio", "bubble", "instance", "jarvis_app"):
         n = len(open(os.path.join(APP, f + ".py"), encoding="utf-8").read().splitlines())
         assert n < 320, (f, n)
 
@@ -188,3 +189,33 @@ def test_main_loop_starts_up():
     t.join(2)
     assert any("ready (cloud voice" in l for l in logged), logged
     assert not any("startup error" in l for l in logged), logged
+
+
+def test_opening_jarvis_again_brings_the_running_window_back():
+    import socket as _s
+    import threading as _t
+    load(os.path.join(APP, "jarvis_app.py"), "app_front")
+    m = sys.modules["instance"]
+    lock = _s.socket()
+    lock.bind(("127.0.0.1", 0))
+    m.LOCK_PORT = lock.getsockname()[1]
+    shown = _t.Event()
+    bridge = types.SimpleNamespace(show=types.SimpleNamespace(emit=shown.set))
+    _t.Thread(target=m._show_requests, args=(lock, bridge), daemon=True).start()
+    time.sleep(0.1)
+    assert m._wake_running_copy() is True            # the second start reaches the running copy ...
+    assert shown.wait(2)                               # ... which shows its window
+    lock.close()
+    m.LOCK_PORT = 1                                    # nothing listens: the old behaviour (just exit)
+    assert m._wake_running_copy() is False
+
+
+def test_bring_to_front_restores_a_minimised_window():
+    load(os.path.join(APP, "jarvis_app.py"), "app_front2")
+    m = sys.modules["instance"]
+    calls = []
+    win = types.SimpleNamespace(isMinimized=lambda: True, showNormal=lambda: calls.append("normal"),
+                                show=lambda: calls.append("show"), raise_=lambda: calls.append("raise"),
+                                activateWindow=lambda: calls.append("activate"))
+    m._bring_to_front(win)
+    assert calls == ["normal", "raise", "activate"]

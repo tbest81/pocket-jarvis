@@ -24,6 +24,7 @@ import audio as audio_mod  # noqa: E402  (not "audio": the main loop has a local
 import server_link  # noqa: E402
 from audio import BLOCK, NOISE, flush, listen, open_stream, say, wait_for_wake  # noqa: E402,F401
 from bubble import Bubble  # noqa: E402
+from instance import LOCK_PORT, _bring_to_front, _show_requests, _wake_running_copy  # noqa: E402
 from common import SERVER, SR, STATE, bubble, log, recent  # noqa: E402,F401
 from server_link import ensure_tunnel, think, transcribe, tunnel_watchdog  # noqa: E402,F401
 from speech_text import (CLOSE_DOC_RE, HALLUC, NONSPEECH, SHORT_CMD_RE, WAKE_RE, YES_NO_RE,  # noqa: E402,F401
@@ -188,6 +189,7 @@ class Bridge(QObject):
     bubble = Signal(str, float)
     recent = Signal(str)
     shot = Signal(object)          # a queue: the GUI thread puts a JPEG screenshot into it
+    show = Signal()                # bring the window back (Jarvis was opened again while running)
 
 
 def _grab_screen(q):
@@ -251,9 +253,12 @@ def main():
     global LOCK_SOCK
     LOCK_SOCK = socket.socket()
     try:
-        LOCK_SOCK.bind(("127.0.0.1", 8766))
+        LOCK_SOCK.bind(("127.0.0.1", LOCK_PORT))
     except OSError:
-        log("another Jarvis is already running, exiting")
+        if _wake_running_copy():
+            log("Jarvis is already running, brought its window to the front")
+        else:
+            log("another Jarvis is already running, exiting")
         os._exit(0)
     try:   # own taskbar identity, so the pinned "Jarvis" shortcut and the running window are one button
         import ctypes
@@ -274,6 +279,8 @@ def main():
     bridge = common.BRIDGE = Bridge()
     bridge.bubble.connect(bub.show_text)
     bridge.recent.connect(orb.log.push)
+    bridge.show.connect(lambda: _bring_to_front(orb))
+    threading.Thread(target=_show_requests, args=(LOCK_SOCK, bridge), daemon=True).start()
     orb.show()
     log("window shown %.1fs after launch" % (time.time() - _T0))
     threading.Thread(target=voice_loop, daemon=True).start()

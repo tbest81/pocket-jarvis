@@ -66,6 +66,7 @@ while WhatsApp is disconnected, text messages are queued.
 | `speech_text.py` | text rules: misheard words, command patterns, cleaning an answer for speech |
 | `common.py` | settings from `laptop.env`, the log, the shared `STATE` the HUD draws |
 | `bubble.py` | the short notice bubble at the top of the screen |
+| `instance.py` | one Jarvis at a time; opening it again brings the running window back |
 | `jarvis_hud.py` | the full-screen HUD fed by `GET /status` |
 | `local_commands.py` | Spotify, YouTube, apps, volume, "wake up" — English and Turkish |
 | `pc_remote.py` | token-protected API the server uses (reverse SSH tunnel) for WhatsApp PC control |
