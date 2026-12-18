@@ -671,3 +671,37 @@ def test_security_mails_are_hidden_in_turkish_and_italian_too():
         assert mail.SENSITIVE.search(subject), subject
     for normal in ("Exam room changed", "Sınav tarihi değişti", "Cena stasera?", "EDISU borsa di studio"):
         assert not mail.SENSITIVE.search(normal), normal
+
+
+def test_bank_withdrawal_is_sent_at_once_even_at_night(gmail, monkeypatch):
+    sent = []
+    mail._poll(sent.append)                                     # first look
+    MSGS["a1b2c3d4e5f60010"] = {"from": "UniCredit - Prelievo Smart <no-reply@unicredit.eu>",
+                                "subject": "Prelievo Smart - operazione di prelievo contante n. 173",
+                                "snippet": "Gentile Cliente, trova in allegato il riepilogo dell&#39;operazione. "
+                                           "PRELIEVO SMART DEL 03/12/2026 presso ATM n. 5865 - TORINO - VIA "
+                                           "D&#39;OVIDIO, 6 Cordiali Saluti UniCredit"}
+    MSGS["a1b2c3d4e5f60011"] = {"from": "UniCredit S.p.A. <mail@news.unicredit.it>", "subject": "Le feste",
+                                "snippet": "storie"}
+    MSGS["a1b2c3d4e5f60012"] = {"from": '"Ali" <ali@x.com>', "subject": "Dinner?", "snippet": "tonight"}
+    gmail["ids"] += ["a1b2c3d4e5f60010", "a1b2c3d4e5f60011", "a1b2c3d4e5f60012"]
+    saved = mail.QUIET_UNTIL_HOUR
+    try:
+        mail.QUIET_UNTIL_HOUR = 25                              # night: only the bank mail goes out
+        mail._poll(sent.append)
+        mail._poll(sent.append)
+        assert sent == ["UniCredit: cash withdrawal on 03/12/2026 at the ATM in TORINO - VIA D'OVIDIO, 6. "
+                        "If this was not you, block the card in the UniCredit app now, sir."]
+        mail.QUIET_UNTIL_HOUR = 0                               # morning: the rest, the withdrawal not again
+        mail._poll(sent.append)
+        mail._poll(sent.append)
+        assert len(sent) == 2 and "Ali: Dinner?" in sent[1] and "Prelievo" not in sent[1]
+        MSGS["a1b2c3d4e5f60013"] = dict(MSGS["a1b2c3d4e5f60010"], snippet="no details")   # daytime: once only
+        gmail["ids"].append("a1b2c3d4e5f60013")
+        mail._poll(sent.append)
+        mail._poll(sent.append)
+        assert len(sent) == 3 and sent[2].startswith('UniCredit: "Prelievo Smart')
+    finally:
+        mail.QUIET_UNTIL_HOUR = saved
+        for k in ("a1b2c3d4e5f60010", "a1b2c3d4e5f60011", "a1b2c3d4e5f60012", "a1b2c3d4e5f60013"):
+            MSGS.pop(k, None)

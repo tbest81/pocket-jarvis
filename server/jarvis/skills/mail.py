@@ -9,6 +9,7 @@ import base64
 import datetime
 import email.message
 import email.utils
+import html
 import json
 import re
 import threading
@@ -26,6 +27,11 @@ STATE = "google_mail_state.json"
 TZ = config.TZ
 MAIL_QUERY = "in:inbox is:unread category:primary newer_than:2d"
 QUIET_UNTIL_HOUR = 7
+# his bank's transaction mails (not its newsletters): sent at once, even at night, so a withdrawal he did not make is
+# seen within a minute. UniCredit mails only cash withdrawals; card payments come as app notifications.
+BANK_SENDER = re.compile(r"@unicredit\.(?:eu|it)\b", re.I)
+WITHDRAWAL = re.compile(r"PRELIEVO\s+SMART\s+DEL\s+(?P<date>\d{2}/\d{2}/\d{4})\s+presso\s+ATM\s+n\.\s*\d+\s*-\s*"
+                        r"(?P<place>.+?)(?:\s+Cordiali|\s*$)", re.I | re.S)
 CACHE = {"token": None, "exp": 0.0}
 SENSITIVE = re.compile(
     r"(verification|verify your|security code|security alert|one[- ]time|\botp\b|passcode|password|sign[- ]in|log[- ]in|login|2-step|two-step|authenticat|confirm your|reset your|your code|code is"
@@ -180,9 +186,9 @@ def _body_text(payload):
         if t:
             return t
     if mime == "text/html" and data:
-        html = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", "replace")
-        html = re.sub(r"(?is)<(script|style).*?</\1>", " ", html)
-        return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html)).strip()
+        page = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode("utf-8", "replace")
+        page = re.sub(r"(?is)<(script|style).*?</\1>", " ", page)
+        return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page)).strip()
     return ""
 
 
@@ -334,26 +340,40 @@ def _save_state(st):
     storage.save(STATE, st)
 
 
+def _bank_line(it):
+    m = WITHDRAWAL.search(html.unescape(it.get("snippet", "")))
+    what = ("cash withdrawal on %s at the ATM in %s" % (m.group("date"), m.group("place").strip(" ,."))
+            if m else "\"%s\"" % it["subject"])
+    return ("UniCredit: " + what + ". If this was not you, block the card in the UniCredit app now, sir.")
+
+
 def _poll(notify):
     """One check (every minute): a WhatsApp alert for unread mail not seen before; a single warning if the
     Gmail permission has expired. Quiet at night; the very first check only records what is already there."""
     try:
-        if datetime.datetime.now(TZ).hour >= QUIET_UNTIL_HOUR:
-            st = _load_state()
-            items = _list(MAIL_QUERY, 15)
-            seen = st.get("seen", [])
-            new = [it for it in items if it["id"] not in seen]
-            if not st.get("init"):
-                st["init"] = True
-                new = []
+        quiet = datetime.datetime.now(TZ).hour < QUIET_UNTIL_HOUR
+        st = _load_state()
+        items = _list(MAIL_QUERY, 15)
+        seen = st.get("seen", [])
+        if not st.get("init"):                              # first look: just record what is already there
+            st.update(init=True, seen=[it["id"] for it in items][-300:], warned=False)
+            _save_state(st)
+            return
+        new = [it for it in items if it["id"] not in seen]
+        bank = [it for it in new if BANK_SENDER.search(it["from"])]   # newsletters come from @news.unicredit.it
+        for it in bank:
+            notify(_bank_line(it))
+        if quiet:                                           # at night only bank mails; the rest waits for morning
+            st["seen"] = (seen + [it["id"] for it in bank])[-300:]
+            _save_state(st)
+        else:
+            new = [it for it in new if it not in bank]
             if new:
                 lines = ["- " + _name(it["from"]) + ": " + it["subject"] for it in new[:5]]
                 if len(new) > 5:
                     lines.append("(+" + str(len(new) - 5) + " more)")
                 notify("New mail:\n" + "\n".join(lines))
-            st["seen"] = (seen + [it["id"] for it in new])[-300:]
-            if not seen:
-                st["seen"] = [it["id"] for it in items][-300:]
+            st["seen"] = (seen + [it["id"] for it in bank + new])[-300:]
             st["warned"] = False
             _save_state(st)
     except AuthExpired:
