@@ -18,6 +18,7 @@ Gemini tier). It is published to show how it works, not as a ready-to-install ap
 | **PC remote control** | From WhatsApp: run a command, take a screenshot, get a file from the PC, send a file to the PC's Downloads ("send this to my PC" — the AI never reads it), lock / sleep / shut down (shutdown needs a "yes" in the next message) |
 | **Markets** | Live crypto prices from BingX every second, stocks, FX and indices; price alerts on WhatsApp; read-only BingX account with open positions and a message when one closes |
 | **Daily life** | Reminders and tasks, exam and appointment countdowns, weather, news, web search, Gmail (read, plus drafts I approve before they are sent), Calendar, a morning briefing |
+| **Studying** | "quiz me on <topic>": multiple-choice questions from the slides I sent (or the topic), one at a time on WhatsApp, graded in code, results kept to see what to review |
 | **Memory** | Remembers facts I tell it; once a night it reads the day's chats and suggests what to remember |
 | **Looks after itself** | Tracks every quota (Gemini, voice credits, web searches, Gmail permission), checks its own health every 5 minutes and tells me when something breaks — and when it is fixed |
 
@@ -30,7 +31,7 @@ flowchart LR
     bridge <--> api[Jarvis API<br/>127.0.0.1:8765]
     api --> brain[Brain<br/>prompt + honesty checks]
     brain <--> llm[Gemini models<br/>raced]
-    brain --> skills[14 skills / 33 tools<br/>market, BingX, mail, reminders, PC ...]
+    brain --> skills[15 skills / 35 tools<br/>market, BingX, mail, reminders, PC ...]
     skills -- reverse tunnel --> laptop
 ```
 
@@ -49,7 +50,7 @@ More detail in [docs/architecture.md](docs/architecture.md). The parts I find mo
 
 ## Tests
 
-About 110 offline tests, run on every push by GitHub Actions (badge above). They use a fake Gemini, fake voices and
+About 135 offline tests, run on every push by GitHub Actions (badge above). They use a fake Gemini, fake voices and
 a fake WhatsApp, so they need no keys and touch no real data:
 
 - the brain: tool loop, racing, busy and slow models, honesty checks, commands

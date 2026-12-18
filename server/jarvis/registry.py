@@ -40,7 +40,7 @@ def _timed(fn):
     wrapper._timed = True
     return wrapper
 
-ORDER = ["reminders", "school", "weather", "market", "bingx", "news", "web", "mail", "pc", "voice", "docs",
+ORDER = ["reminders", "school", "weather", "market", "bingx", "news", "web", "mail", "pc", "voice", "docs", "quiz",
          "usage", "health", "briefing"]
 
 skills = []

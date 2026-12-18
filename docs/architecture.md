@@ -32,7 +32,7 @@ A skill is a plain module that may define:
 
 Mail sending is a command, not a tool: `draft_mail` only stores a draft; "send"/"gönder" from him sends it.
 
-Skills: reminders, school, weather, market, bingx, news, web, mail, pc, voice, docs, usage, health, briefing.
+Skills: reminders, school, weather, market, bingx, news, web, mail, pc, voice, docs, quiz, usage, health, briefing.
 
 ### One question, step by step
 
