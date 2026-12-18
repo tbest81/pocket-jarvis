@@ -140,6 +140,18 @@ def _cmd_stop(text, m):
     return _finish(st)
 
 
+def _cmd_mistakes(text, m):
+    """A quiz on the concepts he got wrong before (newest first): the useful part of flashcards, nothing to maintain."""
+    wrong = []
+    for h in reversed(storage.load(HISTORY, [])):
+        wrong += [w for w in h["wrong"] if w not in wrong]
+    if not wrong:
+        return "Hiç yanlışın kayıtlı değil henüz." if TURKISH_LETTERS.search(text) else "No mistakes on record yet, sir."
+    topic = ", ".join(wrong[:8])
+    fake = re.match(r"(?P<topic>.*)", topic)
+    return _cmd_start(text, fake)
+
+
 def quiz_history(topic: str = "") -> str:
     """His past quiz results (date, topic, score, concepts he got wrong). Use when he asks how his studying or
     quizzes are going or what he should review."""
@@ -170,6 +182,8 @@ START = [
     (re.compile(r"^\W*(?P<topic>[^\n]{3,80}?)\s+(?:beni test et|quiz yap)\W*$", re.I), _cmd_start),   # Turkish order
 ]
 COMMANDS = [
+    (re.compile(r"^\W*(?:quiz me on my mistakes|review my mistakes|hatalarımdan (?:beni )?test et|"
+                r"yanlışlarımdan (?:beni )?test et)\W*$", re.I), _cmd_mistakes),
     *START,
     (re.compile(r"^\W*(?P<letter>[a-dA-D])\W*$"), _cmd_answer),
     (re.compile(r"^\W*(?:quiz\s+(?:stop|end|bitir|dur)|stop\s+(?:the\s+)?quiz|end\s+(?:the\s+)?quiz|quizi bitir)\W*$",
