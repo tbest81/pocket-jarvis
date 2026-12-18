@@ -30,6 +30,8 @@ A skill is a plain module that may define:
 | `ROUTES` / `STATUS` | extra HTTP endpoints / fields of `GET /status` |
 | `start(ctx)` | starts a background job; `ctx.notify(text)` sends him a WhatsApp message |
 
+Mail sending is a command, not a tool: `draft_mail` only stores a draft; "send"/"gönder" from him sends it.
+
 Skills: reminders, school, weather, market, bingx, news, web, mail, pc, voice, docs, usage, health, briefing.
 
 ### One question, step by step

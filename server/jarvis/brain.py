@@ -157,6 +157,8 @@ def ask(text, store=True, doc_part=None):
         m = rx.search(text)
         if m:
             reply = handler(text, m)
+            if reply is None:          # the command does not apply right now (e.g. "send" with no draft)
+                continue
             if store:
                 _remember(text, reply)
             return reply

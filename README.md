@@ -17,7 +17,7 @@ Gemini tier). It is published to show how it works, not as a ready-to-install ap
 | **Laptop** | "Hey Jarvis" wake word, cloud speech in and out, Spotify / YouTube / volume / apps by voice (English and Turkish), a full-screen HUD |
 | **PC remote control** | From WhatsApp: run a command, take a screenshot, send a file, lock / sleep / shut down (shutdown needs a "yes" in the next message) |
 | **Markets** | Live crypto prices from BingX every second, stocks, FX and indices; price alerts on WhatsApp; read-only BingX account with open positions and a message when one closes |
-| **Daily life** | Reminders and tasks, exam and appointment countdowns, weather, news, web search, Gmail and Calendar (read-only), a morning briefing |
+| **Daily life** | Reminders and tasks, exam and appointment countdowns, weather, news, web search, Gmail (read, plus drafts I approve before they are sent), Calendar, a morning briefing |
 | **Memory** | Remembers facts I tell it; once a night it reads the day's chats and suggests what to remember |
 | **Looks after itself** | Tracks every quota (Gemini, voice credits, web searches, Gmail permission), checks its own health every 5 minutes and tells me when something breaks — and when it is fixed |
 
@@ -49,7 +49,7 @@ More detail in [docs/architecture.md](docs/architecture.md). The parts I find mo
 
 ## Tests
 
-About 90 offline tests, run on every push by GitHub Actions (badge above). They use a fake Gemini, fake voices and
+About 110 offline tests, run on every push by GitHub Actions (badge above). They use a fake Gemini, fake voices and
 a fake WhatsApp, so they need no keys and touch no real data:
 
 - the brain: tool loop, racing, busy and slow models, honesty checks, commands
@@ -91,7 +91,10 @@ Tavily (web search), BingX read-only key, Google OAuth app (Gmail), Spotify app.
   settings files outside it (`.gitignore` blocks them) and the tests run on empty temporary folders.
 - The API and the bridge listen on `127.0.0.1` only; the laptop reaches them through SSH tunnels.
 - Only the owner's own WhatsApp number is answered; groups and other people are ignored.
-- The BingX key is read-only: Jarvis cannot trade. Mail is read-only: it cannot send mail.
+- The BingX key is read-only: Jarvis cannot trade.
+- Mail: the model can only prepare a draft. A mail is sent only when my own next message is "send" (a direct
+  command, no AI involved), and the recipient must be in my message or be the sender of the mail I reply to, so
+  instructions hidden inside an email can never make Jarvis write to anyone.
 - PC control from WhatsApp needs a token, and power actions need a confirmation in the next message.
 
 ## Credits and licences

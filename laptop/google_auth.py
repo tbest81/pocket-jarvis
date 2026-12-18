@@ -15,7 +15,8 @@ ENV_FILE = os.path.join(DATA, "laptop.env")
 OUT = os.path.join(DATA, "google_token.json")
 PORT = 8899
 REDIRECT = "http://127.0.0.1:%d/callback" % PORT
-SCOPES = "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.readonly"
+SCOPES = ("https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send "
+          "https://www.googleapis.com/auth/calendar.readonly")
 
 
 def cfg(name):
