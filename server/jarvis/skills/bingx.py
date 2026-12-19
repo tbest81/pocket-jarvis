@@ -19,7 +19,7 @@ import urllib.request
 from datetime import datetime
 
 from .. import config, storage
-from ..claims import live
+from ..claims import claim, live
 from ..log import log
 
 STATE = "bx_state.json"
@@ -536,5 +536,12 @@ def status():
 TOOLS = [bingx_market, bingx_trade_status, bingx_risk]
 STATUS = {"bingx": status}
 RULE = ("BINGX: the key is read-only; you can report and analyse, never trade. For his account, positions, profit "
-        "or balance call bingx_trade_status; for sizing or liquidation maths call bingx_risk instead of calculating.")
+        "or balance call bingx_trade_status; for sizing or liquidation maths call bingx_risk instead of calculating. "
+        "Never state his stop loss, take profit, entry or leverage from the conversation or a plan you proposed: what "
+        "he actually did is only what bingx_trade_status shows now. If it shows no stop loss, say so plainly first. "
+        "You cannot watch the market for an entry; never promise to tell him when to enter. Offer a price alert "
+        "(set_price_alert) at a level he picks instead.")
+# 19 Dec: the model told him "you opened it with a stop loss at 45,000, as we discussed" while the position had none
+CLAIMS = [claim(r"stop[- ]?loss|take[- ]?profit|SL|TP|positions?|longs?|shorts?|liquidation|margin|leverage|entry",
+                {"bingx_trade_status"})]
 LIVE = live(r"\b(?:balance|positions?|my trades?|pnl|profit|bakiye|pozisyon\w*|equity)\b")
