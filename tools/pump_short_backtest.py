@@ -37,20 +37,33 @@ GRID = {"pump": [0.20, 0.30, 0.50], "volx": [3, 5, 10], "stop": [0.15, 0.30], "t
 
 
 # ------------------------------------------------------------------ data
+class Refused(RuntimeError):
+    """BingX answered with an error that will not change on a retry (e.g. a market paused for trading)."""
+
+
 def _get(path, **params):
+    """BingX data. Throttling ("too many requests", code 109415: too many errors in 15 min) is waited out;
+    any other refusal is final, so it is not retried (retrying refusals is what triggers the throttling)."""
     url = API + path + "?" + urllib.parse.urlencode(params)
-    for attempt in range(4):
+    for attempt in range(6):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "pump-short-backtest"})
             with urllib.request.urlopen(req, timeout=20) as r:
                 d = json.load(r)
-            if d.get("code") not in (0, "0", None):
-                raise RuntimeError("%s: %s" % (path, d.get("msg")))
-            return d.get("data") or []
         except Exception:
-            if attempt == 3:
+            if attempt == 5:
                 raise
-            time.sleep(1.5 * (attempt + 1))
+            time.sleep(2 * (attempt + 1))
+            continue
+        if d.get("code") in (0, "0", None):
+            return d.get("data") or []
+        msg = str(d.get("msg", ""))
+        if "109415" in msg or "too many" in msg.lower():
+            print("  BingX asks to slow down: waiting 60 s...")
+            time.sleep(60)
+            continue
+        raise Refused("%s: %s" % (path, msg))
+    raise RuntimeError("BingX kept refusing: " + path)
 
 
 def _cached(name, fetch, refresh):
@@ -68,7 +81,9 @@ def _cached(name, fetch, refresh):
 
 def symbols(refresh):
     data = _cached("contracts", lambda: _get("/openApi/swap/v2/quote/contracts"), refresh)
-    return sorted({c["symbol"] for c in data if str(c.get("symbol", "")).endswith("-USDT")})
+    # crypto only: "NC..." are BingX's synthetic stock, forex and commodity markets, and status 1 means tradable
+    return sorted({c["symbol"] for c in data if str(c.get("symbol", "")).endswith("-USDT")
+                   and not str(c["symbol"]).startswith("NC") and str(c.get("status", "1")) == "1"})
 
 
 def candles(sym, refresh):

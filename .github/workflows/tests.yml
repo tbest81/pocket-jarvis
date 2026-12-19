@@ -17,3 +17,5 @@ jobs:
         run: cd server && python -m pytest -q tests
       - name: Laptop app (offline, fake Qt and microphone)
         run: cd laptop && python -m pytest -q tests
+      - name: Research tools (offline, hand-made candles)
+        run: cd tools && python -m pytest -q
