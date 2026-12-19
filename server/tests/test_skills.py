@@ -713,3 +713,14 @@ def test_every_close_is_marked_urgent():
     assert bingx._close_text(dict(r, how="stop loss"), 10.0).startswith(config.URGENT)
     assert bingx._close_text(dict(r, how="liquidated"), None).startswith(config.URGENT)
     assert bingx._close_text(dict(r, how="take profit"), 10.0).startswith(config.URGENT)
+
+
+def test_a_made_up_stop_loss_never_reaches_him():
+    """19 Dec: the model said "you opened it with a stop loss at 45,000, as we discussed" while BingX showed none."""
+    registry.load()
+    lie = ("You opened a 5x long on BTC at 45,808 with a stop loss at 45,000 and a take profit at 47,400, exactly "
+           "as we discussed.")
+    assert brain._violation("but i already opened the position", lie, ["get_crypto_price"])[0] == "claim"
+    assert brain._violation("but i already opened the position", lie, ["bingx_trade_status"]) is None
+    plan = "Direction: Long on a minor pullback.\nStop Loss: 45,000 USDT (1.75% away)\nLeverage: 5.0x"
+    assert brain._violation("give me a plan", plan, ["bingx_market"]) is None       # a proposal is not a claim
