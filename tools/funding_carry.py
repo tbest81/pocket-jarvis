@@ -147,6 +147,8 @@ def main():
             funds[s] = base.funding(s, data[s][0][0], False)
         except Exception as e:
             print("  no funding for %s: %s" % (s, str(e)[:60]))
+    if not any(funds.values()):
+        sys.exit("BingX returned no funding history: nothing to test.")
     start = min(f[0][0] for f in funds.values() if f)
     end = max(f[-1][0] for f in funds.values() if f)
     years = sorted({datetime.fromtimestamp(t / 1000, timezone.utc).year for t in (start, end)} |
