@@ -24,6 +24,7 @@ import json
 import os
 import statistics
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -46,26 +47,46 @@ class Refused(RuntimeError):
     """BingX answered with an error that will not change on a retry (e.g. a market paused for trading)."""
 
 
+PACE = 0.25                # seconds between requests: 4 a second, far below the public limit
+BAN_WAIT = 16 * 60         # code 109415 = more than 10 refused requests in 15 minutes; every retry during it counts
+                           # as another refusal and keeps the block alive, so wait the whole window out once
+_last = [0.0]
+
+
 def _get(path, **params):
-    """BingX data. Throttling ("too many requests", code 109415: too many errors in 15 min) is waited out;
-    any other refusal is final, so it is not retried (retrying refusals is what triggers the throttling)."""
+    """BingX data at a steady pace. A block (109415) is waited out in one go, "too many requests" slows the
+    pace; any other refusal is final and not retried."""
+    global PACE
     url = API + path + "?" + urllib.parse.urlencode(params)
-    for attempt in range(6):
+    for attempt in range(8):
+        time.sleep(max(0.0, PACE - (time.time() - _last[0])))
+        _last[0] = time.time()
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "pump-short-backtest"})
             with urllib.request.urlopen(req, timeout=20) as r:
                 d = json.load(r)
+        except urllib.error.HTTPError as e:              # 4xx/5xx still carry BingX's JSON
+            try:
+                d = json.loads(e.read().decode("utf-8", "replace"))
+            except Exception:
+                d = {"code": e.code, "msg": "HTTP %d" % e.code}
         except Exception:
-            if attempt == 5:
+            if attempt == 7:
                 raise
             time.sleep(2 * (attempt + 1))
             continue
         if d.get("code") in (0, "0", None):
             return d.get("data") or []
         msg = str(d.get("msg", ""))
-        if "109415" in msg or "too many" in msg.lower():
-            print("  BingX asks to slow down: waiting 60 s...")
-            time.sleep(60)
+        if "109415" in msg or str(d.get("code")) == "109415":
+            print("  BingX blocked this server for 15 minutes (too many refused requests): waiting %d min, "
+                  "then it continues by itself..." % (BAN_WAIT // 60), flush=True)
+            time.sleep(BAN_WAIT)
+            continue
+        if "too many" in msg.lower() or str(d.get("code")) == "429":
+            PACE = min(PACE * 2, 4.0)
+            print("  BingX asks to slow down: now one request every %.1f s" % PACE, flush=True)
+            time.sleep(10)
             continue
         raise Refused("%s: %s" % (path, msg))
     raise RuntimeError("BingX kept refusing: " + path)
@@ -80,7 +101,6 @@ def _cached(name, fetch, refresh):
     os.makedirs(CACHE, exist_ok=True)
     with open(path, "w") as f:
         json.dump(data, f)
-    time.sleep(0.12)                                       # stay far below the public rate limit
     return data
 
 
@@ -114,7 +134,6 @@ def funding(sym, since_ms, refresh):
             if oldest >= end:
                 break
             end = oldest - 1
-            time.sleep(0.12)
         return out
     return sorted(set(map(tuple, _cached("f_" + sym, fetch, refresh))))
 

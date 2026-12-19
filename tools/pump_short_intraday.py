@@ -180,8 +180,8 @@ def main():
             except Exception:
                 funds[s] = []
         windows.append((s, day_ms, avg, h))
-        if n % 200 == 0:
-            print("  %d/%d" % (n, len(cands)))
+        if n % 50 == 0:
+            print("  %d/%d" % (n, len(cands)), flush=True)
 
     print("Simulating %d settings...\n" % len(list(itertools.product(*GRID.values()))))
     results = []
