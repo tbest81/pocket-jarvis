@@ -1,0 +1,63 @@
+"""The pump-short backtest (tools/pump_short_backtest.py) on hand-made candles: no network."""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+
+import pump_short_backtest as bt  # noqa: E402
+
+D = bt.DAY
+
+
+def flat(n, price=1.0, vol=100.0):
+    return [(k * D, price, price * 1.01, price * 0.99, price, vol) for k in range(n)]
+
+
+def with_pump(after):
+    rows = flat(bt.LOOK + 1)
+    rows.append((len(rows) * D, 1.0, 1.6, 1.0, 1.5, 1000.0))          # +50 % on 10x volume
+    for k, (o, h, low, c) in enumerate(after):
+        rows.append(((len(rows)) * D, o, h, low, c, 300.0))
+    return rows
+
+
+def test_a_pump_is_found_only_with_both_price_and_volume():
+    rows = with_pump([])
+    assert list(bt.signals(rows, 0.30, 5)) == [bt.LOOK + 1]
+    assert list(bt.signals(rows, 0.60, 5)) == []                        # not a big enough move
+    assert list(bt.signals(rows, 0.30, 20)) == []                       # not enough volume
+
+
+def test_take_profit_stop_gap_and_same_day():
+    i = bt.LOOK + 1
+    tp_day = with_pump([(1.5, 1.52, 1.2, 1.25)])
+    assert bt.trade(tp_day, i, 0.30, 0.15, 10) == (i + 1, 1.5 * 0.85, "tp")
+    stop_day = with_pump([(1.5, 2.0, 1.45, 1.9)])
+    assert bt.trade(stop_day, i, 0.30, 0.15, 10) == (i + 1, 1.5 * 1.3, "stop")
+    gap = with_pump([(2.5, 2.6, 2.4, 2.5)])
+    assert bt.trade(gap, i, 0.30, 0.15, 10) == (i + 1, 2.5, "stop")     # opened past the stop: worse fill
+    both = with_pump([(1.5, 2.0, 1.0, 1.2)])
+    assert bt.trade(both, i, 0.30, 0.15, 10)[2] == "stop"               # pessimistic when both are touched
+
+
+def test_time_exit_and_unfinished_trades():
+    i = bt.LOOK + 1
+    calm = with_pump([(1.5, 1.55, 1.45, 1.5)] * 3)
+    assert bt.trade(calm, i, 0.30, 0.15, 3) == (i + 3, 1.5, "time")
+    assert bt.trade(calm, i, 0.30, 0.15, 10) is None                    # still open today: not counted
+
+
+def test_r_includes_fees_and_funding():
+    rows = with_pump([(1.5, 1.52, 1.2, 1.25)])
+    entry_ms = rows[bt.LOOK + 1][0] + D
+    t = bt.run({"X-USDT": rows}, {}, 0.30, 5, 0.30, 0.15, 10)[0]
+    assert abs(t["r"] - (0.15 - 2 * bt.FEE) / 0.30) < 1e-9
+    paid = {"X-USDT": [(entry_ms + 1000, -0.01)]}                        # shorts paid 1 % funding
+    t2 = bt.run({"X-USDT": rows}, paid, 0.30, 5, 0.30, 0.15, 10)[0]
+    assert abs(t2["r"] - (0.15 - 2 * bt.FEE - 0.01) / 0.30) < 1e-9
+
+
+def test_stats():
+    trades = [{"r": r, "entry_ms": k, "exit_ms": k + 1} for k, r in enumerate([1, -1, -1, 2])]
+    st = bt.stats(trades)
+    assert st["n"] == 4 and st["win"] == 0.5 and st["total_r"] == 1 and st["max_dd_r"] == 2 and st["worst_streak"] == 2
