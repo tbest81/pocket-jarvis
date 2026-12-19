@@ -18,6 +18,7 @@ Usage (on the server):  python3 tools/pump_short_backtest.py            first ru
                         python3 tools/pump_short_backtest.py --refresh  download again
 """
 import argparse
+import bisect
 import itertools
 import json
 import os
@@ -119,13 +120,26 @@ def funding(sym, since_ms, refresh):
 
 
 # ------------------------------------------------------------------ strategy
+_FEATURES = {}
+
+
+def features(rows):
+    """[(index, daily change, volume / 20-day average)] for every day, computed once per coin."""
+    key = id(rows)
+    if key not in _FEATURES:
+        out, window = [], sum(r[5] for r in rows[:LOOK])
+        for i in range(LOOK, len(rows)):
+            prev_close, avg = rows[i - 1][4], window / LOOK
+            if prev_close > 0 and avg > 0:
+                out.append((i, rows[i][4] / prev_close - 1, rows[i][5] / avg))
+            window += rows[i][5] - rows[i - LOOK][5]
+        _FEATURES[key] = (rows, out)                       # rows kept so the id is never reused
+    return _FEATURES[key][1]
+
+
 def signals(rows, pump, volx):
     """Indexes of days that qualify as a pump."""
-    for i in range(LOOK, len(rows)):
-        prev_close, close, vol = rows[i - 1][4], rows[i][4], rows[i][5]
-        avg = statistics.fmean(r[5] for r in rows[i - LOOK:i])
-        if prev_close > 0 and avg > 0 and close / prev_close - 1 >= pump and vol >= volx * avg:
-            yield i
+    return [i for i, change, vol_ratio in features(rows) if change >= pump and vol_ratio >= volx]
 
 
 def trade(rows, i, stop, tp, hold):
@@ -150,9 +164,21 @@ def trade(rows, i, stop, tp, hold):
     return last, rows[last][4], "time"
 
 
+_PREFIX = {}
+
+
 def funding_paid(fund, start_ms, end_ms):
     """Sum of funding rates a short receives between entry and exit (negative = the short paid)."""
-    return sum(r for t, r in fund if start_ms < t <= end_ms)
+    key = id(fund)
+    if key not in _PREFIX:
+        times, sums, total = [], [0.0], 0.0
+        for t, r in fund:
+            times.append(t)
+            total += r
+            sums.append(total)
+        _PREFIX[key] = (fund, times, sums)
+    _, times, sums = _PREFIX[key]
+    return sums[bisect.bisect_right(times, end_ms)] - sums[bisect.bisect_right(times, start_ms)]
 
 
 def run(data, fund, pump, volx, stop, tp, hold):
