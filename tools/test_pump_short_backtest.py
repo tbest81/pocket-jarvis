@@ -120,3 +120,18 @@ def test_a_block_is_waited_out_once_and_refusals_are_not_retried(monkeypatch):
         assert False, "a paused market must not be retried"
     except bt.Refused:
         assert len(calls) == 3
+
+
+def test_funding_pages_always_send_a_start_time(monkeypatch):
+    asked = []
+    pages = [[{"fundingTime": 3000 - k, "fundingRate": "0.0001"} for k in range(1000)],
+             [{"fundingTime": 1500, "fundingRate": "-0.0002"}]]
+
+    def fake(path, **params):
+        asked.append(params)
+        return pages.pop(0)
+    monkeypatch.setattr(bt, "_get", fake)
+    monkeypatch.setattr(bt, "_cached", lambda name, fetch, refresh: fetch())
+    got = bt.funding("X-USDT", 1000, False)
+    assert all(p["startTime"] == 1000 for p in asked) and asked[1]["endTime"] == 2000
+    assert got[0] == (1500, -0.0002) and len(got) == 1001

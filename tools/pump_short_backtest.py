@@ -122,20 +122,24 @@ def candles(sym, refresh):
 
 
 def funding(sym, since_ms, refresh):
-    """[(time_ms, rate)] oldest first, back to since_ms. A positive rate is paid by longs to shorts."""
+    """[(time_ms, rate)] oldest first, back to since_ms. A positive rate is paid by longs to shorts.
+    BingX answers nothing when only endTime is given, so every page asks for a startTime-endTime window; a
+    window returns its newest 1000 payments, so the next page ends just before the oldest one received."""
     def fetch():
         out, end = [], int(time.time() * 1000)
         while end > since_ms:
-            page = _get("/openApi/swap/v2/quote/fundingRate", symbol=sym, endTime=end, limit=1000)
+            page = _get("/openApi/swap/v2/quote/fundingRate", symbol=sym, startTime=since_ms, endTime=end,
+                        limit=1000)
             if not page:
                 break
             out += [(int(p["fundingTime"]), float(p["fundingRate"])) for p in page]
             oldest = min(int(p["fundingTime"]) for p in page)
-            if oldest >= end:
+            if len(page) < 1000 or oldest >= end:
                 break
             end = oldest - 1
         return out
-    return sorted(set(map(tuple, _cached("f_" + sym, fetch, refresh))))
+    # "f2_": the first version cached empty lists (it sent endTime alone), so those files are not reused
+    return sorted(set(map(tuple, _cached("f2_" + sym, fetch, refresh))))
 
 
 # ------------------------------------------------------------------ strategy
