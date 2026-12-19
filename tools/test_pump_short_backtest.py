@@ -91,3 +91,32 @@ def test_signals_match_the_slow_definition():
             if rows[i][4] / rows[i - 1][4] - 1 >= 0.3
             and rows[i][5] >= 5 * sum(r[5] for r in rows[i - bt.LOOK:i]) / bt.LOOK]
     assert bt.signals(rows, 0.3, 5) == slow and slow
+
+
+def test_a_block_is_waited_out_once_and_refusals_are_not_retried(monkeypatch):
+    import io
+    import json
+    answers = [{"code": 109415, "msg": "over 10 error code:109415 requests within 900000"},
+               {"code": 0, "data": [7]},
+               {"code": 109400, "msg": "X-USDT is currently paused for trading"}]
+    waits, calls = [], []
+
+    class Body(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+    def fake_open(req, timeout=20):
+        calls.append(req.full_url)
+        return Body(json.dumps(answers.pop(0)).encode())
+    monkeypatch.setattr(bt.urllib.request, "urlopen", fake_open)
+    monkeypatch.setattr(bt.time, "sleep", waits.append)
+    assert bt._get("/a") == [7]
+    assert waits.count(bt.BAN_WAIT) == 1 and len(calls) == 2       # one long wait, not a retry every minute
+    try:
+        bt._get("/b")
+        assert False, "a paused market must not be retried"
+    except bt.Refused:
+        assert len(calls) == 3
