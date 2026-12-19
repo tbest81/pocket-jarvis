@@ -33,7 +33,11 @@ FEE = 0.0005               # taker fee per side
 LOOK = 20                  # days for the average volume
 DAY = 86400000
 
-GRID = {"pump": [0.20, 0.30, 0.50], "volx": [3, 5, 10], "stop": [0.15, 0.30], "tp": [0.10, 0.15, 0.25], "hold": [10]}
+# tp 0.50/0.70 with a 30-day hold is the "hold it until the coin dies" style
+GRID = {"pump": [0.20, 0.30, 0.50], "volx": [3, 5, 10], "stop": [0.15, 0.30], "tp": [0.10, 0.15, 0.25, 0.50, 0.70],
+        "hold": [10, 30]}
+RISKS = [0.01, 0.05, 0.10]
+SHOW = 25                  # rows printed, best average R first
 
 
 # ------------------------------------------------------------------ data
@@ -196,6 +200,15 @@ def stats(trades, risk=0.01):
             "equity_1pct": eq}
 
 
+def growth(trades, risk, start=100.0):
+    """(final, lowest) balance when every trade risks this share of the current balance."""
+    eq = low = start
+    for t in trades:
+        eq = max(eq * (1 + risk * t["r"]), 0.0)          # a gap far past the stop can cost more than 1 R
+        low = min(low, eq)
+    return eq, low
+
+
 def by_year(trades):
     out = {}
     for t in trades:
@@ -240,27 +253,33 @@ def main():
     first = min(rows[0][0] for rows in data.values())
     print("\nData: %d coins, %s to %s.\n" % (len(data), datetime.fromtimestamp(first / 1000, timezone.utc).date(),
                                             datetime.now(timezone.utc).date()))
-    header = "%5s %5s %5s %5s | %6s %6s %7s %8s %7s %6s %6s %9s" % (
-        "pump", "volx", "stop", "tp", "trades", "win%", "avg R", "total R", "max DD", "streak", "open", "1% risk")
-    print(header)
-    print("-" * len(header))
     results = []
     keys = list(GRID)
     for combo in itertools.product(*(GRID[k] for k in keys)):
         p = dict(zip(keys, combo))
         trades = run(data, fund, **p)
         st = stats(trades)
-        if not st:
-            continue
-        results.append((p, st, trades))
-        print("%4.0f%% %4dx %4.0f%% %4.0f%% | %6d %5.0f%% %+7.2f %+8.1f %7.1f %6d %6d %8.2fx" % (
-            p["pump"] * 100, p["volx"], p["stop"] * 100, p["tp"] * 100, st["n"], st["win"] * 100, st["avg_r"],
-            st["total_r"], st["max_dd_r"], st["worst_streak"], st["max_open"], st["equity_1pct"]))
+        if st and st["n"] >= 30:
+            results.append((p, st, trades))
+    results.sort(key=lambda x: -x[1]["avg_r"])
+    header = "%5s %5s %5s %5s %4s | %6s %5s %7s %8s %7s %6s %5s" % (
+        "pump", "volx", "stop", "tp", "days", "trades", "win%", "avg R", "total R", "max DD", "streak", "open")
+    print("%d settings with 30+ trades, best %d by average R:\n" % (len(results), SHOW))
+    print(header)
+    print("-" * len(header))
+    for p, st, _ in results[:SHOW]:
+        print("%4.0f%% %4dx %4.0f%% %4.0f%% %4d | %6d %4.0f%% %+7.2f %+8.1f %7.1f %6d %5d" % (
+            p["pump"] * 100, p["volx"], p["stop"] * 100, p["tp"] * 100, p["hold"], st["n"], st["win"] * 100,
+            st["avg_r"], st["total_r"], st["max_dd_r"], st["worst_streak"], st["max_open"]))
+    print("... worst average R of all settings: %+.2f" % results[-1][1]["avg_r"] if results else "no results")
 
     if results:
-        p, st, trades = max(results, key=lambda x: x[1]["avg_r"] if x[1]["n"] >= 30 else -9)
-        print("\nBest average R with at least 30 trades: pump %.0f%%, volume %dx, stop %.0f%%, tp %.0f%%" % (
-            p["pump"] * 100, p["volx"], p["stop"] * 100, p["tp"] * 100))
+        p, st, trades = results[0]
+        print("\nBest: pump %.0f%%, volume %dx, stop %.0f%%, tp %.0f%%, %d days" % (
+            p["pump"] * 100, p["volx"], p["stop"] * 100, p["tp"] * 100, p["hold"]))
+        for risk in RISKS:
+            final, low = growth(trades, risk)
+            print("  100 $ risking %2.0f%% per trade: ends at %10.2f $, lowest point %7.2f $" % (risk * 100, final, low))
         for y, (n, total) in by_year(trades).items():
             print("  %d: %3d trades, %+.1f R" % (y, n, total))
         print("  last 10 trades:")
@@ -270,7 +289,7 @@ def main():
     print("""
 How to read it: avg R above about +0.15 over 100+ trades is interesting; near 0 means fees and funding eat it.
 "max DD" is the worst fall from a peak, in R (at 1% risk per trade, 20 R = -20%). "open" is the most shorts open at
-once: in an altcoin mania they all go wrong together. "1% risk" is where 1 dollar would have ended up.
+once: in an altcoin mania they all go wrong together; at 10% risk each, 5 open shorts put half the balance at risk.
 Limits: daily candles (stop assumed first on a day that touched both), delisted coins missing, real stop fills can
 be worse. The best row of many is partly luck: a setting is only trusted if its neighbours are good too.""")
 

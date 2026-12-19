@@ -61,3 +61,10 @@ def test_stats():
     trades = [{"r": r, "entry_ms": k, "exit_ms": k + 1} for k, r in enumerate([1, -1, -1, 2])]
     st = bt.stats(trades)
     assert st["n"] == 4 and st["win"] == 0.5 and st["total_r"] == 1 and st["max_dd_r"] == 2 and st["worst_streak"] == 2
+
+
+def test_growth_never_goes_below_zero():
+    trades = [{"r": 2.0}, {"r": -1.0}, {"r": -15.0}]
+    final, low = bt.growth(trades, 0.10)
+    assert final == 0.0 and low == 0.0
+    assert bt.growth([{"r": 1.0}], 0.05) == (105.0, 100.0)
