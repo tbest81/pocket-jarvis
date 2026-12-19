@@ -68,3 +68,26 @@ def test_growth_never_goes_below_zero():
     final, low = bt.growth(trades, 0.10)
     assert final == 0.0 and low == 0.0
     assert bt.growth([{"r": 1.0}], 0.05) == (105.0, 100.0)
+
+
+def test_funding_sum_matches_a_plain_sum():
+    fund = [(t, r) for t, r in zip(range(0, 100, 8), [0.001, -0.002, 0.0005] * 5)]
+    for a, b in [(0, 50), (7, 8), (-5, 200), (40, 41)]:
+        plain = sum(r for t, r in fund if a < t <= b)
+        assert abs(bt.funding_paid(fund, a, b) - plain) < 1e-12
+
+
+def test_signals_match_the_slow_definition():
+    import random
+    random.seed(3)
+    rows, price = [], 1.0
+    for k in range(200):
+        move = random.choice([0.0, 0.02, -0.03, 0.4, 0.0, 0.01])
+        c = price * (1 + move)
+        vol = random.choice([100.0, 900.0]) if move > 0.3 else random.choice([100.0, 150.0])
+        rows.append((k * D, price, max(price, c), min(price, c), c, vol))
+        price = c
+    slow = [i for i in range(bt.LOOK, len(rows))
+            if rows[i][4] / rows[i - 1][4] - 1 >= 0.3
+            and rows[i][5] >= 5 * sum(r[5] for r in rows[i - bt.LOOK:i]) / bt.LOOK]
+    assert bt.signals(rows, 0.3, 5) == slow and slow
