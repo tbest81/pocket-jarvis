@@ -440,3 +440,14 @@ def test_numbers(raw, value):
                                       ("NOPE", None)])
 def test_coin_names(bx, name, sym):
     assert ct._resolve(name) == sym
+
+
+def test_the_model_can_see_the_virtual_trades_and_the_telegram_reader():
+    """24 Dec: asked about Telegram positions, the model said it had no access to Telegram."""
+    from jarvis import registry
+    from jarvis.skills import copytrade
+    registry.load()
+    assert "virtual_trades" in [f.__name__ for f in registry.TOOLS]
+    out = copytrade.virtual_trades()
+    assert "Telegram:" in out
+    assert "Never say you cannot read Telegram" in copytrade.RULE

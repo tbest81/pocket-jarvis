@@ -32,7 +32,7 @@ flowchart LR
     bridge <--> api[Jarvis API<br/>127.0.0.1:8765]
     api --> brain[Brain<br/>prompt + honesty checks]
     brain <--> llm[Gemini models<br/>raced]
-    brain --> skills[17 skills / 35 tools<br/>market, BingX, mail, reminders, PC ...]
+    brain --> skills[17 skills / 36 tools<br/>market, BingX, mail, reminders, PC ...]
     skills -- reverse tunnel --> laptop
 ```
 
