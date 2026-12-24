@@ -92,7 +92,7 @@ def test_a_new_post_copies_their_share_of_their_account(bx):
     msg = bx.said[0]
     assert msg.startswith("🆕 Hiro: INIT SHORT") and "Kaldıraç: 10x Cross" in msg
     assert "Onların pozisyonu ~10.000 USDT" in msg
-    assert "Pozisyon: 1.24 USDT, teminat 0.12 (bakiyen 124.00; onlarla aynı oran)" in msg        # 1% of theirs
+    assert "Pozisyon: 1.24 USDT, teminat 0.12 (bakiyen 124.00; onlarla birebir oran)" in msg        # 1% of theirs
     assert "Stop: 0.31 (onların) → stopta -0.35 USDT" in msg and "BingX'in en küçük emri 5 USDT" in msg
     assert "Gerekçe: pompa sonrası short" in msg
     assert "Cross 10x → miktar 1.24 USDT (pozisyon değeri) → Short, stop 0.31" in msg
@@ -101,6 +101,7 @@ def test_a_new_post_copies_their_share_of_their_account(bx):
 
 
 def test_a_big_share_is_cut_where_the_stop_costs_five_percent(bx):
+    brain.ask("trade pay 5", store=False)
     brain.ask("trade kasa f777 100.000", store=False)
     auto(bx, card("SNDK", trader="F777", entry="100", price="99", stop="120", leverage="200", pnl_pct="+200", pnl_usdt="900"),
          sender="trader_F777")
@@ -108,6 +109,28 @@ def test_a_big_share_is_cut_where_the_stop_costs_five_percent(bx):
     assert "Onların pozisyonu ~90.000 USDT" in bx.said[0]
     assert "Pozisyon: 31.00 USDT, teminat 0.15 (bakiyen 124.00; oranları %90, sınırda kestim)" in bx.said[0]
     assert "stopta -6.20 USDT" in bx.said[0]                  # 5% of 124; their stop stays where they put it
+
+
+def test_an_exact_copy_is_not_cut_for_the_stop(bx, monkeypatch):
+    """25 Dec: "oran orantısını, kaldıracı aynı tutarak"."""
+    acts = []
+    monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
+    brain.ask("trade kasa hiro 2m", store=False)
+    auto(bx, card("ZECUSDT", entry="100", price="99", leverage="10", pnl_pct="+10", pnl_usdt="+10000"))      # 1M of 2M, no stop
+    p = acts[0][1]
+    assert p["weight"] == pytest.approx(0.5) and p["total"] and p["exact"] and p["lev"] == 10
+    assert "Pozisyon: 62.00 USDT" in bx.said[0] and "onlarla birebir oran" in bx.said[0]
+    auto(bx, card("UNIUSDT", entry="4.25", new=True))                                         # no size on the card
+    q = acts[1][1]
+    assert q["weight"] == pytest.approx(0.065) and not q["total"] and "ortalama boyutu" in bx.said[1]
+    auto(bx, card("INITUSDT", entry="0.2418", price="0.2394", leverage="10", pnl_pct="+10", pnl_usdt="+100000"))
+    assert acts[2][1]["weight"] == ct.EXACT_MAX and "sınırda kestim" in bx.said[2]            # 10M: a misread card
+    assert "En fazla".lower() not in brain.ask("trade durum", store=False).lower()
+    brain.ask("trade pay 5", store=False)
+    auto(bx, card("SNDK", entry="100", price="99", leverage="10", pnl_pct="+10", pnl_usdt="+10000"))
+    assert acts[3][1]["weight"] == pytest.approx(0.05) and "exact" not in acts[3][1]
+    assert "%5'i" in brain.ask("trade durum", store=False)
+    assert brain.ask("trade birebir", store=False).startswith("Tamam: birebir kopya") and ct._load()["exact"]
 
 
 def test_unknown_size_or_account_takes_half_of_what_is_allowed(bx):
@@ -202,6 +225,7 @@ def test_close_and_addition_are_passed_on_and_repeats_are_quiet(bx):
 def test_a_bigger_or_smaller_card_is_an_addition_or_a_cut(bx, monkeypatch):
     acts = []
     monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
+    brain.ask("trade pay 5", store=False)
     brain.ask("trade kasa hiro 100k", store=False)
     sized = lambda entry, price, usd: card("ZECUSDT", entry=entry, price=price, leverage="10", pnl_usdt=usd)   # noqa: E731
     auto(bx, sized("100", "90", "1000"))                                       # 10,000
@@ -348,6 +372,17 @@ def test_a_close_read_with_the_wrong_direction_still_closes(bx, monkeypatch):
     assert acts[1] == ("close", "ZEC-USDT", "short", "Hiro") and "ZEC SHORT işlemini kapattı" in bx.said[-1]
 
 
+def test_after_an_outage_only_their_closes_count(bx, monkeypatch):
+    acts = []
+    monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
+    bx.reads = [card("UNIUSDT", entry="4.25", new=True)]
+    assert ct.auto([], "x", "hirozaki_tg", bx.said.append, late=True) == 0 and not bx.asked      # nothing open: not even read
+    auto(bx, card("ZECUSDT", entry="100", new=True))
+    bx.reads = [card("UNIUSDT", entry="4.25", new=True), card("ZECUSDT", status="closed")]
+    ct.auto([], "x", "hirozaki_tg", bx.said.append, late=True)
+    assert [a[:2] for a in acts[1:]] == [("close", "ZEC-USDT")] and len(ct._load()["signals"]) == 1
+
+
 def test_going_in_again_and_old_additions(bx, monkeypatch):
     acts = []
     monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
@@ -437,7 +472,7 @@ def test_typed_trade_needs_no_model(bx):
 def test_status_help_and_ordinary_words(bx):
     auto(bx, card(entry="0.24182", stop="0.31", leverage="10"))
     status = brain.ask("trade durum", store=False)
-    assert "Bakiyen: 124.00 USDT" in status and "stopta en fazla bakiyenin %5'i" in status and "ayarlı değil" in status
+    assert "Bakiyen: 124.00 USDT" in status and "birebir onların oranı" in status and "ayarlı değil" in status
     assert "Hiro INIT SHORT · giriş 0.2418" in status and "Telegram:" in status
     assert "trade kasa hiro" in brain.ask("trade yardım", store=False)
     for word in ("ok", "tamam", "evet", "kaydet"):                        # no longer commands of this skill

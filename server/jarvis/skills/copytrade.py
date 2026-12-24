@@ -19,6 +19,9 @@ from . import autotrade, bingx
 STATE = "copytrade.json"
 RISK = 0.05                # one coin, additions included, costs at most this share of his balance at the stop
 MAX_WEIGHT = 1.0           # one position is never bigger than his balance, however close the stop is
+EXACT_MAX = 0.65           # "trade birebir": their share as it is, up to a little above the biggest Hiro ever showed (61%);
+                           # more than that is a misread card. All positions together stay under autotrade.OPEN_SIZE
+TYPICAL = {"Hiro": 130_000}            # the middle one of the sizes he showed in six months, for a card that shows none
 FAR = {"short": 1.0, "long": 0.5}      # stop for a trade posted without one, distance from the price
 SAME_CUT = 1800            # seconds in which an equal cut is taken for the same one told twice
 TRADERS = ("Hiro", "F777")  # nobody else's trade is followed, whatever a card in the topic says
@@ -65,13 +68,14 @@ def _load():
     st.setdefault("risk", RISK)                  # the old "share" (margin per trade) had another meaning: ignored
     st.setdefault("bank", {})                    # {"Hiro": their account in USDT}
     st.setdefault("follow", list(FOLLOW))
+    st.setdefault("exact", True)                 # their share exactly, not cut to what costs st["risk"] at the stop
     return st
 
 
 def _save(st):
     st["signals"] = st["signals"][-KEEP:]
     storage.save(STATE, {"signals": st["signals"], "risk": st["risk"], "bank": st["bank"],
-                          "follow": st["follow"]})
+                          "follow": st["follow"], "exact": st["exact"]})
 
 
 # ---------------------------------------------------------------- BingX public data
@@ -350,9 +354,16 @@ def _weight(it, price, stop, lev, st):
     """How big his position should be, as shares of his balance: {"weight", "total", "cap", "how"}.
     Their size on the card / their account = the same share here ("total": the whole position, additions included).
     When either is unknown: half of what is allowed, which leaves room for an addition. The cap is the size at which
-    the stop costs st["risk"] of the balance."""
-    cap = min(st["risk"] / (abs(price - stop) / price), MAX_WEIGHT, lev * 0.5)
+    the stop costs st["risk"] of the balance. st["exact"]: no such cut, as he asked on 25 Dec; copying Hiro's last six
+    months that way made more than the cut version, with the same deepest fall."""
     bank = st["bank"].get(it["trader"])
+    if st["exact"] and bank and (it.get("size") or it["trader"] in TYPICAL):
+        cap = min(EXACT_MAX, lev * 0.5)
+        w = (it.get("size") or TYPICAL[it["trader"]]) / bank
+        return {"weight": min(w, cap), "total": bool(it.get("size")), "cap": cap, "exact": True, "how":
+                "oranları %%%.0f, sınırda kestim" % (w * 100) if w > cap else "onlarla birebir oran" if it.get("size") else
+                "boyutu kartta yok, onun ortalama boyutu"}
+    cap = min(st["risk"] / (abs(price - stop) / price), MAX_WEIGHT, lev * 0.5)
     if bank and it.get("size"):
         w = it["size"] / bank
         return {"weight": min(w, cap), "total": True, "cap": cap, "how": "onlarla aynı oran" if w <= cap else
@@ -574,9 +585,12 @@ def _expire():
         log("copytrade", "stops not checked:", repr(e)[:120])
 
 
-def auto(parts, text, sender, notify):
-    """A post telegram_watch found. Raises when reading or prices fail, so the watcher tries the post again."""
+def auto(parts, text, sender, notify, late=False):
+    """A post telegram_watch found. Raises when reading or prices fail, so the watcher tries the post again.
+    late: written while the server was down. What they closed meanwhile must still be closed; nothing is opened."""
     _expire()
+    if late and not any(s["open"] for s in _load()["signals"]):
+        return 0
     known = _known([(s["trader"], _short(s["symbol"]), s["side"], s.get("entry")) for s in _load()["signals"]
                     if s["open"] and s["trader"] in TRADERS])
     items = _read(parts, text, known=known)         # the strong models: ~2 posts a day, held for days; 24 Dec: the
@@ -587,7 +601,7 @@ def auto(parts, text, sender, notify):
     for it in items:
         if it["trader"] not in TRADERS:
             log("copytrade", "someone else's trade ignored:", it["name"], sender[:60])
-    items = [it for it in items if it["trader"] in TRADERS]
+    items = [it for it in items if it["trader"] in TRADERS and (not late or it["closed"] or it.get("part"))]
     if not items:
         return 0
     _confirm_cuts(items, parts, text)
@@ -661,7 +675,7 @@ def _cmd_share(text, m):
         return "0,5 ile 20 arasında olmalı, örnek: trade pay 5"
     with storage.lock(STATE):
         st = _load()
-        st["risk"] = pct / 100.0
+        st["risk"], st["exact"] = pct / 100.0, False
         _save(st)
     return "Tamam: bir işlem stop olursa en fazla bakiyenin %%%g'i gider." % pct
 
@@ -694,12 +708,22 @@ def _cmd_follow(text, m):
         "Tamam: Hiro ve F777'nin işlemlerini kendim açarım.")
 
 
+def _cmd_exact(text, m):
+    with storage.lock(STATE):
+        st = _load()
+        st["exact"] = True
+        _save(st)
+    return "Tamam: birebir kopya. Pozisyonun bakiyene oranı onunkiyle aynı olur, stop için küçültmem." + (
+        "" if st["bank"] else " Bunun için kasası lazım, örnek: trade kasa hiro 2m")
+
+
 def _cmd_help(text, m):
     return ("*Kopya trade*\n"
             "Hiro ve F777 Telegram'a işlem atınca kendim okur, BingX bakiyene göre ne yapacağını yazarım: "
             "onların kaldıracı, Cross, bakiyene oranla onların boyutu, onların stopu ve hedefi.\n"
             "• trade durum: son işlemler ve ayarlar\n"
-            "• trade pay 5: bir işlem stop olursa en fazla bakiyenin %5'i gitsin\n"
+            "• trade birebir: onların oranını aynen kopyala\n"
+            "• trade pay 5: birebir yerine sınırlı; bir işlem stop olursa en fazla bakiyenin %5'i gitsin\n"
             "• trade kasa hiro 800k: Hiro'nun kasası; oran buna göre hesaplanır\n"
             "• trade takip hiro: sadece onun işlemlerini açayım (f777 ya da ikisi de olur)\n"
             "• Elle: ekran görüntüsünü 'trade' yazıp at, ya da\n"
@@ -709,13 +733,18 @@ def _cmd_help(text, m):
             "• trade canlı: gerçek emir · trade dur: durdur · trade kapat: açtıklarımı kapat")
 
 
+def _size_rule(st):
+    return "birebir onların oranı" if st["exact"] else (
+        "onların oranı · bir işlem stopta en fazla bakiyenin %%%g'i" % (st["risk"] * 100))
+
+
 def _cmd_status(text, m):
     from . import telegram_watch
     st = _load()
     eq = _equity()
     out = ["*Kopya trade*",
            "Bakiyen: %s" % ("okunamadı" if eq is None else "%.2f USDT" % eq),
-           "Ayar: onların kaldıracı, Cross, onların oranı · bir işlem stopta en fazla bakiyenin %%%g'i" % (st["risk"] * 100),
+           "Ayar: onların kaldıracı, Cross, " + _size_rule(st),
            "Kasaları: " + (", ".join("%s %s USDT" % (k, "{:,.0f}".format(v).replace(",", "."))
                                      for k, v in sorted(st["bank"].items())) or "ayarlı değil (boyut yarım açılır)"),
            "Kendim açtıklarım: %s · diğerini sadece haber veririm" % " ve ".join(st["follow"]) if len(st["follow"]) < 2
@@ -756,6 +785,7 @@ CAPTION = re.compile(r"^\W*(?:%s|hiro\w*|(?:trader[_ ]?)?f777)\b" % _T, re.I)   
 COMMANDS = [
     (re.compile(r"^\W*%s\W+(?:yard[ıi]m|help)\W*$" % _T, re.I), _cmd_help),
     (re.compile(r"^\W*%s\W+(?:durum\w*|status|rapor\w*)\W*$" % _T, re.I), _cmd_status),
+    (re.compile(r"^\W*%s\W+bire\s?bir\W*$" % _T, re.I), _cmd_exact),
     (re.compile(r"^\W*%s\W+(?:pay|oran|share)\W+%%?\s*(?P<pct>\d+(?:[.,]\d+)?)\s*%%?\W*$" % _T, re.I), _cmd_share),
     (re.compile(r"^\W*%s\W+kasa\W+(?P<who>hiro\w*|(?:trader[_ ]?)?f777)\W+(?P<v>\d[\d.,]*)\s*(?P<k>k|bin|m|milyon)?\W*$"
                 % _T, re.I), _cmd_bank),

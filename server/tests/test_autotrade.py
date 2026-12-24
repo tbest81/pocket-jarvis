@@ -477,6 +477,65 @@ def test_a_telegram_post_hands_the_plan_over_and_says_so(ex, monkeypatch):
     assert name == "_open" and p["stop"] == 21.0 and p["lev"] == 10.0 and p["kind"] == "open"
 
 
+def test_an_exact_copy_passes_the_stop_limit_but_not_the_size_limit(ex):
+    run(plan(stop=26.0))                                                       # 30% of the balance at its stop
+    eth = dict(plan("ETH-USDT", stop=3600.0, entry=3000.0, post="b"), exact=True)
+    assert "açıldı" in run(eth)[-1]                                            # +20% more: their share, as it is
+    ex.pos[("INIT-USDT", "long")] = 1000
+    said = run(dict(plan("ETH-USDT", stop=3600.0, entry=3000.0, kind="add", post="c"), exact=True))
+    assert "katını geçerdi" in said[0] and len(ex.entries()) == 2
+
+
+# ---------------------------------------------------------------- an entry whose job died on the way
+def crash(ex, monkeypatch, where):
+    """The entry stops at the named step, as when the server restarts there."""
+    real = getattr(at, where)
+    monkeypatch.setattr(at, where, lambda *a, **k: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        at._open(plan(), lambda t: None)
+    monkeypatch.setattr(at, where, real)
+    assert len(at._load()["pending"]) == 1 and not at._load()["held"]
+
+
+def test_a_filled_entry_is_followed_again_after_a_crash(ex, monkeypatch):
+    crash(ex, monkeypatch, "_wait_fill")
+    said = []
+    at._recover(said.append)
+    assert at._load()["held"]["INJ-USDT|short"]["entries"] == 1 and not at._load()["pending"]
+    assert "açıldı" in said[0] and len(ex.entries()) == 1
+    at._recover(said.append)
+    assert len(said) == 1
+
+
+def test_a_waiting_entry_is_cancelled_after_a_crash(ex, monkeypatch):
+    ex.fill = False
+    crash(ex, monkeypatch, "_wait_fill")
+    said = []
+    at._recover(said.append)
+    assert [o["status"] for o in ex.orders.values()] == ["CANCELLED"] and "girmedim" in said[0]
+    assert not at._load()["pending"] and not at._load()["held"]
+
+
+def test_a_running_entry_is_left_alone_and_a_busy_bingx_is_asked_again(ex, monkeypatch):
+    crash(ex, monkeypatch, "_wait_fill")
+    said = []
+    with at._lock("INJ-USDT"):
+        at._recover(said.append)
+    real = ex.call
+    ex.call = lambda m, pa, p=None: (_ for _ in ()).throw(at.BingXError(100410, "Too many requests"))
+    at._recover(said.append)
+    assert said == [] and len(at._load()["pending"]) == 1
+    monkeypatch.setattr(at, "GIVE_UP", -1)
+    at._recover(said.append)
+    assert "kendin bak" in said[0] and not at._load()["pending"]
+    ex.call = real
+
+
+def test_a_finished_entry_leaves_nothing_pending(ex):
+    run(plan())
+    assert at._load()["pending"] == {} and at._load()["held"]
+
+
 def test_one_traders_posts_do_not_touch_the_copy_of_the_other(ex, monkeypatch):
     got = []
     monkeypatch.setattr(at, "_spawn", lambda fn, sym, notify, *a: got.append(fn.__name__))

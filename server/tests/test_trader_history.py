@@ -221,6 +221,14 @@ def test_the_first_target_can_close_everything_and_the_stop_comes_first():
     assert sim(rs, rows, tp=True)["stops"] == 1
 
 
+def test_the_exact_copy_uses_their_share_and_a_typical_size_when_none_is_shown():
+    rows = candles(100, 95, 50)
+    known = sim(reads((0, item(size=50000.0)), (2, item(closed=True))), rows, bank=100000.0, typical=20000)
+    assert known["end"] == pytest.approx(250, abs=0.5) and known["gross"] == pytest.approx(0.5, abs=0.02)
+    unknown = sim(reads((0, item()), (2, item(closed=True))), rows, bank=100000.0, typical=20000)
+    assert unknown["end"] == pytest.approx(220, abs=0.3)
+
+
 def test_an_order_below_bingx_minimum_is_not_placed():
     rs, rows = reads((0, item(stop=120.0)), (2, item(closed=True))), candles(100, 95, 80)       # 25 USDT, 0.25 coins
     assert sim(rs, rows, least={"A-USDT": (0.0, 26.0)}) is None and sim(rs, rows, least={"A-USDT": (0.26, 2.0)}) is None

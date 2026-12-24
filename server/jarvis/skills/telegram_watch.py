@@ -19,7 +19,7 @@ STATE = "telegram_watch.json"           # {chat id: last message id handled}
 KEY_FILE = config.secret_path("telegram.json")
 POLL = 5
 SETTLE = 3                              # an album arrives as several messages: wait until it is complete
-FRESH = 20 * 60                         # after a longer outage an old post would get today's price: skip it
+FRESH = 20 * 60                         # after a longer outage an old post would get today's price: only its closes count
 TRIES = 5                               # a post that cannot be read (model busy, BingX down) is tried again
 MAX_IMAGE = 8 * 1024 * 1024
 WORTH = re.compile(r"\$[A-Za-z]{2,}|\b(?:short|long)\w*|\bkapat|\bkapan|\bkapad|\bkurtul|\bkar(?:la)? al|\bekle(?:di|me)|"
@@ -111,9 +111,7 @@ async def _handle(client, chat, post, notify):
     images = [m for m in post if _is_image(m)]
     if not images and not WORTH.search(text):
         return True
-    if time.time() - first.date.timestamp() > FRESH:
-        log("telegram", "old post skipped", first.id)
-        return True
+    late = {"late": True} if time.time() - first.date.timestamp() > FRESH else {}
     parts = []
     for m in images[:10]:
         data = await client.download_media(m, file=bytes)
@@ -127,7 +125,7 @@ async def _handle(client, chat, post, notify):
     sender = _sender(first, chat)
     from . import copytrade
     try:
-        n = await asyncio.to_thread(copytrade.auto, parts, text, sender, notify)
+        n = await asyncio.to_thread(copytrade.auto, parts, text, sender, notify, **late)
         log("telegram", "post %d read, %d trades" % (first.id, n))
         return True
     except llm.LLMBadRequest:
