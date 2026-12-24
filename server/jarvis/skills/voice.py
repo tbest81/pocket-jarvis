@@ -38,9 +38,10 @@ TRANSCRIBE_PROMPT = (
     "Transcribe this voice message exactly as spoken, in its original language. The speaker talks to his assistant "
     "in Turkish or in English (with a Turkish accent), sometimes mixing both; write each part in the language it "
     "was spoken. The assistant is named Jarvis, so a name at the start that sounds like Jarvis (e.g. Servis, "
-    "Carvis) is 'Jarvis'. Music, a video or other voices may play in the background: transcribe only his speech, "
-    "and every part of it you can make out, never just the first word. Output only the transcript. If he says "
-    "nothing intelligible, output nothing.")
+    "Carvis) is 'Jarvis'. Transcribe only the person speaking directly into the microphone to the assistant, the "
+    "whole of what he says, not just the first word. Speech from a video, TV, music, a call or other people in the "
+    "background is NOT his: leave it out, even when it is clear. Output only the transcript. If there is only "
+    "background audio or nothing intelligible, output nothing.")
 
 
 # ---------------------------------------------------------------- transcription
