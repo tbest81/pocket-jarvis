@@ -37,12 +37,19 @@ telegram_watch, usage, health, briefing.
 
 Orders: the model has no order tool. `autotrade` places the copied trades only when he switched it on with a
 command (`trade deneme` = BingX test endpoint, `trade canlı` = real orders, `trade dur`, `trade kapat`), with its
-own trading key (`secrets/bingx_trade.json`). copytrade computes the plan (contract, side, leverage, stop, target);
-autotrade sizes it from the live balance in coins rounded down, refuses anything above balance x share x leverage,
+own trading key (`secrets/bingx_trade.json`). copytrade computes the plan (contract, side, leverage, stop, target)
+and the weight: their position (profit / percentage x leverage on the card) as a share of their account (`trade kasa`),
+capped where the stop costs `trade pay` percent of the balance (5) for the coin, additions included; an unknown size
+takes half of the cap. A card that shows a smaller position is a cut only after a second reading confirms it.
+autotrade turns the weight into coins from the live balance, rounded down, keeps all open copies together under 40% of
+the balance at their stops, refuses anything above the planned size,
 sends a post-only limit entry with the stop attached (one clientOrderId per post, so a re-read post or a lost reply
 never opens twice), falls back to a market order only while the price is within 3% of their entry, then reads the
 position back: an oversized fill is cut, a missing stop is placed again or the position is closed. A partial close by
 them closes the same share of his (rounded down; 95% or more closes it all), a full close closes it.
+
+`server/trader_history.py` (run by hand: `fetch`, `read`, `report`) measures the traders from their old posts with the
+same reading and matching code as the live copier and simulates copying them; files in `jarvis-data/history`.
 
 ### One question, step by step
 

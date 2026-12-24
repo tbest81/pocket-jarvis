@@ -67,6 +67,21 @@ def _preview(m):
     return getattr(m, "web_preview", None)
 
 
+def _words(post):
+    text = "\n".join(m.message for m in post if m.message)
+    for m in post:                                            # the words of a shared X post are in its preview
+        w = _preview(m)
+        said = " ".join(str(x) for x in (getattr(w, "title", None), getattr(w, "description", None)) if x)
+        if said:
+            text += "\n(Shared post: %s)" % said[:1500]
+    return text
+
+
+def _sender(m, chat):
+    return " ".join(str(x) for x in (m.post_author, getattr(m.sender, "username", ""),
+                                     getattr(m.sender, "first_name", ""), chat["title"]) if x)
+
+
 def _is_image(m):
     if m.photo:                                               # telethon: also the photo of a link preview
         return True
@@ -92,12 +107,7 @@ def _by_admin(m, admins):
 async def _handle(client, chat, post, notify):
     """Read one post. True when it is finished with, False to try it again later."""
     first = post[0]
-    text = "\n".join(m.message for m in post if m.message)
-    for m in post:                                            # the words of a shared X post are in its preview
-        w = _preview(m)
-        said = " ".join(str(x) for x in (getattr(w, "title", None), getattr(w, "description", None)) if x)
-        if said:
-            text += "\n(Shared post: %s)" % said[:1500]
+    text = _words(post)
     images = [m for m in post if _is_image(m)]
     if not images and not WORTH.search(text):
         return True
@@ -114,8 +124,7 @@ async def _handle(client, chat, post, notify):
         parent = await first.get_reply_message()
         if getattr(parent, "message", None):
             text += "\n(This is a reply to an earlier post: %s)" % parent.message[:500]
-    sender = " ".join(str(x) for x in (first.post_author, getattr(first.sender, "username", ""),
-                                       getattr(first.sender, "first_name", ""), chat["title"]) if x)
+    sender = _sender(first, chat)
     from . import copytrade
     try:
         n = await asyncio.to_thread(copytrade.auto, parts, text, sender, notify)

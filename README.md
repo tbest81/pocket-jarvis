@@ -19,7 +19,8 @@ Gemini tier). It is published to show how it works, not as a ready-to-install ap
 | **Markets** | Live crypto prices from BingX every second, stocks, FX and indices; price alerts on WhatsApp; read-only BingX account with open positions and a message when one opens (with its stop loss, or a warning if there is none) or closes |
 | **Daily life** | Reminders and tasks, exam and appointment countdowns, weather, news, web search, Gmail (read, plus drafts I approve before they are sent; bank cash-withdrawal mails forwarded at once, day or night), Calendar, a morning briefing |
 | **Studying** | "quiz me on <topic>": multiple-choice questions from the slides I sent (or the topic), one at a time on WhatsApp, graded in code, results kept; "review my mistakes" quizzes me again on what I got wrong |
-| **Copy trading** | Jarvis reads the traders' Telegram topic by itself (`telegram_login.py`) and, the moment a trade is posted, tells me on WhatsApp what to do on BingX: their leverage, cross, margin as a share of my real balance, their stop (capped so one trade cannot cost too much), their target; closes and additions too. When I switch it on (`trade deneme` to rehearse with BingX's test endpoint, `trade canlı` for real orders, `trade dur` to stop), it places the trade itself with a separate trading-only key: post-only limit entry, the stop attached to the order and checked on BingX after the fill, at most 3 entries per coin, the same share closed when they take partial profit, the position closed when they close |
+| **Copy trading** | Jarvis reads the traders' Telegram topic by itself (`telegram_login.py`) and, the moment a trade is posted, tells me on WhatsApp what to do on BingX: their leverage, cross, their stop and target, and their size: the position worked out from their card as a share of their account becomes the same share of my balance, at most what costs 5% at the stop; additions, cuts and closes too. When I switch it on (`trade deneme` to rehearse with BingX's test endpoint, `trade canlı` for real orders, `trade dur` to stop), it places the trade itself with a separate trading-only key: post-only limit entry, the stop attached to the order and checked on BingX after the fill, at most 3 entries per coin, all open copies together at most 40% at their stops, the same share closed when they take partial profit, the position closed when they close |
+| **Measuring the traders** | `server/trader_history.py` reads the old posts of the chosen topics and measures how they really trade (sizes, stops, additions, how far trades went against them) and what copying them would have done to a small account with different settings; research only, it cannot place orders |
 | **Memory** | Remembers facts I tell it; once a night it reads the day's chats and suggests what to remember |
 | **Looks after itself** | Tracks every quota (Gemini, voice credits, web searches, Gmail permission), checks its own health every 5 minutes and tells me when something breaks — and when it is fixed |
 
@@ -60,7 +61,8 @@ a fake WhatsApp, so they need no keys and touch no real data:
 - **the real WhatsApp bridge code**, driven end to end against the real API (who may talk to Jarvis, voice notes,
   PDFs, messages queued while offline)
 - the laptop's command parser (English, Turkish, misheard speech)
-- copy-trade instructions and the Telegram reader (sizes from the balance, stop caps, closes, fake cards, albums, topics)
+- copy-trade instructions and the Telegram reader (their size from the card, limits, additions, cuts, closes, fake cards, albums, topics)
+- the trader history tool (positions rebuilt from old posts, simulation against hand-worked examples)
 - automatic orders against a fake BingX (coin quantities and rounding, the size limit, the stop check, unfilled and
   lost orders, the same post twice, additions, partial and full closes, the off switch); key lines are broken on purpose to check
   that a test fails
