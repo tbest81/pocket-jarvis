@@ -307,6 +307,27 @@ def _known(rows):
             "author is the one who holds that coin. Never return a position only because it is on this list.\n")
 
 
+_Q = r"[’'‘`´]?\s?"
+SHARE = re.compile(
+    r"\b(?:bakiye|kasa|cüzdan|portföy)(?:m[ıiuü]n|n[ıiuü]n|[ıiuü]m[ıiuü]n|[ıiuü]n)\s+(?:yaklaşık\s+|sadece\s+)?"
+    r"(?:(?P<of>\d{1,3})" + _Q + r"[dt][ea]\s+(?:1|bir)" + _Q + r"[iıy]\w*|(?:%|yüzde)\s?(?P<pct>\d{1,2}(?:[.,]\d+)?)" + _Q +
+    r"\w{1,5}|(?P<half>yarısı\w*))(?P<rest>[^.!?\n]{0,60})", re.I)
+DID = re.compile(r"\b(?:aç|gir|al|ekle|shortla|longla|short|long)\w*[dt][ıiuü]m\b", re.I)
+
+
+def _share(text):
+    """What he says he put in, as a share of his balance: "Bakiyenin 8'de 1'i ile açtım" = 0.125. Read here and not by
+    the model, and only when he says he DID it: "bakiyenizin %5'inden fazlasıyla girmeyin" is advice, not a size."""
+    found = set()
+    for m in SHARE.finditer(text or ""):
+        if DID.search(m.group("rest")):
+            x = 1 / float(m.group("of")) if m.group("of") and int(m.group("of")) else 0.5 if m.group("half") else (
+                _number(m.group("pct")) or 0) / 100.0
+            found.add(x)
+    x = found.pop() if len(found) == 1 else 0                   # two different shares: which is whose is a guess
+    return x if 0.002 <= x <= EXACT_MAX else None
+
+
 def _read(parts, text, hint="", models=None, known=""):
     """parts: the images of one post (may be empty). known: see _known()."""
     what = "post is the text below; it" if not parts else "images are" if len(parts) > 1 else "image"
@@ -315,7 +336,11 @@ def _read(parts, text, hint="", models=None, known=""):
         prompt += "\n\nText sent with it:\n<<<\n%s\n>>>" % text[:3000]
     resp = llm.call([*parts, prompt], models=models or config.STRONG_MODELS[:2] + config.FAST_MODELS[:1], deadline_s=60,
                     extra_config={"response_mime_type": "application/json"})
-    return _items(llm.text_of(resp), hint)
+    items = _items(llm.text_of(resp), hint)
+    opened = [it for it in items if not it["closed"]]
+    if len(opened) == 1:
+        opened[0]["share"] = _share(text)
+    return items
 
 
 # ---------------------------------------------------------------- his balance and the instruction
@@ -356,7 +381,11 @@ def _weight(it, price, stop, lev, st):
     When either is unknown: half of what is allowed, which leaves room for an addition. The cap is the size at which
     the stop costs st["risk"] of the balance. st["exact"]: no such cut, as he asked on 25 Dec; copying Hiro's last six
     months that way made more than the cut version, with the same deepest fall."""
-    bank = st["bank"].get(it["trader"])
+    bank, share = st["bank"].get(it["trader"]), it.get("share")
+    if share:                                                   # he said it himself: no account to guess
+        cap = min(EXACT_MAX if st["exact"] else min(st["risk"] / (abs(price - stop) / price), MAX_WEIGHT), lev * 0.5)
+        return dict({"weight": min(share, cap), "total": False, "cap": cap, "how": "kendi yazdığı oran %%%g%s" % (
+            round(share * 100, 1), "" if share <= cap else ", sınırda kestim")}, **({"exact": True} if st["exact"] else {}))
     if st["exact"] and bank and (it.get("size") or it["trader"] in TYPICAL):
         cap = min(EXACT_MAX, lev * 0.5)
         w = (it.get("size") or TYPICAL[it["trader"]]) / bank

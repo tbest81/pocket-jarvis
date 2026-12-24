@@ -133,6 +133,36 @@ def test_an_exact_copy_is_not_cut_for_the_stop(bx, monkeypatch):
     assert brain.ask("trade birebir", store=False).startswith("Tamam: birebir kopya") and ct._load()["exact"]
 
 
+@pytest.mark.parametrize("text, share", [
+    ("0.62$ stoplu $dot longladım. Bakiyemin 20’de 1’i ile işlem açtım.\n\nhttps://x.com/a", 0.05),
+    ("$link long $8 stop. Bakiyenin 8’de 1’i ile açtım. 9.6$ tp1.", 0.125),
+    ("kasamın %10'u ile girdim", 0.1), ("Kasanın yüzde 2,5'iyle shortladım", 0.025), ("bakiyemin yarısıyla girdim", 0.5),
+    ("bakiyemin 10da biri ile ekledim", 0.1), ("Bakiyenizin %5'i ile girin", None), ("bakiyenin %5'inden fazlasıyla girmeyin", None),
+    ("kasanın %90'ı ile girdim", None), ("bakiyemin 0'da 1'i ile girdim", None), ("pozisyonun %80'ini kapattım", None),
+    ("Bakiyemin 8'de 1'i ile açtım. Bakiyemin 20'de 1'i ile açtım.", None), ("stopsuz açarsanız tüm kasanızı likit eder", None),
+    ("", None), (None, None)])
+def test_the_share_he_writes_himself(text, share):
+    assert ct._share(text) == (pytest.approx(share) if share else None)
+
+
+def test_his_own_words_beat_the_guessed_account(bx, monkeypatch):
+    acts = []
+    monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
+    says = "Bakiyenin 8’de 1’i ile açtım."
+    bx.reads = [card("UNIUSDT", entry="4.25", price="4.25", stop="5", leverage="31", new=True)]
+    ct.auto([], says, "hirozaki", bx.said.append)                                             # no account set at all
+    p = acts[0][1]
+    assert p["weight"] == pytest.approx(0.125) and p["exact"] and not p["total"]
+    assert "Pozisyon: 15.50 USDT" in bx.said[0] and "kendi yazdığı oran %12.5" in bx.said[0]
+    bx.reads = [card("ZECUSDT", entry="100", new=True), card("INITUSDT", entry="0.2418", new=True)]
+    ct.auto([], says, "hirozaki", bx.said.append)                                             # two trades: whose is it?
+    assert "kendi yazdığı" not in bx.said[1]
+    brain.ask("trade pay 5", store=False)
+    bx.reads = [card("SNDK", entry="100", new=True)]
+    ct.auto([], says, "hirozaki", bx.said.append)                                             # no stop: 5% is the limit
+    assert acts[-1][1]["weight"] == pytest.approx(0.05) and "exact" not in acts[-1][1] and "sınırda kestim" in bx.said[-1]
+
+
 def test_unknown_size_or_account_takes_half_of_what_is_allowed(bx):
     auto(bx, card("ZECUSDT", entry="100", stop="120", leverage="50"))
     assert "Pozisyon: 15.50 USDT" in bx.said[0] and "boyutları kartta yok" in bx.said[0]

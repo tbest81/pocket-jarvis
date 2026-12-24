@@ -40,7 +40,8 @@ command (`trade deneme` = BingX test endpoint, `trade canlı` = real orders, `tr
 own trading key (`secrets/bingx_trade.json`). copytrade computes the plan (contract, side, leverage, stop, target)
 and the weight: their position (profit / percentage x leverage on the card) as a share of their account (`trade kasa`),
 copied as it is once their account is known (`trade birebir`, up to 65% of the balance; a card without a size counts as
-their typical one). With `trade pay N` it is capped where the stop costs `trade pay` percent of the balance (5) for the coin, additions included; an unknown size
+their typical one). A share he writes himself ("bakiyenin 8'de 1'i ile açtım") is read by code from the text and beats both.
+With `trade pay N` it is capped where the stop costs `trade pay` percent of the balance (5) for the coin, additions included; an unknown size
 takes half of the cap. A trade counts only when it is Hiro's or F777's (the card, else the X link in the text, else who
 wrote the post; a post by Hiro himself is always his). Orders are opened only for the followed trader (`trade takip`,
 default Hiro: copying F777's last six months lost money at 2% and 5% per trade), the other one is reported; a post by one
