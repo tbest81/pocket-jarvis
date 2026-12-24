@@ -4,7 +4,7 @@
 
 A personal AI assistant I built for myself and use every day: I talk to it on **WhatsApp** (text or voice notes)
 and on my **Windows laptop** ("Hey Jarvis"). It runs on a small Linux server, uses Google's Gemini models as
-its brain and can reach my laptop, my trading account (read-only), my mail and the live markets.
+its brain and can reach my laptop, my trading account, my mail and the live markets.
 
 This is a personal project, not a product: it is built around my own setup (one server, one laptop, free
 Gemini tier). It is published to show how it works, not as a ready-to-install app.
@@ -19,7 +19,7 @@ Gemini tier). It is published to show how it works, not as a ready-to-install ap
 | **Markets** | Live crypto prices from BingX every second, stocks, FX and indices; price alerts on WhatsApp; read-only BingX account with open positions and a message when one opens (with its stop loss, or a warning if there is none) or closes |
 | **Daily life** | Reminders and tasks, exam and appointment countdowns, weather, news, web search, Gmail (read, plus drafts I approve before they are sent; bank cash-withdrawal mails forwarded at once, day or night), Calendar, a morning briefing |
 | **Studying** | "quiz me on <topic>": multiple-choice questions from the slides I sent (or the topic), one at a time on WhatsApp, graded in code, results kept; "review my mistakes" quizzes me again on what I got wrong |
-| **Copy-trade instructions** | Jarvis reads the traders' Telegram topic by itself (`telegram_login.py`) and, the moment a trade is posted, tells me on WhatsApp what to do on BingX: their leverage, cross, margin as a share of my real balance, their stop (capped so one trade cannot cost too much), their target; closes and additions too. It never places an order |
+| **Copy trading** | Jarvis reads the traders' Telegram topic by itself (`telegram_login.py`) and, the moment a trade is posted, tells me on WhatsApp what to do on BingX: their leverage, cross, margin as a share of my real balance, their stop (capped so one trade cannot cost too much), their target; closes and additions too. When I switch it on (`trade deneme` to rehearse with BingX's test endpoint, `trade canlı` for real orders, `trade dur` to stop), it places the trade itself with a separate trading-only key: post-only limit entry, the stop attached to the order and checked on BingX after the fill, at most 3 entries per coin, the position closed when they close |
 | **Memory** | Remembers facts I tell it; once a night it reads the day's chats and suggests what to remember |
 | **Looks after itself** | Tracks every quota (Gemini, voice credits, web searches, Gmail permission), checks its own health every 5 minutes and tells me when something breaks — and when it is fixed |
 
@@ -32,7 +32,7 @@ flowchart LR
     bridge <--> api[Jarvis API<br/>127.0.0.1:8765]
     api --> brain[Brain<br/>prompt + honesty checks]
     brain <--> llm[Gemini models<br/>raced]
-    brain --> skills[17 skills / 36 tools<br/>market, BingX, mail, reminders, PC ...]
+    brain --> skills[18 skills / 36 tools<br/>market, BingX, mail, reminders, PC ...]
     skills -- reverse tunnel --> laptop
 ```
 
@@ -51,7 +51,7 @@ More detail in [docs/architecture.md](docs/architecture.md). The parts I find mo
 
 ## Tests
 
-About 230 offline tests, run on every push by GitHub Actions (badge above). They use a fake Gemini, fake voices and
+About 265 offline tests, run on every push by GitHub Actions (badge above). They use a fake Gemini, fake voices and
 a fake WhatsApp, so they need no keys and touch no real data:
 
 - the brain: tool loop, racing, busy and slow models, honesty checks, commands
@@ -61,6 +61,9 @@ a fake WhatsApp, so they need no keys and touch no real data:
   PDFs, messages queued while offline)
 - the laptop's command parser (English, Turkish, misheard speech)
 - copy-trade instructions and the Telegram reader (sizes from the balance, stop caps, closes, fake cards, albums, topics)
+- automatic orders against a fake BingX (coin quantities and rounding, the size limit, the stop check, unfilled and
+  lost orders, the same post twice, additions, closing, the off switch); key lines are broken on purpose to check
+  that a test fails
 - the research backtests in `tools/` (hand-made candles, so every fill and fee can be checked by hand)
 
 Each important check was verified by deliberately breaking the code and confirming the test fails.
@@ -81,7 +84,7 @@ deploy.sh   install / switch / rollback on the server
 ## Setting it up (outline)
 
 You need a Linux server, a Gemini API key and a spare WhatsApp number for the bot. Optional: ElevenLabs (voice),
-Tavily (web search), BingX read-only key, Google OAuth app (Gmail), Spotify app.
+Tavily (web search), BingX read-only key (and, for automatic copy trades, a second key with futures trading only), Google OAuth app (Gmail), Spotify app.
 
 1. Server: user `jarvis`, Python venv with `server/requirements.txt`, `ffmpeg`, Node with `baileys` and `pino`.
    Settings and keys go in `/home/jarvis/jarvis-data/.env` and `/home/jarvis/secrets/` (see `examples/`).
@@ -96,7 +99,9 @@ Tavily (web search), BingX read-only key, Google OAuth app (Gmail), Spotify app.
   settings files outside it (`.gitignore` blocks them) and the tests run on empty temporary folders.
 - The API and the bridge listen on `127.0.0.1` only; the laptop reaches them through SSH tunnels.
 - Only the owner's own WhatsApp number is answered; groups and other people are ignored.
-- The BingX key is read-only: Jarvis cannot trade.
+- The model cannot trade: it has no order tool. Orders are placed only by code (`autotrade.py`), only for trades
+  read from the chosen Telegram topic, only after I switch it on, and with a separate key that can trade futures but
+  cannot withdraw and works only from the server's IP. The account key used for everything else stays read-only.
 - Mail: the model can only prepare a draft. A mail is sent only when my own next message is "send" (a direct
   command, no AI involved), and the recipient must be in my message or be the sender of the mail I reply to, so
   instructions hidden inside an email can never make Jarvis write to anyone.

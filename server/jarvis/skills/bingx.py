@@ -1,4 +1,4 @@
-"""His own BingX perpetual-futures account (read-only key: Jarvis never trades).
+"""His own BingX perpetual-futures account, read with a read-only key (orders: only autotrade, with its own key).
 
 Tools: live contract data, the account status (positions, P&L, TP/SL, liquidation, balance, recent closes),
 risk/position-size math. Background: watches positions every 2 s and tells him on WhatsApp when one closes

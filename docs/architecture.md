@@ -32,8 +32,16 @@ A skill is a plain module that may define:
 
 Mail sending is a command, not a tool: `draft_mail` only stores a draft; "send"/"gönder" from him sends it.
 
-Skills: reminders, school, weather, market, bingx, news, web, mail, pc, voice, docs, quiz, copytrade,
+Skills: reminders, school, weather, market, bingx, news, web, mail, pc, voice, docs, quiz, copytrade, autotrade,
 telegram_watch, usage, health, briefing.
+
+Orders: the model has no order tool. `autotrade` places the copied trades only when he switched it on with a
+command (`trade deneme` = BingX test endpoint, `trade canlı` = real orders, `trade dur`, `trade kapat`), with its
+own trading key (`secrets/bingx_trade.json`). copytrade computes the plan (contract, side, leverage, stop, target);
+autotrade sizes it from the live balance in coins rounded down, refuses anything above balance x share x leverage,
+sends a post-only limit entry with the stop attached (one clientOrderId per post, so a re-read post or a lost reply
+never opens twice), falls back to a market order only while the price is within 3% of their entry, then reads the
+position back: an oversized fill is cut, a missing stop is placed again or the position is closed.
 
 ### One question, step by step
 
@@ -50,7 +58,7 @@ telegram_watch, usage, health, briefing.
 
 market (prices every 1 s, alerts every 5 s), bingx (positions every 2 s; a close counts only after 3 missing
 snapshots), reminders, school countdowns, mail alerts, usage warnings, telegram_watch (chosen groups, at
-once; each new trade becomes a copytrade instruction sized from his BingX balance), health (every 5 min), briefing (morning brief and nightly learning). Messages that cannot be delivered because WhatsApp is down are retried.
+once; each new trade becomes a copytrade instruction sized from his BingX balance, and an order when autotrade is on), health (every 5 min), briefing (morning brief and nightly learning). Messages that cannot be delivered because WhatsApp is down are retried.
 
 ## WhatsApp bridge (`bridge/`)
 
