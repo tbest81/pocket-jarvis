@@ -152,6 +152,14 @@ def test_all_open_copies_stay_under_the_common_limit():
     assert r["n"] == 8 and r["end"] == pytest.approx(200 - 8 * 9.5, abs=1)                 # 8 x 5% = 40%
 
 
+def test_all_positions_together_stay_under_three_times_the_balance():
+    rs = [{"id": str(i), "t": T0, "items": [item("C%dUSDT" % i, stop=102.0, size=1000.0)]} for i in range(10)]
+    rows = candles(100, 101, 101)
+    ps = th.positions(rs, resolve)
+    r = th.simulate(built(ps, rows, rows[-1][0]), {p["symbol"]: rows for p in ps}, {}, rows[-1][0], 200.0, 100.0, 0.05, 0.5)
+    assert r["n"] <= 3
+
+
 def test_positions_first_seen_late_are_not_copied():
     assert sim(reads((0, item(new=False)), (1, item(closed=True))), candles(100, 50)) is None
 
@@ -239,10 +247,56 @@ def test_the_whole_report_runs(monkeypatch, capsys):
     text = th.report(200.0, now)
     assert "Hiro: 12 pozisyon" in text and "Kapanışını paylaştığı: 9" in text and "Stop yazdığı: 12/12" in text
     assert "eski ayar" in text and "onların oranı, işlem başı %5, stop yoksa %100" in text and "şans olabilir" in text
+    assert "RAPOR EKSİK" not in text and "İşlem listesi" in text and text.count("kapandı") >= 9
     assert "sakin coinler" in text and "Kasa tahmini" in text
     assert json.load(open(th._path("k1h_C0-USDT.json")))["rows"]
     monkeypatch.setattr(th.bingx, "_get", lambda *a: pytest.fail("the prices were saved"))
     assert th.report(200.0, now) == text
+
+
+def test_too_many_requests_is_waited_out_not_skipped(monkeypatch):
+    """24 Dec: 42 coins were dropped with "BingX error 100410: Too many requests"."""
+    answers, waits = ["100410: Too many requests", "100410: Too many requests", None], []
+    monkeypatch.setattr(th.time, "sleep", waits.append)
+
+    def busy(path, params=None):
+        a = answers.pop(0)
+        if a:
+            raise RuntimeError("BingX error " + a)
+        return [1]
+    monkeypatch.setattr(th.bingx, "_get", busy)
+    assert th._bingx("/x") == [1] and 30 in waits and 60 in waits
+    answers[:] = ["80014: bad symbol"]
+    with pytest.raises(RuntimeError):
+        th._bingx("/x")
+    answers[:] = ["100410: x"] * 20
+    with pytest.raises(RuntimeError):
+        th._bingx("/x")
+    assert len(answers) == 20 - len(th.WAITS) - 1
+
+
+def test_a_report_with_missing_coins_says_so(monkeypatch):
+    for c in ("AUSDT", "BUSDT"):
+        th._add(th.READS, {"id": c, "t": T0, "items": [item(c)]})
+    monkeypatch.setattr(ct, "_resolve", resolve)
+
+    def bingx(path, params=None):
+        if params["symbol"] == "B-USDT":
+            raise RuntimeError("no such market")
+        return [{"time": T0 + k * H, "open": 1, "high": 1, "low": 1, "close": 1} for k in range(-24, 3)] \
+            if path.endswith("klines") else []
+    monkeypatch.setattr(th.bingx, "_get", bingx)
+    text = th.report(200.0, T0 + 2 * H)
+    assert "RAPOR EKSİK" in text and "verisi olmayanlar B" in text
+
+
+def test_every_line_the_model_saw_is_accounted_for():
+    rs = reads((0, item()), (1, item(closed=True)), (2, item(closed=True)), (3, item(misread=True)), (4, item(trader="Ali")),
+               (5, item("NOPE"))) + [{"id": "e", "t": T0, "items": []}]
+    text = "\n".join(th.coverage(rs, lambda n: None if n == "NOPE" else resolve(n), 9))
+    assert "9 gönderiden 7 okundu, 1 tanesinde işlem yok, toplam 6" in text
+    assert "1 şüpheli okuma, 1 başka isim (Ali×1), 1 BingX'te olmayan coin (NOPE×1)" in text
+    assert "görmediğimiz kapanış: 1" in text
 
 
 def test_nothing_read_yet():

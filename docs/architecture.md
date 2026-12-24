@@ -42,7 +42,7 @@ and the weight: their position (profit / percentage x leverage on the card) as a
 capped where the stop costs `trade pay` percent of the balance (5) for the coin, additions included; an unknown size
 takes half of the cap. A card that shows a smaller position is a cut only after a second reading confirms it.
 autotrade turns the weight into coins from the live balance, rounded down, keeps all open copies together under 40% of
-the balance at their stops, refuses anything above the planned size,
+the balance at their stops and all positions in the account under 3x the balance, refuses anything above the planned size,
 sends a post-only limit entry with the stop attached (one clientOrderId per post, so a re-read post or a lost reply
 never opens twice), falls back to a market order only while the price is within 3% of their entry, then reads the
 position back: an oversized fill is cut, a missing stop is placed again or the position is closed. A partial close by

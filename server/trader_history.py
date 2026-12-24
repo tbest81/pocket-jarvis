@@ -192,13 +192,24 @@ def positions(reads, resolve):
 
 
 # ---------------------------------------------------------------- prices
+PACE = 0.7                        # seconds between requests: Jarvis asks BingX every second from the same address
+BUSY = ("100410", "109415", "109429", "Too many", "too many")
+WAITS = (30, 60, 120, 300, 900)   # after "too many requests"; retrying at once only prolongs the block
 _last = [0.0]
 
 
 def _bingx(path, **params):
-    time.sleep(max(0.0, 0.25 - (time.time() - _last[0])))
-    _last[0] = time.time()
-    return bingx._get(path, params) or []
+    """24 Dec: at 4 requests a second BingX refused 42 coins, and the report silently rested on the others."""
+    for wait in WAITS + (None,):
+        time.sleep(max(0.0, PACE - (time.time() - _last[0])))
+        _last[0] = time.time()
+        try:
+            return bingx._get(path, params) or []
+        except RuntimeError as e:
+            if wait is None or not any(b in str(e) for b in BUSY):
+                raise
+            print("BingX yavaşla dedi, %d sn bekliyorum" % wait, flush=True)
+            time.sleep(wait)
 
 
 def _cached(name, need, since, get):
@@ -344,6 +355,8 @@ def simulate(ps, data, funds, now, balance, bank, risk, far, start=0, old=False)
         dist = abs(price - stop) / price if stop else 1.0
         if not old and sum(x["risk"] for x in held.values()) + usd * dist > equity * autotrade.OPEN_RISK:
             usd = 0.0                                            # the live copier's limit for all open copies together
+        if not old and sum(sum(q * x for q, x in o["fills"]) for o in held.values()) + usd > equity * autotrade.OPEN_SIZE:
+            usd = 0.0
         if usd > 0:
             h["risk"] += usd * dist
             h["fills"].append((usd / price, price))
@@ -407,6 +420,58 @@ def simulate(ps, data, funds, now, balance, bank, risk, far, start=0, old=False)
 
 
 # ---------------------------------------------------------------- the report
+def coverage(reads, resolve, posts):
+    """What happened to every trade the model saw, so that a thin report shows where the rest went."""
+    n = dict.fromkeys(("seen", "misread", "other", "unknown", "orphan"), 0)
+    names, others, live = {}, {}, set()
+    for r in sorted(reads, key=lambda x: x["t"]):
+        for it in r["items"]:
+            n["seen"] += 1
+            sym, key = resolve(it["name"]), None
+            if it.get("misread"):
+                n["misread"] += 1
+            elif it["trader"] not in ("Hiro", "F777"):
+                n["other"] += 1
+                others[it["trader"]] = others.get(it["trader"], 0) + 1
+            elif not sym:
+                n["unknown"] += 1
+                names[it["name"]] = names.get(it["name"], 0) + 1
+            else:
+                key = (it["trader"], sym, it["side"])
+                if not it["closed"]:
+                    if not it.get("part"):
+                        live.add(key)
+                elif key in live:
+                    live.discard(key)
+                else:
+                    n["orphan"] += 1
+
+    def top(d):
+        return ", ".join("%s×%d" % x for x in sorted(d.items(), key=lambda x: -x[1])[:8])
+    empty = sum(1 for r in reads if not r["items"])
+    return ["Okuma: %d gönderiden %d okundu, %d tanesinde işlem yok, toplam %d işlem satırı" % (
+                posts, len(reads), empty, n["seen"]),
+            "  elenen: %d şüpheli okuma, %d başka isim%s, %d BingX'te olmayan coin%s" % (
+                n["misread"], n["other"], " (%s)" % top(others) if others else "", n["unknown"],
+                " (%s)" % top(names) if names else ""),
+            "  açılışını görmediğimiz kapanış: %d" % n["orphan"]]
+
+
+def listing(ps):
+    """Every position on one line, to compare with the posts by eye."""
+    out = ["", "İşlem listesi (sonuç: gönderi anından kapanışa ya da bugüne fiyat hareketi)"]
+    for p in sorted(ps, key=lambda p: p["t"]):
+        if "first" not in p:
+            continue
+        kinds = "".join({"add": "+", "cut": "-"}.get(k, "") for _, k, _ in p["events"])
+        out.append("%s %-5s %-10s %-5s %8s  stop %-6s %-7s %7s  terse %6s %s%s" % (
+            time.strftime("%d.%m", time.localtime(p["t"] / 1000)), p["trader"], ct._short(p["symbol"])[:10], p["side"],
+            "%.0fk$" % (p["events"][0][2] / 1000) if p["events"][0][2] else "?",
+            _pc(abs(p["stop"] / p["first"] - 1)) if p["stop"] else "yok", "kapandı" if p["closed"] else "açık",
+            _pc(p["result"]), _pc(p["against"]), kinds, " (eski)" if p["late"] else ""))
+    return out
+
+
 def _pc(x):
     return "%%%.1f" % (x * 100)
 
@@ -491,8 +556,14 @@ def report(balance=200.0, now=None):
     ps = [p for p in ps if p["symbol"] in data]
     for p in ps:
         measure(p, data[p["symbol"]], now)
+    if not ps:
+        print("Hiçbir coinin fiyat verisi alınamadı.")
+        return None
     out = ["Dönem: %d gün, %d pozisyon%s" % ((now - min(p["t"] for p in ps)) // DAY, len(ps),
                                             " (%d coinin verisi yok)" % len(missing) if missing else "")]
+    if missing:
+        out.append("⚠️ RAPOR EKSİK, sonuç çıkarma: verisi olmayanlar " + ", ".join(ct._short(s) for s in sorted(missing)))
+    out += coverage(_rows(READS), ct._resolve, len(_rows(POSTS)))
     for who in ("Hiro", "F777"):
         mine = [p for p in ps if p["trader"] == who]
         if not mine:
@@ -522,7 +593,7 @@ def report(balance=200.0, now=None):
         if n < MIN_CLOSED:
             out.append("⚠️ Sadece %d kapanmış işlem var: bu tablo şans olabilir." % n)
     out += ["", "Not: paylaşmadıkları ve sildikleri işlemler burada yok, gerçek sonuç daha kötü olabilir. İki yarıda da",
-            "artıda olmayan bir ayar güvenilir değildir."]
+            "artıda olmayan bir ayar güvenilir değildir."] + listing(ps)
     text = "\n".join(out)
     with open(_path(REPORT), "w", encoding="utf-8") as f:
         f.write(text + "\n")
