@@ -758,15 +758,15 @@ class HUD(QWidget):
         lvl = self.level_s
         st = self.ctl.state.get("ui", "idle")
         if st == "listening":
-            speed, breathe, glow, body = 1.0, 0.02 * math.sin(t * 3) + 0.08 * lvl, 0.5, 0.4
+            speed, breathe, body = 1.0, 0.02 * math.sin(t * 3) + 0.08 * lvl, 0.4
         elif st == "thinking":
-            speed, breathe, glow, body = 1.8, 0.025 * math.sin(t * 2.2), 0.46, 0.4
+            speed, breathe, body = 1.8, 0.025 * math.sin(t * 2.2), 0.4
         elif st == "speaking":
-            speed, breathe, glow, body = 1.4, 0.02 * math.sin(t * 5) + 0.07 * lvl, 0.5, 0.42
+            speed, breathe, body = 1.4, 0.02 * math.sin(t * 5) + 0.07 * lvl, 0.42
         elif st == "paused":
-            speed, breathe, glow, body = 0.0, 0.0, 0.14, 0.22
+            speed, breathe, body = 0.0, 0.0, 0.22
         else:
-            speed, breathe, glow, body = 0.5, 0.02 * math.sin(t * 1.4), 0.3, 0.3
+            speed, breathe, body = 0.5, 0.02 * math.sin(t * 1.4), 0.3
         c0, c1, c2 = self.cur
         r = R * (1.0 + breathe)
         # (the soft outer halo that used to sit here -- a wide radial glow
