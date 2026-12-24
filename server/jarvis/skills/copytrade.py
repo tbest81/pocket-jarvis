@@ -977,9 +977,20 @@ def start(ctx):
 
 
 # ---------------------------------------------------------------- registration
-RULE = ("VIRTUAL COPY TRADES: he follows other traders' posts on paper (no real money, separate from his BingX "
-        "account). It is run by commands, not by you, and you cannot see its numbers: for these trades tell him to "
-        "write \"trade durum\" (status), \"trade rapor\" (results) or \"trade yardım\" (help).")
+def virtual_trades() -> str:
+    """His VIRTUAL copy trades (paper, no real money): the three virtual accounts, every open trade with entry,
+    stop and current result, and whether the Telegram reader is running and when it last looked. Use when he asks
+    about copy trades, Hiro or F777 trades, the Telegram group, or "any new positions"."""
+    return _cmd_status("", None)
+
+
+TOOLS = [virtual_trades]
+# 24 Dec: asked "look at the Telegram, any more positions?", the model said it could not read Telegram at all
+RULE = ("VIRTUAL COPY TRADES: Jarvis itself reads the traders' Telegram topic and follows every new trade on paper "
+        "(no real money). These are NOT his BingX account: for them call virtual_trades, for his real account "
+        "bingx_trade_status; when he just says positions or trades and it is unclear, call both and keep them apart. "
+        "Never say you cannot read Telegram. Saving, closing or deleting them is done by his commands "
+        "(\"trade yardım\" lists them), not by you.")
 _T = r"(?:trades?|[iİıI][sşSŞ]lem(?:ler)?)"         # "İ" listed by hand: re.I does not fold it
 CAPTION = re.compile(r"^\W*(?:%s|hiro\w*|(?:trader[_ ]?)?f777)\b" % _T, re.I)     # caption of a photo
 COMMANDS = [
