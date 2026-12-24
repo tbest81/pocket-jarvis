@@ -79,31 +79,50 @@ def photo(caption="trade", mime="image/jpeg"):
 
 
 # ---------------------------------------------------------------- the instruction
-def test_a_new_post_is_sized_from_his_real_balance_with_their_leverage(bx):
-    """His rule (24 Dec): their leverage, cross, 10% of his balance as margin, their stop."""
-    assert auto(bx, card(entry="0.24182", stop="0.31", leverage="10", reason="pompa sonrası short")) == 1
+def test_a_new_post_copies_their_share_of_their_account(bx):
+    """24 Dec: he opens some trades big and some small; the same share of the balance is used here."""
+    assert brain.ask("trade kasa hiro 1m", store=False).startswith("Tamam: Hiro'nun kasasını 1.000.000 USDT")
+    assert auto(bx, card(entry="0.24182", price="0.2400", stop="0.31", leverage="10", pnl_pct="+7.53", pnl_usdt="+75.3",
+                         reason="pompa sonrası short")) == 1
     msg = bx.said[0]
-    assert msg.startswith("🆕 Hiro: INIT SHORT")
-    assert "Kaldıraç: 10x Cross" in msg
-    assert "Teminat: 12.40 USDT (bakiyen 124.00 USDT) → pozisyon 124.00 USDT" in msg
-    assert "Stop: 0.31 (onların)" in msg                     # 28% away at 10x: 28% of the balance, under the cap
+    assert msg.startswith("🆕 Hiro: INIT SHORT") and "Kaldıraç: 10x Cross" in msg
+    assert "Onların pozisyonu ~10.000 USDT" in msg
+    assert "Pozisyon: 1.24 USDT, teminat 0.12 (bakiyen 124.00; onlarla aynı oran)" in msg        # 1% of theirs
+    assert "Stop: 0.31 (onların) → stopta -0.35 USDT" in msg and "BingX'in en küçük emri 5 USDT" in msg
     assert "Gerekçe: pompa sonrası short" in msg
-    assert "BingX: Vadeli → INIT → Cross 10x → miktar 124.00 USDT (pozisyon değeri) → Short, stop 0.31" in msg
+    assert "Cross 10x → miktar 1.24 USDT (pozisyon değeri) → Short, stop 0.31" in msg
     for advice in ("öneri", "tavsiye", "risk", "dikkat"):     # no extra analysis, as he asked
         assert advice not in msg.lower()
 
 
-def test_a_stop_that_could_cost_too_much_of_the_balance_is_moved_closer(bx):
-    """CLO: stop 34% away at 10x would cost 34% of the balance; capped where one trade costs 30%."""
-    auto(bx, card("CLOUSDT", entry="0.06692", stop="0.09", leverage="10"))
-    assert "Stop: 0.08697 (onlarınki 0.09; bakiyeni korumak için daha yakın)" in bx.said[0]
+def test_a_big_share_is_cut_where_the_stop_costs_five_percent(bx):
+    brain.ask("trade kasa f777 100.000", store=False)
+    auto(bx, card("SNDK", trader="F777", entry="100", price="99", stop="120", leverage="200", pnl_pct="+200", pnl_usdt="900"))
+    assert bx.said[0].startswith("🆕 F777: SNDK SHORT") and "Vadeli → SNDK" in bx.said[0]
+    assert "Onların pozisyonu ~90.000 USDT" in bx.said[0]
+    assert "Pozisyon: 31.00 USDT, teminat 0.15 (bakiyen 124.00; oranları %90, sınırda kestim)" in bx.said[0]
+    assert "stopta -6.20 USDT" in bx.said[0]                  # 5% of 124; their stop stays where they put it
 
 
-def test_no_stop_gets_the_balance_protecting_one_and_no_leverage_takes_10x(bx):
-    auto(bx, card("CLOUSDT", entry="0.06692"))
+def test_unknown_size_or_account_takes_half_of_what_is_allowed(bx):
+    auto(bx, card("ZECUSDT", entry="100", stop="120", leverage="50"))
+    assert "Pozisyon: 15.50 USDT" in bx.said[0] and "boyutları kartta yok" in bx.said[0]
+    auto(bx, card("UNIUSDT", entry="4.25", stop="5.1", leverage="50", price="4.20", pnl_usdt="100", pnl_pct="58.8"))
+    assert "Pozisyon: 15.50 USDT" in bx.said[1] and "kasaları ayarlı değil" in bx.said[1]
+
+
+def test_no_stop_gets_a_far_one_and_a_small_position(bx):
+    auto(bx, card("ZECUSDT", entry="100"))
     msg = bx.said[0]
     assert "Kaldıraç: 10x Cross (kartta yok, 10x aldım)" in msg
-    assert "Stop: 0.08697 (vermediler; bakiyeni korumak için)" in msg
+    assert "Stop: 200.00 (vermediler; %100 uzağa koydum)" in msg and "Pozisyon: 3.10 USDT" in msg
+    auto(bx, card("UNIUSDT", side="long", entry="4.25"))
+    assert "Stop: 2.1250 (vermediler; %50 uzağa koydum)" in bx.said[1]
+
+
+def test_a_very_close_stop_does_not_make_a_huge_position(bx):
+    auto(bx, card("ZECUSDT", entry="100", stop="100.5", leverage="200"))
+    assert "Pozisyon: 62.00 USDT" in bx.said[0]                # half of MAX_WEIGHT, not 5% / 0.5% = 10x the balance
 
 
 def test_a_long_gets_its_stop_below(bx):
@@ -115,25 +134,39 @@ def test_a_long_gets_its_stop_below(bx):
 
 def test_a_price_already_past_their_stop(bx):
     auto(bx, card(entry="0.20", stop="0.22", leverage="10"))
-    assert "⛔ Fiyat (0.2418) onların stopunu (0.22) çoktan geçmiş" in bx.said[0]
+    assert "⛔ Fiyat (0.2418) onların stopunu (0.22) çoktan geçmiş" in bx.said[0] and "miktar" not in bx.said[0]
 
 
 def test_balance_zero_or_unreadable_still_gives_the_position(bx):
     """24 Dec: "0'sa 0 bakiyen ama poz bu desin"."""
     bx.equity = 0.0
     auto(bx, card(entry="0.24182", stop="0.31", leverage="10"))
-    assert "Bakiyen 0 USDT: para yatırınca teminat bakiyenin %10'i" in bx.said[0]
+    assert "Bakiyen 0 USDT: pozisyon bakiyenin %8.9'i" in bx.said[0]
     assert "Stop: 0.31 (onların)" in bx.said[0] and "miktar" not in bx.said[0]
     bx.equity = None
     auto(bx, card("UNIUSDT", entry="4.3", stop="4.6", leverage="10"))
     assert "Bakiyeni okuyamadım" in bx.said[1]
 
 
-def test_his_share_can_be_changed(bx):
-    assert brain.ask("trade pay 15", store=False) == "Tamam: her işlemde teminat bakiyenin %15'i."
-    assert brain.ask("trade pay 80", store=False).startswith("Teminat payı 1 ile 50 arasında")
-    auto(bx, card(entry="0.24182", stop="0.31", leverage="10"))
-    assert "Teminat: 18.60 USDT (bakiyen 124.00 USDT) → pozisyon 186.00 USDT" in bx.said[0]
+def test_his_limit_and_their_account_can_be_changed(bx):
+    assert brain.ask("trade pay 10", store=False) == "Tamam: bir işlem stop olursa en fazla bakiyenin %10'i gider."
+    assert brain.ask("trade pay 80", store=False).startswith("0,5 ile 20 arasında")
+    auto(bx, card("ZECUSDT", entry="100", stop="120", leverage="50"))
+    assert "Pozisyon: 31.00 USDT" in bx.said[0]
+    assert "Örnek" in brain.ask("trade kasa hiro 5", store=False)
+    brain.ask("Trade kasa F777 250k", store=False)
+    assert ct._load()["bank"] == {"F777": 250000.0} and "F777 250.000 USDT" in brain.ask("trade durum", store=False)
+
+
+@pytest.mark.parametrize("r,size", [
+    (dict(pnl_usdt="+135.8411", pnl_pct="+30.18%", leverage="200"), 90021), (dict(pnl_usdt="+2,291.36", pnl_pct="+11.84", leverage="31"), 599950),
+    (dict(pnl_usdt="-10,068.93", pnl_pct="-1007.40", leverage="10"), 9995),
+    (dict(pnl_usdt="-7,832.98", entry="0.09733", price="0.11", leverage="10"), 60172),
+    (dict(pnl_usdt="+18,819.28", entry="755.08", price="700.41", leverage="31"), 259923),
+    (dict(size_usd="631000"), 631000), (dict(pnl_usdt="5", pnl_pct="0.05", leverage="200", entry="1.0190", price="1.0190"), None),
+    (dict(pnl_usdt="-5", pnl_pct="+20", leverage="10"), None), ({}, None)])
+def test_their_size_from_their_real_cards(r, size):
+    assert ct._size(r) == (pytest.approx(size, rel=1e-3) if size else None)
 
 
 def test_a_contract_bingx_does_not_have_gets_a_second_look_and_a_warning(bx):
@@ -159,6 +192,60 @@ def test_close_and_addition_are_passed_on_and_repeats_are_quiet(bx):
     assert ct._load()["signals"][-1]["open"] is False
 
 
+def test_a_bigger_or_smaller_card_is_an_addition_or_a_cut(bx, monkeypatch):
+    acts = []
+    monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
+    brain.ask("trade kasa hiro 100k", store=False)
+    sized = lambda entry, price, usd: card("ZECUSDT", entry=entry, price=price, leverage="10", pnl_usdt=usd)   # noqa: E731
+    auto(bx, sized("100", "90", "1000"))                                       # 10,000
+    auto(bx, sized("100", "80", "2050"))                                       # 10,250: rounding, nothing happened
+    assert len(bx.said) == 1 and acts[0][1]["weight"] == pytest.approx(0.05)    # 10%, cut at the far stop's 5%
+    auto(bx, sized("110", "90", "5454.5"))                                     # 30,000 at a higher average
+    assert "eklemiş" in bx.said[1] and acts[1][0] == "add" and acts[1][1]["total"]
+    auto(bx, sized("110", "90", "2727.3"))                                     # 15,000 at the same average
+    assert "%50 küçültmüş" in bx.said[2] and acts[2][:3] == ("reduce", "ZEC-USDT", "short")
+    assert acts[2][3] == pytest.approx(0.5, abs=0.01)
+    auto(bx, card("ZECUSDT", closed_pct="50"))                                 # the same cut told in the other topic
+    assert "ikinci kez kapatmadım" in bx.said[3] and len(acts) == 3
+    monkeypatch.setattr(ct, "SAME_CUT", 0)
+    auto(bx, card("ZECUSDT", closed_pct="50"))
+    assert acts[3] == ("reduce", "ZEC-USDT", "short", 0.5)
+    auto(bx, sized("110", "90", "1363.6"))                                     # the card after that cut: 7,500
+    assert len(acts) == 4
+
+
+def test_what_counts_as_a_change():
+    old = {"entry": 100.0, "size": 1000.0}
+
+    def change(entry, size, misread=False):
+        return ct._change(old, {"their_entry": entry, "size": size, "misread": misread})
+    assert change(100.0, 500.0) == ("cut", 0.5) and change(100.0, 950.0) is None and change(100.0, None) is None
+    assert change(100.0, 500.0, misread=True) is None
+    assert change(100.5, 500.0) is None                          # a cut never moves the average entry
+    assert change(100.5, 1500.0) == ("add", None) and change(102.0, None) == ("add", None)
+
+
+def test_a_smaller_card_closes_nothing_until_a_second_reading_confirms_it(bx, monkeypatch):
+    acts, reads = [], []
+    monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
+
+    def show(usd):
+        return ct._items(json.dumps({"trades": [card("ZECUSDT", trader="hiro", entry="100", price="90", leverage="10",
+                                                     pnl_usdt=usd)]}))
+    monkeypatch.setattr(ct, "_read", lambda parts, text, hint="", models=None: reads.pop(0))
+    reads[:] = [show("1000")]
+    ct.auto([], "", "hiro", bx.said.append)
+    reads[:] = [show("100"), show("1000")]                       # one digit lost, the strong model sees it
+    ct.auto([], "", "hiro", bx.said.append)
+    assert len(acts) == 1 and len(bx.said) == 1 and ct._load()["signals"][0]["size"] == pytest.approx(10000)
+    reads[:] = [show("500"), []]
+    ct.auto([], "", "hiro", bx.said.append)
+    assert len(acts) == 1
+    reads[:] = [show("500"), show("500")]
+    ct.auto([], "", "hiro", bx.said.append)
+    assert acts[1][0] == "reduce" and acts[1][3] == pytest.approx(0.5)
+
+
 def test_old_positions_never_passed_on_are_not_announced_as_new(bx):
     assert auto(bx, card(entry="0.24182", leverage="10", new=False)) == 0
     assert auto(bx, card(status="closed", entry="0.24182", leverage="10")) == 0
@@ -181,7 +268,7 @@ def test_many_trades_in_one_post_are_capped(bx):
 def test_photo_with_trade_caption_gets_the_instruction(bx):
     bx.reads = [card(entry="0.24182", stop="0.31", leverage="10", trader="F777")]
     reply = photo("trade")
-    assert reply.startswith("📋 F777: INIT SHORT") and "Teminat: 12.40 USDT" in reply
+    assert reply.startswith("📋 F777: INIT SHORT") and "Pozisyon: 10.99 USDT" in reply
 
 
 def test_other_photos_and_pdfs_never_reach_the_trade_reader(bx, monkeypatch):
@@ -202,9 +289,9 @@ def test_typed_trade_needs_no_model(bx):
 def test_status_help_and_ordinary_words(bx):
     auto(bx, card(entry="0.24182", stop="0.31", leverage="10"))
     status = brain.ask("trade durum", store=False)
-    assert "Bakiyen: 124.00 USDT" in status and "teminat bakiyenin %10'i" in status
+    assert "Bakiyen: 124.00 USDT" in status and "stopta en fazla bakiyenin %5'i" in status and "ayarlı değil" in status
     assert "Hiro INIT SHORT · giriş 0.2418" in status and "Telegram:" in status
-    assert "trade pay 15" in brain.ask("trade yardım", store=False)
+    assert "trade kasa hiro" in brain.ask("trade yardım", store=False)
     for word in ("ok", "tamam", "evet", "kaydet"):                        # no longer commands of this skill
         assert all(not rx.search(word) for rx, _ in ct.COMMANDS)
 
@@ -219,7 +306,9 @@ def test_the_model_can_see_the_copy_trades_and_the_telegram_reader(bx):
 def test_old_paper_trading_state_is_dropped(bx):
     storage.save(ct.STATE, {"next_id": 9, "trades": [{"id": 1}], "busts": 2})
     st = ct._load()
-    assert st["signals"] == [] and st["share"] == ct.SHARE
+    assert st["signals"] == [] and st["risk"] == ct.RISK
+    storage.save(ct.STATE, {"signals": [], "share": 0.10})     # the margin setting of 24 Dec is not a stop limit
+    assert ct._load()["risk"] == ct.RISK
 
 
 # ---------------------------------------------------------------- reading helpers

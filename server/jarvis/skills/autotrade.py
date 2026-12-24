@@ -9,8 +9,10 @@ places it. Only code places orders: the model has no tool for it, and a WhatsApp
 
 The safeguards, all here in code:
 - a separate key (secrets/bingx_trade.json) with trading rights only; the read key stays read-only
-- the quantity comes from his live balance, never from the model, and an order larger than balance x share x
-  leverage (+2%) is not sent; the position is read back after the fill and anything above that is closed again
+- the quantity comes from his live balance and copytrade's weight (their size as a share of their account), never from
+  the model; one coin with its additions stays under the weight's cap, and an order larger than planned (+2%) is not
+  sent; the position is read back after the fill and anything above that is closed again
+- all open copies together may cost at most OPEN_RISK of the balance if every stop is hit
 - the stop goes with the entry order; after the fill the stop is looked up on BingX, placed again if missing, and
   if it still is not there the position is closed
 - a misread card, a price already past their stop, or a price that has run more than SLIPPAGE from their entry is
@@ -41,7 +43,8 @@ KEY_FILE = config.secret_path("bingx_trade.json")
 MODES = ("off", "dry", "live")
 MAX_ENTRIES = 3            # entries per coin (his choice, 24 Dec)
 SLIPPAGE = 0.03            # the price may be this far from their entry
-SLACK = 1.02               # an order may be this much above balance x share x leverage (rounding), never more
+OPEN_RISK = 0.40           # what all open copies may cost together at their stops, share of the balance
+SLACK = 1.02               # an order may be this much above the planned size (rounding), never more
 WAIT = 120                 # seconds a post-only entry may wait to be filled
 POLL = 3
 _locks = {}
@@ -100,7 +103,7 @@ def _load():
     st = storage.load(STATE, None) or {}
     if st.get("mode") not in MODES:
         st["mode"] = "off"
-    st.setdefault("held", {})              # "SYM|side" -> {"entries", "notional", "trader", "stop"}
+    st.setdefault("held", {})              # "SYM|side" -> {"entries", "notional", "trader", "stop", "risk" (USDT at the stop)}
     st.setdefault("done", [])              # clientOrderIds already used
     return st
 
@@ -222,8 +225,21 @@ def _gate(p, st, eq, rule):
     return None
 
 
-def _sized(p, eq, share, lev, rule, price):
-    notional = eq * share * lev
+def _want(p, eq, held):
+    """USDT to add now. A known size is the whole position they hold, so what he already has is taken off."""
+    have = held.get("notional", 0.0) if held else 0.0
+    want = eq * p["weight"] - (have if p["total"] else 0.0)
+    return min(want, eq * p["cap"] - have)
+
+
+def _open_risk(st):
+    """USDT that all copies still open would lose at their stops. One that was stopped out no longer counts; an empty
+    answer from BingX is not believed (it happens for a moment), then all of them count."""
+    live = {p.get("symbol") for p in bingx._positions()}
+    return sum(h.get("risk", 0.0) for k, h in st["held"].items() if not live or k.split("|")[0] in live)
+
+
+def _sized(notional, rule, price):
     qty = _qty(notional, price, rule)
     least_q = bingx._num(rule.get("tradeMinQuantity"))
     least_u = bingx._num(rule.get("tradeMinUSDT"))
@@ -378,7 +394,15 @@ def _open(p, notify):
     if s * (price - p["stop"]) <= 0:
         notify("🤖 %s: açmadım, fiyat (%s) stopu (%s) geçmiş." % (name, bingx._p(price), bingx._p(p["stop"])))
         return
-    qty, notional, why = _sized(p, eq, copytrade._load()["share"], lev, rule, price)
+    want = _want(p, eq, held)
+    if want <= 0:
+        notify("🤖 %s: eklemedim, bu coinde sınırına geldin." % name)
+        return
+    risk = want * abs(p["stop"] - price) / price
+    if _open_risk(st) + risk > eq * OPEN_RISK:
+        notify("🤖 %s: açmadım, açık işlemlerin stoplarda toplam kaybı bakiyenin %%%g'ini geçerdi." % (name, OPEN_RISK * 100))
+        return
+    qty, notional, why = _sized(want, rule, price)
     if why:
         notify("🤖 %s: açmadım, %s." % (name, why))
         return
@@ -452,6 +476,7 @@ def _after_fill(p, sym, side, hedge, rule, qty, notify, name, held):
         h = st["held"].get(key) or {"entries": 0, "notional": 0.0, "trader": p.get("trader", "?")}
         h["entries"] += 1
         h["notional"] = amount * mark
+        h["risk"] = h.get("risk", 0.0) + qty * abs(p["stop"] - mark)
         h["stop"] = p["stop"]
         st["held"][key] = h
         _save(st)
@@ -517,6 +542,7 @@ def _reduce(sym, side, share, notify):
         h = st["held"].get("%s|%s" % (sym, side))
         if h:
             h["notional"] = h.get("notional", 0) * (1 - share)
+            h["risk"] = h.get("risk", 0) * (1 - share)
         _save(st)
     notify("✂️ %s: %%%g kapatıldı (%s adet), kalan %s adet. Stop yerinde." % (
         name, round(share * 100, 1), _fmt(part, 12), _fmt(rest, 12)))
@@ -584,13 +610,9 @@ def _cmd_mode(text, m):
         _set("dry")
         return "🧪 Deneme modu: işlemleri hesaplayıp BingX'e test emri gönderirim, gerçek emir yok."
     _set("live")
-    return ("🤖 Otomatik işlem AÇIK: Hiro/F777'nin yeni işlemlerini bakiyenin %%%g'iyle, onların kaldıracıyla, "
-            "stopla açarım. Durdurmak için 'trade dur'." % (_share() * 100))
-
-
-def _share():
     from . import copytrade
-    return copytrade._load()["share"]
+    return ("🤖 Otomatik işlem AÇIK: Hiro/F777'nin yeni işlemlerini onların oranı ve kaldıracıyla açarım; bir işlem "
+            "stopta en fazla bakiyenin %%%g'i. Durdurmak için 'trade dur'." % (copytrade._load()["risk"] * 100))
 
 
 def _cmd_close(text, m):

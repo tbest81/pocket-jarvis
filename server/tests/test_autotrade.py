@@ -122,7 +122,7 @@ class Ex:
 def ex(monkeypatch):
     e = Ex()
     storage.save(at.STATE, {"mode": "live"})
-    storage.save(copytrade.STATE, {"signals": [], "share": 0.10})
+    storage.save(copytrade.STATE, {"signals": [], "risk": 0.05})
     monkeypatch.setattr(at, "_creds", lambda: ("k", "s"))
     monkeypatch.setattr(at, "_call", lambda m, pa, p=None: e.call(m, pa, p))
     monkeypatch.setattr(at, "_book", lambda sym: (e.prices[sym] * 0.999, e.prices[sym]))
@@ -138,7 +138,8 @@ def ex(monkeypatch):
 def plan(sym="INJ-USDT", side="short", lev=10, stop=21.0, entry=20.0, price=None, kind="open", **kw):
     p = {"kind": kind, "symbol": sym, "side": side, "lev": lev, "stop": stop, "target": kw.get("target"),
          "their_entry": entry, "price": price or entry, "trader": "Hiro", "misread": kw.get("misread", False),
-         "post": kw.get("post", "p1")}
+         "post": kw.get("post", "p1"), "weight": kw.get("weight", 1.0), "total": kw.get("total", False),
+         "cap": kw.get("cap", 3.0)}
     return p
 
 
@@ -149,11 +150,11 @@ def run(p):
 
 
 # ---------------------------------------------------------------- the happy path
-def test_a_short_is_opened_with_their_leverage_cross_a_tenth_of_the_balance_and_the_stop(ex):
+def test_a_short_is_opened_with_their_leverage_cross_the_planned_weight_and_the_stop(ex):
     said = run(plan(target=18.0))
     (o,) = ex.entries()
     assert o["type"] == "LIMIT" and o["timeInForce"] == "PostOnly" and o["side"] == "SELL" and o["positionSide"] == "BOTH"
-    assert o["price"] == "20" and float(o["quantity"]) == 6.2                 # 124 x 10% x 10x = 124 USDT / 20
+    assert o["price"] == "20" and float(o["quantity"]) == 6.2                 # 124 x weight 1 = 124 USDT / 20
     assert json.loads(o["stopLoss"]) == {"type": "STOP_MARKET", "stopPrice": 21.0, "workingType": "MARK_PRICE"}
     assert json.loads(o["takeProfit"])["stopPrice"] == 18.0
     assert ex.lev["short"] == 10 and ex.margin == "CROSSED"
@@ -163,7 +164,7 @@ def test_a_short_is_opened_with_their_leverage_cross_a_tenth_of_the_balance_and_
 
 
 @pytest.mark.parametrize("rule,price,qty", [(CHEAP, 0.2418, 512.0), (ETH, 3000.0, 0.04), (INJ, 20.0, 6.2)])
-def test_the_quantity_is_in_coins_rounded_down_and_never_above_the_share(ex, rule, price, qty):
+def test_the_quantity_is_in_coins_rounded_down_and_never_above_the_plan(ex, rule, price, qty):
     sym = rule["symbol"]
     run(plan(sym, stop=price * 1.05, entry=price))
     (o,) = ex.entries()
@@ -173,8 +174,8 @@ def test_the_quantity_is_in_coins_rounded_down_and_never_above_the_share(ex, rul
 
 def test_a_wrong_unit_is_never_sent(ex):
     bad = dict(INJ, quantityPrecision=1)
-    assert at._sized({}, 124.0, 0.10, 10, bad, 20.0)[0] == 6.2
-    q, notional, why = at._sized({}, 124.0, 0.10, 10, bad, 20.0)
+    assert at._sized(124.0, bad, 20.0)[0] == 6.2
+    q, notional, why = at._sized(124.0, bad, 20.0)
     assert q * 20.0 <= notional * at.SLACK and why is None
 
 
@@ -193,7 +194,7 @@ def test_the_same_post_twice_in_trial_mode_is_tested_once(ex):
 
 def test_the_leverage_is_capped_at_bingx_maximum_and_read_back(ex):
     run(plan(lev=50))
-    assert ex.lev["short"] == 20 and float(ex.entries()[0]["quantity"]) == 12.4     # 124 x 10% x 20x / 20
+    assert ex.lev["short"] == 20 and float(ex.entries()[0]["quantity"]) == 6.2      # the size does not depend on it
 
 
 def test_hedge_mode_uses_the_position_side(ex):
@@ -223,7 +224,7 @@ def test_balance_zero_or_unreadable_or_below_minimum(ex):
     assert "bakiye 0" in run(plan())[0]
     ex.equity = None
     assert "okuyamadım" in run(plan(post="b"))[0]
-    ex.equity = 1.0                                       # 1 x 10% x 10x = 1 USDT, BingX's minimum is 2
+    ex.equity = 1.0                                       # 1 USDT, BingX's minimum is 2
     assert "en küçük emr" in run(plan(post="c"))[0] and ex.writes() == []
 
 
@@ -338,6 +339,53 @@ def test_a_position_bigger_than_planned_is_cut_back(ex):
     said = run(plan())
     assert any("fazlası" in s for s in said)
     assert ex.pos[("INJ-USDT", "short")] * 20.0 <= 124.0 * at.SLACK * 1.03
+
+
+# ---------------------------------------------------------------- their size, his limits
+def test_the_weight_decides_the_size_not_the_leverage(ex):
+    run(plan(weight=0.25, lev=10))
+    run(plan("INIT-USDT", stop=0.3, entry=0.2418, weight=0.05, lev=20, post="q"))
+    a, b = ex.entries()
+    assert float(a["quantity"]) == 1.5 and float(b["quantity"]) == 25          # 31 USDT and 6.2 USDT
+
+
+def test_an_addition_brings_him_to_their_new_share_and_stops_at_the_cap(ex):
+    run(plan(weight=0.25, total=True, cap=0.6))                                # 1.5 INJ
+    run(plan(kind="add", weight=0.5, total=True, cap=0.6, entry=19.0, post="b"))
+    assert float(ex.entries()[1]["quantity"]) == 1.6                           # 62 - 30 USDT, not another 62
+    run(plan(kind="add", weight=2.0, total=True, cap=0.6, entry=18.0, post="c"))
+    assert ex.pos[("INJ-USDT", "short")] * 20 <= 124 * 0.6
+    said = run(plan(kind="add", weight=0.3, total=True, cap=0.6, entry=17.0, post="d"))
+    assert len(ex.entries()) == 3 and ("sınırı" in said[0] or "sınırına" in said[0])
+
+
+def test_an_addition_at_the_cap_is_not_made(ex):
+    run(plan(weight=0.5, cap=0.5))
+    said = run(plan(kind="add", weight=0.5, total=True, cap=0.45, entry=19.0, post="b"))
+    assert "sınırına geldin" in said[0] and len(ex.entries()) == 1
+
+
+def test_all_open_copies_together_are_limited(ex, monkeypatch):
+    run(plan(stop=26.0))                                                       # 30% of the balance at its stop
+    risk = storage.load(at.STATE, {})["held"]["INJ-USDT|short"]["risk"]
+    assert risk == pytest.approx(6.2 * 6)
+    said = run(plan("ETH-USDT", stop=3600.0, entry=3000.0, post="b"))          # +20% would make 50%
+    assert "toplam kaybı bakiyenin %40'ini geçerdi" in said[0] and len(ex.entries()) == 1
+    ex.pos[("INJ-USDT", "short")] = 0                                          # the first one was stopped out
+    ex.pos[("INIT-USDT", "short")] = 5
+    assert "açıldı" in run(plan("ETH-USDT", stop=3600.0, entry=3000.0, post="c"))[-1]
+
+
+def test_an_empty_answer_from_bingx_does_not_hide_the_open_risk(ex, monkeypatch):
+    run(plan(stop=26.0))
+    monkeypatch.setattr(bingx, "_positions", lambda: [])
+    assert at._open_risk(at._load()) == pytest.approx(37.2)
+
+
+def test_a_partial_close_lowers_the_open_risk(ex):
+    run(plan(stop=26.0))
+    at._reduce("INJ-USDT", "short", 0.5, lambda t: None)
+    assert at._open_risk(at._load()) == pytest.approx(18.6)
 
 
 # ---------------------------------------------------------------- additions and closing
@@ -489,7 +537,7 @@ def test_a_partial_close_post_is_passed_on(ex, monkeypatch):
     monkeypatch.setattr(copytrade, "_resolve", lambda name: "INJ-USDT")
     monkeypatch.setattr(copytrade, "_prices", lambda: {"INJ-USDT": 18.0})
     storage.save(copytrade.STATE, {"signals": [{"trader": "Hiro", "symbol": "INJ-USDT", "side": "short", "open": True,
-                                                "entry": 20.0, "t": 0}], "share": 0.10})
+                                                "entry": 20.0, "t": 0}], "risk": 0.05})
     items = copytrade._items(json.dumps({"trades": [{"symbol": "INJUSDT", "side": "short", "status": "open",
                                                      "closed_pct": "50", "pnl_pct": "+100"}]}), "hiro")
     said = []
