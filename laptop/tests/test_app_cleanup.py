@@ -248,3 +248,43 @@ def test_two_threads_never_start_two_tunnels():
     [x.start() for x in ts]
     [x.join() for x in ts]
     assert started == [1]
+
+
+def test_whatsapp_alerts_pop_up_on_the_laptop(monkeypatch):
+    """24 Dec: every WhatsApp alert also slides in at the top in Jarvis's own bubble, with a chime."""
+    _fake_env()
+    sys.path.insert(0, APP)
+    import notices
+    assert notices.as_html("New mail: Ali <a@b.c>: dinner?") == "<span>New mail: Ali &lt;a@b.c&gt;: dinner?</span>"
+    assert notices.as_html("\U0001F6A8 Sir, a BTC long opened\nentry 45000") == \
+        "<span><b>\U0001F6A8 Sir, a BTC long opened</b><br>entry 45000</span>"
+    shown, logged, rang = [], [], []
+    monkeypatch.setattr(notices, "chime", lambda urgent=False: rang.append(urgent))
+    bubble = type("B", (), {"show_text": lambda self, t, secs: shown.append(secs)})()
+    hud = type("H", (), {"log": type("L", (), {"push": lambda self, t: logged.append(t)})()})()
+    notices.popup(bubble, hud, "\U0001F6A8 stop loss hit")
+    notices.popup(bubble, hud, "New mail: Ali")
+    assert shown == [15, 8] and rang == [True, False]          # urgent ones stay longer and ring differently
+    assert logged[0] == "\U0001F514 \U0001F6A8 stop loss hit"
+    w = notices.chime_wave(True)
+    assert len(w) == 3 * int(notices.RATE * 0.13) and abs(w).max() <= 0.23 and abs(w[0]) < 0.01   # soft, no click
+
+    sys.modules.setdefault("mss", type(sys)("mss"))
+    pc_remote = load(os.path.join(APP, "pc_remote.py"), "pc_remote_real")   # the real file, not the stand-in
+    import common
+    got = []
+    common.BRIDGE = type("B", (), {"notify": type("S", (), {"emit": lambda self, t: got.append(t)})()})()
+    pc_remote.notify_on_pc("hello")
+    assert got == ["hello"]
+
+
+def test_a_long_answer_is_not_cut_off_mid_thought():
+    """24 Dec: a 430-character answer stopped in the middle when spoken."""
+    sys.path.insert(0, APP)
+    import speech_text as st
+    short = "Şu an laptopunuz üzerinden konuşuyorsunuz, sir."
+    assert st.spoken_part(short) == short
+    long_tr = "Ekran yansıtma derken fiziksel bir monitörü kastetmedim. " * 15
+    spoken = st.spoken_part(long_tr)
+    assert spoken.endswith("Devamı ekranda, sir.") and len(spoken) < st.SPEAK_MAX + 40
+    assert st.spoken_part("All good here. " * 60).endswith("The rest is on the screen, sir.")

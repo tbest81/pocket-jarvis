@@ -70,6 +70,7 @@ while WhatsApp is disconnected, text messages are queued.
 | `common.py` | settings from `laptop.env`, the log, the shared `STATE` the HUD draws |
 | `bubble.py` | the short notice bubble at the top of the screen |
 | `instance.py` | one Jarvis at a time; opening it again brings the running window back |
+| `notices.py` | WhatsApp alerts (pushed by the server to `/notify`) slide in at the top in Jarvis's own bubble with a chime, also when the HUD is hidden |
 | `jarvis_hud.py` | the full-screen HUD fed by `GET /status` |
 | `local_commands.py` | Spotify, YouTube, apps, volume, "wake up" — English and Turkish |
 | `pc_remote.py` | token-protected API the server uses (reverse SSH tunnel) for WhatsApp PC control |

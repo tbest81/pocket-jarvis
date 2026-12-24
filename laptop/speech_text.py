@@ -2,7 +2,7 @@
 import re
 
 
-SPEAK_MAX = 400
+SPEAK_MAX = 650     # 400 cut normal answers mid-way (24 Dec); longer ones end with a pointer to the screen
 # Artists he plays: kept for item 8 (better speech recognition), to hint the transcriber at these names.
 ARTISTS = (
     "Ati242 Uzi Era7capone Khontkar 13 Killoki Motive Lvbel C5 Blok3 Organize "
@@ -103,3 +103,15 @@ def _tts_chunks(text):
         else:
             chunks.append(part)
     return chunks or [text]
+
+
+def spoken_part(text):
+    """What is read aloud: all of it, or for a long answer its first sentences and then a short pointer to the
+    screen, so it never just stops mid-thought (the whole answer is in Recent; saves voice credits)."""
+    if len(text) <= SPEAK_MAX:
+        return text
+    cut = text[:SPEAK_MAX]
+    end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+    head = cut[:end + 1] if end > SPEAK_MAX // 3 else cut.rsplit(" ", 1)[0] + "..."
+    turkish = any(ch in text for ch in "çğışöüÇĞİŞÖÜ")
+    return head + (" Devamı ekranda, sir." if turkish else " The rest is on the screen, sir.")
