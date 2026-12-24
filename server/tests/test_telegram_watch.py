@@ -53,16 +53,17 @@ class Client:
 def seen(monkeypatch):
     storage.save(tw.STATE, {"-100": 0})
     tw._tries.clear()
-    calls = []
+    calls, lates = [], []
 
-    def auto(parts, text, sender, notify):
+    def auto(parts, text, sender, notify, late=False):
         if seen_error[0]:
             raise seen_error[0]
         calls.append((len(parts), text, sender))
+        lates.append(late)
         return 1
     seen_error = [None]
     monkeypatch.setattr(copytrade, "auto", auto)
-    return pytypes.SimpleNamespace(calls=calls, error=seen_error, said=[])
+    return pytypes.SimpleNamespace(calls=calls, late=lates, error=seen_error, said=[])
 
 
 def check(client, seen, admins=frozenset({ADMIN}), chat=CHAT):
@@ -146,7 +147,7 @@ def test_first_run_starts_from_now_and_old_posts_are_skipped(seen):
     assert not seen.calls and last() == 2
     c.messages += [msg(3, "$BTC Short", age=3 * 3600), msg(4, "$ETH Short")]
     check(c, seen)
-    assert [t for _, t, _ in seen.calls] == ["$ETH Short"] and last() == 4
+    assert [t for _, t, _ in seen.calls] == ["$BTC Short", "$ETH Short"] and seen.late == [True, False] and last() == 4
 
 
 def test_a_failed_post_is_tried_again_in_order_then_reported(seen):

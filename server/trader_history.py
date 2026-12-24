@@ -389,18 +389,19 @@ def account_needed(ps, data, now):
 
 
 # ---------------------------------------------------------------- the simulation
-def simulate(ps, data, funds, now, balance, bank, risk, far, start=0, old=False, tp=False, least=None):
+def simulate(ps, data, funds, now, balance, bank, risk, far, start=0, old=False, tp=False, least=None, typical=None):
     """Copies the positions with one set of settings; returns final balance, deepest fall, worst trade, stops, trades.
     bank None = every trade the same size. far = distance of the stop when they gave none (None = really no stop).
     least = {symbol: (smallest quantity, smallest USDT)} BingX accepts: a smaller order is not placed.
     tp = close everything at the first target they named (what the live copier did until 24 Dec).
+    typical = "trade birebir": their share exactly, and this size (USDT) for a post that shows none.
     old = the settings of 24 Dec: 10% margin x their leverage (200x), stop where one trade costs 30%."""
     ps = [p for p in ps if "first" in p and not p["late"] and p["t"] >= start]
     if not ps:
         return None
     events = sorted((max(t, p["t"]), n, k, v) for n, p in enumerate(ps) for t, k, v in p["events"])
     cash, held, results, stops = balance, {}, [], 0
-    top, fall, e = balance, 0.0, 0
+    top, fall, gross, e = balance, 0.0, 0.0, 0
 
     def value(h, price):
         return sum(ct._sign(h["side"]) * q * (price - px) for q, px in h["fills"])
@@ -424,7 +425,7 @@ def simulate(ps, data, funds, now, balance, bank, risk, far, start=0, old=False,
         have = sum(q for q, _ in h["fills"]) * price
         usd = target - have
         dist = abs(price - stop) / price if stop else 1.0
-        if not old and sum(x["risk"] for x in held.values()) + usd * dist > equity * autotrade.OPEN_RISK:
+        if not old and not typical and sum(x["risk"] for x in held.values()) + usd * dist > equity * autotrade.OPEN_RISK:
             usd = 0.0                                            # the live copier's limit for all open copies together
         if not old and sum(sum(q * x for q, x in o["fills"]) for o in held.values()) + usd > equity * autotrade.OPEN_SIZE:
             usd = 0.0
@@ -491,7 +492,8 @@ def simulate(ps, data, funds, now, balance, bank, risk, far, start=0, old=False,
                     stop, target = px * (1 - s * 0.015), equity * 20 * (1 + len(held.get(n, {"fills": []})["fills"]))
                 else:
                     dist = abs(px - stop) / px if stop else 1.0
-                    cap = min(risk / dist, 1.0) * equity
+                    cap = min(ct.EXACT_MAX if typical else risk / dist, 1.0) * equity
+                    v = v or typical
                     have = sum(q for q, _ in held[n]["fills"]) * px if n in held else 0.0
                     if bank and v:
                         target = min(equity * v / bank + (have if kind == "again" else 0.0), cap)
@@ -501,6 +503,7 @@ def simulate(ps, data, funds, now, balance, bank, risk, far, start=0, old=False,
                 goal = p["targets"].get(et)
                 if n in held and goal and s * (goal - px) > 0:
                     held[n]["target"] = goal
+        gross = max(gross, sum(sum(q for q, _ in h["fills"]) * price.get(h["symbol"], 0) for h in held.values()) / equity)
         top = max(top, equity)
         fall = max(fall, 1 - equity / top)
     end = cash + sum(value(h, price[h["symbol"]]) for h in held.values() if h["symbol"] in price)
@@ -508,7 +511,8 @@ def simulate(ps, data, funds, now, balance, bank, risk, far, start=0, old=False,
                 for h in held.values() if h["fills"]]
     if not results:
         return None
-    return {"end": end, "fall": fall, "worst": min(results), "stops": stops, "n": len(results)}
+    return {"end": end, "fall": fall, "worst": min(results), "stops": stops, "n": len(results),
+            "gross": gross}
 
 
 # ---------------------------------------------------------------- the report
@@ -693,6 +697,8 @@ def report(balance=200.0, now=None):
         usable = sorted(p["t"] for p in mine if "first" in p and not p["late"])
         mid = usable[len(usable) // 2] if usable else now
         rows = [("eski ayar: %10 teminat x 200X, stop %1,5", dict(bank=None, risk=0, far=None, old=True))]
+        if bank and who in ct.TYPICAL:
+            rows.append(("birebir onların oranı", dict(bank=bank, risk=0, far=1.0, typical=ct.TYPICAL[who])))
         for risk in (0.02, 0.05, 0.10):
             for far in (0.3, 0.5, 1.0, None):
                 for b in ([bank, None] if bank else [None]):

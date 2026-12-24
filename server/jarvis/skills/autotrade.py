@@ -12,7 +12,8 @@ The safeguards, all here in code:
 - the quantity comes from his live balance and copytrade's weight (their size as a share of their account), never from
   the model; one coin with its additions stays under the weight's cap, and an order larger than planned (+2%) is not
   sent; the position is read back after the fill and anything above that is closed again
-- all open copies together may cost at most OPEN_RISK of the balance if every stop is hit, and all positions in the
+- all open copies together may cost at most OPEN_RISK of the balance if every stop is hit (not in "trade birebir",
+  where their share is copied as it is), and all positions in the
   account (his own too: cross margin shares one balance) stay under OPEN_SIZE x the balance, far from liquidation
 - the stop goes with the entry order; after the fill the stop is looked up on BingX, placed again if missing, and
   if it still is not there the position is closed
@@ -50,6 +51,7 @@ OPEN_SIZE = 3.0            # all positions in the account together, times the ba
 SLACK = 1.02               # an order may be this much above the planned size (rounding), never more
 WAIT = 120                 # seconds a post-only entry may wait to be filled
 POLL = 3
+GIVE_UP = 600              # seconds an interrupted entry is looked after before he is asked to look himself
 _locks = {}
 _seq = itertools.count(1)
 _guard = threading.Lock()
@@ -60,6 +62,10 @@ class BingXError(RuntimeError):
     def __init__(self, code, msg):
         super().__init__("BingX %s: %s" % (code, msg))
         self.code = str(code)
+
+    def no_order(self):
+        """"There is no such order", and not "busy" or "try again"."""
+        return self.code in ("80016", "109404") or "not exist" in str(self).lower() or "not found" in str(self).lower()
 
 
 # ---------------------------------------------------------------- the trading key and signed calls
@@ -108,6 +114,7 @@ def _load():
         st["mode"] = "off"
     st.setdefault("held", {})              # "SYM|side" -> {"entries", "notional", "trader", "stop", "risk" (USDT at the stop)}
     st.setdefault("done", [])              # clientOrderIds already used
+    st.setdefault("pending", {})           # entries sent but not finished: _recover() completes them after a crash
     return st
 
 
@@ -289,6 +296,7 @@ def _place(order):
         log("autotrade", "order reply lost:", repr(e)[:150])
     if not order.get("clientOrderId"):
         return None, "UNKNOWN"
+    gone = False
     for wait in (0.3, 0.8, 2.0, 5.0):
         time.sleep(wait)
         try:
@@ -296,11 +304,11 @@ def _place(order):
             d = d.get("order", d) if isinstance(d, dict) else {}
             if d.get("orderId"):
                 return str(d["orderId"]), None
-        except BingXError:
-            return None, "BingX'ten cevap gelmedi ve emir orada görünmüyor; tekrar göndermedim"
+        except BingXError as e:
+            gone = e.no_order()                                   # perhaps only not there YET: look until the end
         except Exception:
-            continue
-    return None, "UNKNOWN"
+            gone = False
+    return None, "BingX'ten cevap gelmedi ve emir orada görünmüyor; tekrar göndermedim" if gone else "UNKNOWN"
 
 
 def _order(sym, oid):
@@ -415,7 +423,7 @@ def _open(p, notify):
         notify("🤖 %s: eklemedim, bu coinde sınırına geldin." % name)
         return
     risk = want * abs(p["stop"] - price) / price
-    if _open_risk(st) + risk > eq * OPEN_RISK:
+    if not p.get("exact") and _open_risk(st) + risk > eq * OPEN_RISK:
         notify("🤖 %s: açmadım, açık işlemlerin stoplarda toplam kaybı bakiyenin %%%g'ini geçerdi." % (name, OPEN_RISK * 100))
         return
     if _open_size(st) + want > eq * OPEN_SIZE:
@@ -446,9 +454,28 @@ def _open(p, notify):
             notify("🧪 Deneme: %s. BingX bunu reddederdi: %s" % (plan, str(e)[:120]))
         return
     notify("🤖 Açıyorum: " + plan)
+    _pending(cid, {"p": p, "qty": qty, "held": held, "name": name, "t": time.time()})
+    _enter(p, sym, side, hedge, rule, qty, cid, order, notify, name, held)
+    _pending(cid, None)                           # not reached when something failed on the way: _recover() looks at it
+
+
+def _pending(cid, what):
+    with storage.lock(STATE):
+        st = _load()
+        if what:
+            st["pending"][cid] = what
+        else:
+            st["pending"].pop(cid, None)
+        _save(st)
+
+
+def _enter(p, sym, side, hedge, rule, qty, cid, order, notify, name, held):
+    s = -1 if side == "short" else 1
     oid, why = _place(order)
     if not oid:
-        notify("⚠️ %s açılamadı: %s." % (name, "BingX'ten cevap gelmedi, BingX'i bir kontrol et" if why == "UNKNOWN" else why))
+        if why == "UNKNOWN":
+            raise RuntimeError("BingX'ten cevap gelmedi, birazdan tekrar bakacağım")
+        notify("⚠️ %s açılamadı: %s." % (name, why))
         return
     filled = _wait_fill(sym, oid)
     if not filled:
@@ -463,6 +490,8 @@ def _open(p, notify):
         m_order = _entry_order(p, sym, qty, None, cid + "m", hedge, rule, market=True)
         oid, why = _place(m_order)
         if not oid:
+            if why == "UNKNOWN":
+                raise RuntimeError("BingX'ten cevap gelmedi, birazdan tekrar bakacağım")
             notify("⚠️ %s market emir açılamadı: %s." % (name, why))
             return
     _after_fill(p, sym, side, hedge, rule, qty, notify, name, held)
@@ -502,6 +531,54 @@ def _after_fill(p, sym, side, hedge, rule, qty, notify, name, held):
         _save(st)
     notify("✅ %s açıldı (%d/%d. giriş): %s adet, pozisyon ~%.2f USDT, stop %s yerinde." % (
         name, h["entries"], MAX_ENTRIES, _fmt(amount, 12), amount * mark, _px(p["stop"], rule)))
+
+
+def _recover(notify):
+    """Entries whose job died on the way (server restarted, connection lost): what is still waiting is cancelled, and
+    what was filled gets its stop checked and is followed like any other. A failed look leaves it for the next round."""
+    for cid, w in list(_load()["pending"].items()):
+        p = w["p"]
+        sym, side = p["symbol"], p["side"]
+        lock = _lock(sym)
+        if not lock.acquire(blocking=False):                      # its job is still running
+            continue
+        try:
+            if cid not in _load()["pending"]:
+                continue
+            filled = 0.0
+            for c in (cid, cid + "m"):
+                try:
+                    o = _call("GET", "/openApi/swap/v2/trade/order", {"symbol": sym, "clientOrderId": c}) or {}
+                except BingXError as e:
+                    if not e.no_order():
+                        raise
+                    continue
+                o = o.get("order", o)
+                if str(o.get("status", "")).upper() in ("NEW", "PENDING", "PARTIALLY_FILLED"):
+                    _call("DELETE", "/openApi/swap/v2/trade/order", {"symbol": sym, "orderId": o["orderId"]})
+                    o = _order(sym, o["orderId"])
+                filled += bingx._num(o.get("executedQty"))
+            if filled:
+                _after_fill(p, sym, side, _hedge(), _rule(sym), w["qty"], notify, w["name"], w["held"])
+            else:
+                notify("🤖 %s: yarım kalan emir dolmamış, iptal; girmedim." % w["name"])
+            _pending(cid, None)
+        except Exception as e:
+            log("autotrade", "not recovered yet:", cid, repr(e)[:150])
+            if time.time() - w["t"] > GIVE_UP:
+                _pending(cid, None)
+                notify("🚨 %s: yarım kalan emri BingX'ten doğrulayamadım. BingX'i aç, pozisyona ve stopa kendin bak." % w["name"])
+        finally:
+            lock.release()
+
+
+def _watch(notify):
+    while True:
+        try:
+            _recover(notify)
+        except Exception as e:
+            log("autotrade", "recover:", repr(e)[:150])
+        time.sleep(30)
 
 
 # ---------------------------------------------------------------- closing
@@ -635,9 +712,9 @@ def _cmd_mode(text, m):
         return "🧪 Deneme modu: işlemleri hesaplayıp BingX'e test emri gönderirim, gerçek emir yok."
     _set("live")
     from . import copytrade
-    return ("🤖 Otomatik işlem AÇIK: %s işlemlerini onların oranı ve kaldıracıyla açarım; bir işlem "
-            "stopta en fazla bakiyenin %%%g'i. Durdurmak için 'trade dur'." % (
-                " ve ".join(copytrade._load()["follow"]), copytrade._load()["risk"] * 100))
+    c = copytrade._load()
+    return "🤖 Otomatik işlem AÇIK: %s işlemlerini onların kaldıracıyla açarım; boyut: %s. Durdurmak için 'trade dur'." % (
+        " ve ".join(c["follow"]), copytrade._size_rule(c))
 
 
 def _cmd_close(text, m):
@@ -655,6 +732,7 @@ _notify_later = [lambda text: log("autotrade", text)]
 
 def start(ctx):
     _notify_later[0] = ctx.notify
+    threading.Thread(target=_watch, args=(ctx.notify,), daemon=True, name="autotrade").start()
 
 
 _T = r"(?:trades?|[iİıI][sşSŞ]lem(?:ler)?)"
