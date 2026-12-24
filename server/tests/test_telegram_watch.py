@@ -1,0 +1,194 @@
+"""Reading the Telegram group: which posts count, albums, order, restarts and failures. A fake client, no network."""
+import asyncio
+import datetime
+import json
+import os
+import stat
+import sys
+import time
+import types as pytypes
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import telegram_login  # noqa: E402
+from jarvis import llm, storage  # noqa: E402
+from jarvis.skills import copytrade, telegram_watch as tw  # noqa: E402
+
+CHAT = {"id": -100, "title": "Trade Group"}
+ADMIN, MEMBER = 7, 8
+
+
+def msg(i, text="", photo=False, sender=ADMIN, group=None, age=60, reply=None, topic=None):
+    m = pytypes.SimpleNamespace(
+        id=i, message=text, photo=photo or None, document=None, file=None, grouped_id=group, sender_id=sender,
+        chat_id=-100, post_author=None, sender=pytypes.SimpleNamespace(username="trader_F777", first_name="F"),
+        is_reply=reply is not None, reply_to=topic and pytypes.SimpleNamespace(
+            forum_topic=True, reply_to_top_id=topic if reply else None, reply_to_msg_id=99 if reply else topic), date=datetime.datetime.fromtimestamp(time.time() - age, datetime.timezone.utc))
+
+    async def parent():
+        return reply
+    m.get_reply_message = parent
+    return m
+
+
+class Client:
+    def __init__(self, *messages):
+        self.messages = list(messages)
+
+    async def get_messages(self, entity, limit):
+        return sorted(self.messages, key=lambda m: -m.id)[:limit]
+
+    async def iter_messages(self, entity, min_id, limit):
+        for m in sorted(self.messages, key=lambda m: -m.id):
+            if m.id > min_id:
+                yield m
+
+    async def download_media(self, m, file):
+        return b"jpg"
+
+
+@pytest.fixture
+def seen(monkeypatch):
+    storage.save(tw.STATE, {"-100": 0})
+    tw._tries.clear()
+    calls = []
+
+    def auto(parts, text, sender, notify):
+        if seen_error[0]:
+            raise seen_error[0]
+        calls.append((len(parts), text, sender))
+        return 1
+    seen_error = [None]
+    monkeypatch.setattr(copytrade, "auto", auto)
+    return pytypes.SimpleNamespace(calls=calls, error=seen_error, said=[])
+
+
+def check(client, seen, admins=frozenset({ADMIN}), chat=CHAT):
+    return asyncio.run(tw._check(client, chat, None, admins, seen.said.append))
+
+
+def last():
+    return storage.load(tw.STATE, {})["-100"]
+
+
+def test_only_admin_posts_that_can_be_trades_are_read(seen):
+    check(Client(msg(1, "günaydın"), msg(2, "$UNI Short"), msg(3, "$UNI Short", sender=MEMBER),
+                 msg(4, "", photo=True, sender=MEMBER), msg(5, "", photo=True), msg(6, "ZEC kapattım", sender=-100)), seen)
+    assert [(n, t) for n, t, _ in seen.calls] == [(0, "$UNI Short"), (1, ""), (0, "ZEC kapattım")]
+    assert "trader_F777" in seen.calls[0][2] and last() == 6
+
+
+def test_every_post_of_a_channel_counts(seen):
+    check(Client(msg(1, "$ZEC short.", sender=-55)), seen, admins=None)
+    assert len(seen.calls) == 1
+
+
+def test_an_album_is_one_post_and_is_waited_for(seen):
+    album = [msg(1, "8 yeni short, stop %20", True, group=9, age=2), msg(2, "", True, group=9, age=1)]
+    c = Client(*album)
+    assert check(c, seen) is True
+    assert not seen.calls and last() == 0
+    c.messages = [msg(1, "8 yeni short, stop %20", True, group=9), msg(2, "", True, group=9),
+                  msg(3, "", True, group=9)]
+    check(c, seen)
+    assert seen.calls[0][:2] == (3, "8 yeni short, stop %20") and last() == 3
+    check(c, seen)
+    assert len(seen.calls) == 1
+
+
+def test_a_single_post_is_read_at_once(seen):
+    check(Client(msg(1, "$UNI Short", age=0)), seen)
+    assert len(seen.calls) == 1
+
+
+def test_only_the_chosen_topic_is_read(seen):
+    trades, chat = 40, dict(CHAT, topics=[40])
+    check(Client(msg(1, "$UNI Short", topic=trades), msg(2, "$ZEC Short", topic=50), msg(3, "$BTC Short"),
+                 msg(4, "kapattım", topic=trades, reply=msg(1, "$UNI Short"))), seen, chat=chat)
+    assert [t.split("\n")[0] for _, t, _ in seen.calls] == ["$UNI Short", "kapattım"] and last() == 4
+    seen.calls.clear()
+    check(Client(msg(5, "$BTC Short"), msg(6, "$ETH Short", topic=50)), seen, chat=dict(CHAT, topics=[1]))
+    assert [t for _, t, _ in seen.calls] == ["$BTC Short"]
+
+
+def test_topics_are_offered_only_for_a_group_that_has_them(monkeypatch):
+    pytest.importorskip("telethon")
+    asked = []
+
+    def client(request):
+        asked.append(request)
+        return pytypes.SimpleNamespace(topics=[pytypes.SimpleNamespace(id=1, title="General"),
+                                               pytypes.SimpleNamespace(id=7), pytypes.SimpleNamespace(id=40, title="İşlem")])
+    from telethon.tl.types import InputPeerSelf
+    plain = pytypes.SimpleNamespace(name="A", entity=pytypes.SimpleNamespace(forum=False))
+    assert telegram_login.ask_topics(client, plain) == [] and not asked
+    monkeypatch.setattr(telegram_login, "topics_of", lambda c, e: [(1, "General"), (40, "İşlem")])
+    answers = iter(["9", "2", ""])
+    monkeypatch.setattr("builtins.input", lambda q: next(answers))
+    assert telegram_login.ask_topics(client, plain) == [40] and telegram_login.ask_topics(client, plain) == []
+    monkeypatch.undo()
+    peer = InputPeerSelf()
+    monkeypatch.setattr(InputPeerSelf, "forum", True, raising=False)
+    assert telegram_login.topics_of(client, peer) == [(1, "General"), (40, "İşlem")] and asked[0].limit == 100
+
+
+def test_a_reply_brings_the_post_it_answers(seen):
+    check(Client(msg(5, "kapattım", reply=msg(1, "$UNI Short"))), seen)
+    assert "earlier post: $UNI Short" in seen.calls[0][1]
+
+
+def test_first_run_starts_from_now_and_old_posts_are_skipped(seen):
+    storage.save(tw.STATE, {})
+    c = Client(msg(1, "$UNI Short"), msg(2, "$ZEC Short"))
+    check(c, seen)
+    assert not seen.calls and last() == 2
+    c.messages += [msg(3, "$BTC Short", age=3 * 3600), msg(4, "$ETH Short")]
+    check(c, seen)
+    assert [t for _, t, _ in seen.calls] == ["$ETH Short"] and last() == 4
+
+
+def test_a_failed_post_is_tried_again_in_order_then_reported(seen):
+    c = Client(msg(1, "$UNI Short"), msg(2, "$ZEC Short"))
+    seen.error[0] = RuntimeError("BingX down")
+    check(c, seen)
+    assert last() == 0 and not seen.said
+    seen.error[0] = None
+    check(c, seen)
+    assert [t for _, t, _ in seen.calls] == ["$UNI Short", "$ZEC Short"]
+    c.messages.append(msg(3, "$BTC Short"))
+    seen.error[0] = llm.LLMUnavailable("busy")
+    for _ in range(tw.TRIES):
+        check(c, seen)
+    assert last() == 3 and len(seen.said) == 1 and "okuyamadım" in seen.said[0]
+
+
+def test_without_a_login_it_does_nothing():
+    assert tw._login() is None and tw.status_line() == "Telegram: kurulu değil"
+
+
+def test_the_status_says_how_long_ago_it_looked(monkeypatch):
+    monkeypatch.setattr(tw, "_info", {"state": "1 kaynak okunuyor", "seen": time.time() - 3, "told": False})
+    assert tw.status_line() == "Telegram: 1 kaynak okunuyor, son kontrol 3 sn önce"
+    tw._info["seen"] = time.time() - 600
+    assert tw.status_line().endswith("10 dk önce")
+
+
+def test_login_file_is_private_and_group_choice(tmp_path):
+    path = str(tmp_path / "telegram.json")
+    telegram_login.save({"session": "s"}, path)
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600 and json.load(open(path)) == {"session": "s"}
+    assert telegram_login.choose("1, 3", 3) == [0, 2]
+    assert telegram_login.choose("4", 3) is None and telegram_login.choose("hiro", 3) is None
+    assert telegram_login.choose("", 3) is None
+
+
+def test_the_real_library_accepts_our_settings():
+    pytest.importorskip("telethon")
+    from telethon import TelegramClient
+    from telethon.sessions import StringSession
+
+    async def make():
+        return TelegramClient(StringSession(""), 1, "hash", device_model="Jarvis")
+    assert asyncio.run(make()) is not None
