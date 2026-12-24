@@ -2,7 +2,8 @@
 it to auto()), Jarvis reads the card and sends him at once what to do on BingX, sized from his REAL BingX balance:
 the traders' leverage, cross margin, a fixed share of his balance as margin, their stop (never further than where
 this one trade would cost a set share of the balance), their target. When they close or add, he is told too.
-Nothing is followed on paper and no order is ever placed: the account key is only used to READ his balance.
+Nothing is followed on paper. Orders are placed only by autotrade, when he has switched it on ("trade canlı"),
+with its own trading key; here the account key is only used to READ his balance.
 
 The model only READS the post. Every number in the message is computed here in code.
 Messages to him are in Turkish: these are numbers he must not misread."""
@@ -12,7 +13,7 @@ import time
 
 from .. import config, llm, storage
 from ..log import log
-from . import bingx
+from . import autotrade, bingx
 
 STATE = "copytrade.json"
 SHARE = 0.10               # margin per trade, share of his balance (his rule, 24 Dec); "trade pay 15" changes it
@@ -222,7 +223,16 @@ def _stop_line(it, price, lev, share):
     return cap, "Stop: %s (vermediler; bakiyeni korumak için)" % bingx._p(cap)
 
 
-def _instruction(it, sym, price, equity, share, head):
+def _plan(it, sym, price, share, kind, post=""):
+    """What autotrade needs to place this trade: every number computed here, none by the model."""
+    lev = it.get("leverage") or DEFAULT_LEV
+    stop, _ = _stop_line(it, price, lev, share)
+    return {"kind": kind, "symbol": sym, "side": it["side"], "lev": lev, "stop": stop, "target": it.get("target"),
+            "their_entry": it.get("their_entry"), "price": price, "trader": it["trader"],
+            "misread": bool(it.get("misread")), "post": post}
+
+
+def _instruction(it, sym, price, equity, share, head, auto_post=False):
     lev = it.get("leverage") or DEFAULT_LEV
     lines = [head]
     if it.get("misread"):
@@ -260,7 +270,7 @@ def _instruction(it, sym, price, equity, share, head):
     least = next((bingx._num(c.get("tradeMinUSDT")) for c in _contract_rows() if c.get("symbol") == sym), 0)
     if notional and least > notional:
         lines.append("⚠️ BingX'in en küçük emri %.0f USDT" % least)
-    return "\n".join(lines)
+    return "\n".join(lines + [autotrade.note() if auto_post else ""]).strip()
 
 
 # ---------------------------------------------------------------- posts
@@ -271,9 +281,11 @@ def _match(st, sym, side, trader):
     return None
 
 
-def _handle(items, prices, equity, auto_post):
+def _handle(items, prices, equity, auto_post, actions=None, post=""):
     """The messages for one post's trades; remembers new ones, marks closes. auto_post: read from Telegram (only
-    fresh positions get instructions there: an update on one never seen would come in at a price nobody traded)."""
+    fresh positions get instructions there: an update on one never seen would come in at a price nobody traded).
+    actions: a list that gets what autotrade should do with this post (Telegram posts only)."""
+    actions = [] if actions is None else actions
     with storage.lock(STATE):
         st = _load()
         out = []
@@ -287,6 +299,8 @@ def _handle(items, prices, equity, auto_post):
                 if old or not auto_post:
                     if old:
                         old["open"] = False
+                        if auto_post:
+                            actions.append(("close", sym, it["side"]))
                     pct = (" (kart %s%%)" % it["pnl"]) if it.get("pnl") else ""
                     out.append("✅ %s %s %s işlemini kapattı%s. Sende açıksa kapat." % (who, name, it["side"].upper(), pct))
                 continue
@@ -295,6 +309,8 @@ def _handle(items, prices, equity, auto_post):
                     out.append("ℹ️ %s %s %s'a eklemiş: ortalama girişi %s (önce %s)" % (
                         who, name, it["side"].upper(), bingx._p(it["their_entry"]), bingx._p(old["entry"])))
                     old["entry"] = it["their_entry"]
+                    if auto_post and price:
+                        actions.append(("add", _plan(it, sym, price, st["share"], "add", post)))
                 continue
             if auto_post and it.get("new") is False:
                 continue
@@ -302,11 +318,13 @@ def _handle(items, prices, equity, auto_post):
                 out.append("⚠️ %s %s: BingX fiyatı gelmedi" % (who, name))
                 continue
             head = "%s %s: %s %s" % ("🆕" if auto_post else "📋", who, name, it["side"].upper())
-            out.append(_instruction(it, sym, price, equity, st["share"], head) if sym else
+            out.append(_instruction(it, sym, price, equity, st["share"], head, auto_post) if sym else
                        _instruction(it, None, None, equity, st["share"], head))
             if sym:
                 st["signals"].append({"trader": who, "symbol": sym, "side": it["side"], "open": True,
                                       "entry": it.get("their_entry") or price, "t": time.time()})
+                if auto_post:
+                    actions.append(("open", _plan(it, sym, price, st["share"], "open", post)))
         _save(st)
     return out[:MAX_MESSAGES] + (["(+%d işlem daha, Telegram'a bak)" % (len(out) - MAX_MESSAGES)]
                                  if len(out) > MAX_MESSAGES else [])
@@ -322,9 +340,11 @@ def auto(parts, text, sender, notify):
     for it in items:
         if it["trader"] == "?":
             it["trader"] = _trader(sender)
-    msgs = _handle(items, _prices(), _equity(), auto_post=True)
+    actions = []
+    msgs = _handle(items, _prices(), _equity(), auto_post=True, actions=actions, post=(sender + "|" + text)[:300])
     for m in msgs:
         notify(m)
+    autotrade.submit(actions, notify)
     return len(msgs)
 
 
@@ -403,7 +423,9 @@ def _cmd_help(text, m):
             "• trade pay 15: teminat bakiyenin %15'i olsun\n"
             "• Elle: ekran görüntüsünü 'trade' yazıp at, ya da\n"
             "  trade UNI short giriş 4.296 stop 5.155 hedef 3.6 kaldıraç 10\n"
-            "Emir açmam; sadece söylerim.")
+            "*Otomatik işlem* (Telegram'daki işlemleri kendim açarım)\n"
+            "• trade deneme: hesaplar, BingX'e test emri yollarım, gerçek emir yok\n"
+            "• trade canlı: gerçek emir · trade dur: durdur · trade kapat: açtıklarımı kapat")
 
 
 def _cmd_status(text, m):
@@ -414,7 +436,7 @@ def _cmd_status(text, m):
            "Bakiyen: %s" % ("okunamadı" if eq is None else "%.2f USDT" % eq),
            "Ayar: teminat bakiyenin %%%g'i · onların kaldıracı · Cross · bir işlem en fazla bakiyenin %%%g'i" % (
                st["share"] * 100, LOSS_CAP * 100),
-           telegram_watch.status_line()]
+           telegram_watch.status_line(), autotrade.status_line()]
     recent = st["signals"][-8:]
     if recent:
         out.append("")
@@ -441,7 +463,9 @@ TOOLS = [copy_trades]
 RULE = ("COPY TRADES: Jarvis itself reads the traders' (Hiro, F777) Telegram topic and, the moment they post a trade, "
         "sends him on WhatsApp what to do on BingX, sized from his real balance. For those trades call copy_trades; "
         "for his own open positions on BingX call bingx_trade_status; when he just says positions or trades and it is "
-        "unclear, call both and keep them apart. Never say you cannot read Telegram. You never place orders. Give the "
+        "unclear, call both and keep them apart. Never say you cannot read Telegram. You never place, change or close "
+        "orders yourself: when he has switched it on, the code opens the copied trades by itself; he controls it with "
+        "the commands 'trade deneme', 'trade canlı', 'trade dur', 'trade kapat' (tell him these if he asks). Give the "
         "numbers as they are, without adding risk warnings or advice he did not ask for.")
 _T = r"(?:trades?|[iİıI][sşSŞ]lem(?:ler)?)"         # "İ" listed by hand: re.I does not fold it
 CAPTION = re.compile(r"^\W*(?:%s|hiro\w*|(?:trader[_ ]?)?f777)\b" % _T, re.I)     # caption of a photo

@@ -62,8 +62,13 @@ def _topic(m):
     return getattr(h, "reply_to_top_id", None) or h.reply_to_msg_id
 
 
+def _preview(m):
+    """The link preview of a message (an X post shared as a link), or None."""
+    return getattr(m, "web_preview", None)
+
+
 def _is_image(m):
-    if m.photo:
+    if m.photo:                                               # telethon: also the photo of a link preview
         return True
     f = m.file
     return bool(m.document and f and (f.mime_type or "") in ("image/png", "image/jpeg", "image/webp")
@@ -88,6 +93,11 @@ async def _handle(client, chat, post, notify):
     """Read one post. True when it is finished with, False to try it again later."""
     first = post[0]
     text = "\n".join(m.message for m in post if m.message)
+    for m in post:                                            # the words of a shared X post are in its preview
+        w = _preview(m)
+        said = " ".join(str(x) for x in (getattr(w, "title", None), getattr(w, "description", None)) if x)
+        if said:
+            text += "\n(Shared post: %s)" % said[:1500]
     images = [m for m in post if _is_image(m)]
     if not images and not WORTH.search(text):
         return True

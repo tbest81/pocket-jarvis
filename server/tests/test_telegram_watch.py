@@ -200,3 +200,11 @@ def test_a_chosen_topic_is_read_whoever_posts_and_without_an_admin_list(seen):
     check(Client(msg(1, "$UNI Short", topic=40, sender=MEMBER), msg(2, "$ZEC Short", topic=50, sender=MEMBER)),
           seen, admins=frozenset(), chat=chat)
     assert [t for _, t, _ in seen.calls] == ["$UNI Short"]
+
+
+def test_a_shared_x_post_brings_its_words(seen):
+    m = msg(1, "https://x.com/example/status/1")
+    m.web_preview = pytypes.SimpleNamespace(title="Trade Group", description="INJ short 20x giriş 4.1", photo=None)
+    check(Client(m), seen)
+    (n, text, _), = seen.calls
+    assert "(Shared post: Trade Group INJ short 20x giriş 4.1)" in text

@@ -1,0 +1,456 @@
+"""Placing the copied trades: sizes, the stop, waiting for the fill, lost replies, closing, the off switch.
+A fake BingX keeps orders and positions in memory; nothing here touches the network."""
+import hashlib
+import hmac
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from jarvis import storage  # noqa: E402
+from jarvis.skills import autotrade as at, bingx, copytrade  # noqa: E402
+
+INJ = {"symbol": "INJ-USDT", "quantityPrecision": 1, "pricePrecision": 3, "tradeMinQuantity": 0.1, "tradeMinUSDT": 2}
+CHEAP = {"symbol": "INIT-USDT", "quantityPrecision": 0, "pricePrecision": 5, "tradeMinQuantity": 1, "tradeMinUSDT": 2}
+ETH = {"symbol": "ETH-USDT", "quantityPrecision": 2, "pricePrecision": 2, "tradeMinQuantity": 0.01, "tradeMinUSDT": 2}
+WRITES = {("POST", "/openApi/swap/v2/trade/order"), ("POST", "/openApi/swap/v2/trade/leverage"),
+          ("POST", "/openApi/swap/v2/trade/marginType"), ("DELETE", "/openApi/swap/v2/trade/order"),
+          ("DELETE", "/openApi/swap/v2/trade/allOpenOrders")}
+
+
+class Ex:
+    """A small BingX: one-way mode unless hedge=True; limit orders fill unless fill=False."""
+    def __init__(self, hedge=False, fill=True, attach_stop=True, lost=0):
+        self.hedge, self.fill, self.attach_stop, self.lost = hedge, fill, attach_stop, lost
+        self.lev = {"long": 5, "short": 5}
+        self.margin = "ISOLATED"
+        self.orders, self.pos, self.calls = {}, {}, []
+        self.prices = {"INJ-USDT": 20.0, "INIT-USDT": 0.2418, "ETH-USDT": 3000.0}
+
+    def positions(self):
+        out = []
+        for (sym, side), amt in self.pos.items():
+            if amt:
+                out.append({"symbol": sym, "positionAmt": str(amt if side == "long" or self.hedge else -amt),
+                            "positionSide": side.upper() if self.hedge else "BOTH", "markPrice": self.prices[sym]})
+        return out
+
+    def _fill(self, o):
+        if self.hedge:
+            side = o["positionSide"].lower()
+            closing = (o["side"] == "BUY") == (side == "short")
+        else:
+            closing = o.get("reduceOnly") == "true"
+            side = ("long" if o["side"] == "SELL" else "short") if closing else ("short" if o["side"] == "SELL" else "long")
+        key = (o["symbol"], side)
+        if closing:
+            self.pos[key] = max(0.0, round(self.pos.get(key, 0) - float(o["quantity"]), 8))
+        else:
+            self.pos[key] = round(self.pos.get(key, 0) + float(o["quantity"]), 8)
+            if o.get("stopLoss") and self.attach_stop:
+                sl = json.loads(o["stopLoss"])
+                assert isinstance(sl["stopPrice"], float)                    # a JSON number, as BingX demands
+                self._new({"symbol": o["symbol"], "type": "STOP_MARKET", "stopPrice": sl["stopPrice"],
+                           "quantity": o["quantity"], "positionSide": o["positionSide"]})
+        o["status"], o["executedQty"] = "FILLED", o["quantity"]
+
+    def _new(self, o):
+        oid = str(len(self.orders) + 1000)
+        o = dict(o, orderId=oid, status="NEW", executedQty="0", origQty=str(o.get("quantity")))
+        self.orders[oid] = o
+        return o
+
+    def call(self, method, path, params=None):
+        p = dict(params or {})
+        self.calls.append((method, path, p))
+        if path.endswith("positionSide/dual"):
+            return {"dualSidePosition": "true" if self.hedge else "false"}
+        if path.endswith("trade/leverage"):
+            if method == "POST":
+                assert p["side"] == ("SHORT" if self.hedge else "BOTH") or p["side"] == "LONG"
+                self.lev["long"] = self.lev["short"] = p["leverage"]
+            return {"longLeverage": self.lev["long"], "shortLeverage": self.lev["short"],
+                    "maxLongLeverage": 20, "maxShortLeverage": 20}
+        if path.endswith("marginType"):
+            if method == "POST":
+                self.margin = p["marginType"]
+            return {"marginType": self.margin}
+        if path.endswith("order/test"):
+            return {}
+        if path.endswith("trade/order") and method == "POST":
+            if p.get("clientOrderId") and any(o.get("clientOrderId") == p["clientOrderId"] for o in self.orders.values()):
+                raise at.BingXError(101400, "duplicate clientOrderId")
+            o = self._new(p)
+            if o["type"] == "MARKET" or (o["type"] == "LIMIT" and self.fill):
+                self._fill(o)
+            elif o["type"] == "STOP_MARKET":
+                pass                                                  # a resting stop
+            if self.lost:
+                self.lost -= 1
+                raise urllib.error.URLError("timed out")
+            return {"order": {"orderId": o["orderId"]}}
+        if path.endswith("trade/order") and method == "GET":
+            for o in self.orders.values():
+                if o["orderId"] == str(p.get("orderId")) or (p.get("clientOrderId") and o.get("clientOrderId") == p["clientOrderId"]):
+                    return {"order": o}
+            raise at.BingXError(109404, "order not exist")
+        if path.endswith("trade/order") and method == "DELETE":
+            self.orders[str(p["orderId"])]["status"] = "CANCELLED"
+            return {}
+        if path.endswith("openOrders"):
+            return {"orders": [o for o in self.orders.values() if o["status"] == "NEW" and o["symbol"] == p["symbol"]]}
+        if path.endswith("allOpenOrders"):
+            for o in self.orders.values():
+                if o["symbol"] == p["symbol"] and o["status"] == "NEW":
+                    o["status"] = "CANCELLED"
+            return {}
+        raise AssertionError("unexpected call %s %s" % (method, path))
+
+    def writes(self):
+        return [(m, pa, p) for m, pa, p in self.calls if (m, pa) in WRITES]
+
+    def entries(self):
+        return [p for m, pa, p in self.calls if m == "POST" and pa.endswith("trade/order") and "stopLoss" in p]
+
+
+@pytest.fixture
+def ex(monkeypatch):
+    e = Ex()
+    storage.save(at.STATE, {"mode": "live"})
+    storage.save(copytrade.STATE, {"signals": [], "share": 0.10})
+    monkeypatch.setattr(at, "_creds", lambda: ("k", "s"))
+    monkeypatch.setattr(at, "_call", lambda m, pa, p=None: e.call(m, pa, p))
+    monkeypatch.setattr(at, "_book", lambda sym: (e.prices[sym] * 0.999, e.prices[sym]))
+    monkeypatch.setattr(at.time, "sleep", lambda s: None)
+    monkeypatch.setattr(at, "WAIT", 0)
+    monkeypatch.setattr(bingx, "_positions", e.positions)
+    monkeypatch.setattr(copytrade, "_equity", lambda: e.equity)
+    monkeypatch.setattr(copytrade, "_contract_rows", lambda: [INJ, CHEAP, ETH])
+    e.equity = 124.0
+    return e
+
+
+def plan(sym="INJ-USDT", side="short", lev=10, stop=21.0, entry=20.0, price=None, kind="open", **kw):
+    p = {"kind": kind, "symbol": sym, "side": side, "lev": lev, "stop": stop, "target": kw.get("target"),
+         "their_entry": entry, "price": price or entry, "trader": "Hiro", "misread": kw.get("misread", False),
+         "post": kw.get("post", "p1")}
+    return p
+
+
+def run(p):
+    said = []
+    at._open(p, said.append)
+    return said
+
+
+# ---------------------------------------------------------------- the happy path
+def test_a_short_is_opened_with_their_leverage_cross_a_tenth_of_the_balance_and_the_stop(ex):
+    said = run(plan(target=18.0))
+    (o,) = ex.entries()
+    assert o["type"] == "LIMIT" and o["timeInForce"] == "PostOnly" and o["side"] == "SELL" and o["positionSide"] == "BOTH"
+    assert o["price"] == "20" and float(o["quantity"]) == 6.2                 # 124 x 10% x 10x = 124 USDT / 20
+    assert json.loads(o["stopLoss"]) == {"type": "STOP_MARKET", "stopPrice": 21.0, "workingType": "MARK_PRICE"}
+    assert json.loads(o["takeProfit"])["stopPrice"] == 18.0
+    assert ex.lev["short"] == 10 and ex.margin == "CROSSED"
+    assert said[0].startswith("🤖 Açıyorum: INJ SHORT · 10x Cross · 6.2 adet")
+    assert said[-1].startswith("✅ INJ SHORT açıldı (1/3. giriş)") and "stop 21 yerinde" in said[-1]
+    assert storage.load(at.STATE, {})["held"]["INJ-USDT|short"]["entries"] == 1
+
+
+@pytest.mark.parametrize("rule,price,qty", [(CHEAP, 0.2418, 512.0), (ETH, 3000.0, 0.04), (INJ, 20.0, 6.2)])
+def test_the_quantity_is_in_coins_rounded_down_and_never_above_the_share(ex, rule, price, qty):
+    sym = rule["symbol"]
+    run(plan(sym, stop=price * 1.05, entry=price))
+    (o,) = ex.entries()
+    assert float(o["quantity"]) == qty
+    assert float(o["quantity"]) * price <= 124.0 * at.SLACK
+
+
+def test_a_wrong_unit_is_never_sent(ex):
+    bad = dict(INJ, quantityPrecision=1)
+    assert at._sized({}, 124.0, 0.10, 10, bad, 20.0)[0] == 6.2
+    q, notional, why = at._sized({}, 124.0, 0.10, 10, bad, 20.0)
+    assert q * 20.0 <= notional * at.SLACK and why is None
+
+
+def test_a_quantity_that_came_out_too_big_is_refused(ex, monkeypatch):
+    monkeypatch.setattr(at, "_qty", lambda notional, price, rule: notional / price * 100)    # a broken unit
+    said = run(plan())
+    assert "fazla büyük" in said[0] and ex.writes() == []
+
+
+def test_the_same_post_twice_in_trial_mode_is_tested_once(ex):
+    storage.save(at.STATE, {"mode": "dry"})
+    run(plan())
+    assert run(plan()) == []
+    assert len([1 for m, pa, p in ex.calls if pa.endswith("order/test")]) == 1
+
+
+def test_the_leverage_is_capped_at_bingx_maximum_and_read_back(ex):
+    run(plan(lev=50))
+    assert ex.lev["short"] == 20 and float(ex.entries()[0]["quantity"]) == 12.4     # 124 x 10% x 20x / 20
+
+
+def test_hedge_mode_uses_the_position_side(ex):
+    ex.hedge = True
+    run(plan())
+    o = ex.entries()[0]
+    assert o["positionSide"] == "SHORT" and "reduceOnly" not in o
+
+
+# ---------------------------------------------------------------- not traded
+@pytest.mark.parametrize("p,why", [
+    (plan(misread=True), "kartı tam okuyamadım"),
+    (plan(stop=None), "stop yok"),
+    (plan(entry=20.0, price=21.0), "uzaklaşmış"),
+    (plan(sym="ETH-USDT", stop=3100, entry=3000, price=3000), None),
+])
+def test_doubtful_plans_are_not_traded(ex, p, why):
+    said = run(p)
+    if why:
+        assert ex.writes() == [] and why in said[0]
+    else:
+        assert ex.entries()
+
+
+def test_balance_zero_or_unreadable_or_below_minimum(ex):
+    ex.equity = 0.0
+    assert "bakiye 0" in run(plan())[0]
+    ex.equity = None
+    assert "okuyamadım" in run(plan(post="b"))[0]
+    ex.equity = 1.0                                       # 1 x 10% x 10x = 1 USDT, BingX's minimum is 2
+    assert "en küçük emr" in run(plan(post="c"))[0] and ex.writes() == []
+
+
+def test_a_coin_he_holds_himself_is_not_touched(ex):
+    ex.pos[("INJ-USDT", "short")] = 3.0
+    assert "kendi pozisyonun" in run(plan())[0] and ex.entries() == []
+
+
+def test_a_price_past_the_stop_is_not_traded(ex):
+    ex.prices["INJ-USDT"] = 21.5
+    said = run(plan(entry=21.0, price=21.0))
+    assert "geçmiş" in said[0] and ex.entries() == []
+
+
+# ---------------------------------------------------------------- the switch
+def test_off_places_nothing_and_dry_only_tests(ex):
+    storage.save(at.STATE, {"mode": "off"})
+    assert run(plan()) == [] and ex.calls == []
+    storage.save(at.STATE, {"mode": "dry"})
+    said = run(plan(post="d"))
+    assert ex.writes() == [] and any(pa.endswith("order/test") for _, pa, _ in ex.calls)
+    assert said[0].startswith("🧪 Deneme (emir açılmadı): INJ SHORT · 10x Cross · 6.2 adet")
+
+
+def test_without_a_trading_key_nothing_happens(ex, monkeypatch):
+    monkeypatch.setattr(at, "_creds", lambda: ("", ""))
+    assert run(plan()) == [] and ex.calls == []
+    assert at.note() == "" and "anahtarı yok" in at.status_line()
+
+
+def test_commands(ex, monkeypatch):
+    def say(t):
+        for rx, fn in at.COMMANDS:
+            m = rx.match(t)
+            if m:
+                return fn(t, m)
+    assert "AÇIK" in say("trade canlı") and at.mode() == "live"
+    assert "Deneme" in say("İşlem deneme") and at.mode() == "dry"
+    assert "durdu" in say("trade dur") and at.mode() == "off"
+    assert say("trade durum") is None                       # copytrade's status, not "stop"
+    monkeypatch.setattr(at, "_creds", lambda: ("", ""))
+    assert "anahtar" in say("trade canlı") and at.mode() == "off"
+    assert "durdu" in say("trade dur")                      # stopping always works
+
+
+# ---------------------------------------------------------------- waiting, lost replies, the same post twice
+def test_an_unfilled_limit_is_cancelled_then_a_market_order_while_the_price_is_close(ex):
+    ex.fill = False
+    said = run(plan())
+    lim, mkt = ex.entries()
+    assert lim["type"] == "LIMIT" and mkt["type"] == "MARKET" and mkt["clientOrderId"] == lim["clientOrderId"] + "m"
+    assert ex.orders["1000"]["status"] == "CANCELLED" and "açıldı" in said[-1]
+
+
+def test_an_unfilled_limit_is_not_chased_when_the_price_ran(ex, monkeypatch):
+    ex.fill = False
+    calls = []
+
+    def book(sym):
+        calls.append(1)
+        p = 20.0 if len(calls) == 1 else 19.0                    # ran 5% down after the order
+        return p * 0.999, p
+    monkeypatch.setattr(at, "_book", book)
+    said = run(plan())
+    assert len(ex.entries()) == 1 and "girmedim" in said[-1]
+
+
+def test_stopping_while_it_waits_cancels_the_order(ex, monkeypatch):
+    ex.fill = False
+    monkeypatch.setattr(at, "WAIT", 999)
+    monkeypatch.setattr(at, "mode", lambda: "off")
+    said = run(plan())
+    assert ex.orders["1000"]["status"] == "CANCELLED" and len(ex.entries()) == 1 and "durdurduğun" in said[-1]
+
+
+def test_a_lost_reply_is_looked_up_never_sent_twice(ex):
+    ex.lost = 1
+    said = run(plan())
+    assert len(ex.entries()) == 1 and "açıldı" in said[-1]
+
+
+def test_the_same_post_twice_opens_once(ex):
+    run(plan())
+    said = run(plan())
+    assert len(ex.entries()) == 1 and "zaten açtım" in said[0]
+
+
+# ---------------------------------------------------------------- after the fill
+def test_a_missing_stop_is_placed_again(ex):
+    ex.attach_stop = False
+    said = run(plan())
+    stops = [p for m, pa, p in ex.calls if m == "POST" and p.get("type") == "STOP_MARKET"]
+    assert len(stops) == 1 and stops[0]["reduceOnly"] == "true" and stops[0]["stopPrice"] == "21"
+    assert "yerinde" in said[-1]
+
+
+def test_no_stop_at_all_closes_the_position(ex, monkeypatch):
+    ex.attach_stop = False
+    monkeypatch.setattr(at, "_protected", lambda *a: False)
+    said = run(plan())
+    assert ex.pos[("INJ-USDT", "short")] == 0 and said[-1].startswith("🚨 INJ SHORT: stop konulamadı, pozisyonu kapattım")
+
+
+def test_a_position_bigger_than_planned_is_cut_back(ex):
+    real = ex._fill
+
+    def double(o):
+        real(o)
+        if o["type"] == "LIMIT":
+            ex.pos[("INJ-USDT", "short")] *= 10                  # BingX opened 10x what was asked
+    ex._fill = double
+    said = run(plan())
+    assert any("fazlası" in s for s in said)
+    assert ex.pos[("INJ-USDT", "short")] * 20.0 <= 124.0 * at.SLACK * 1.03
+
+
+# ---------------------------------------------------------------- additions and closing
+def test_additions_up_to_three_entries(ex):
+    run(plan(post="a1"))
+    for n in (2, 3):
+        said = run(plan(kind="add", entry=19.0, post="a%d" % n))
+        assert "(%d/3. giriş)" % n in said[-1]
+    assert "3 giriş sınırı" in run(plan(kind="add", entry=18.5, post="a4"))[0]
+    assert len(ex.entries()) == 3 and ex.lev["short"] == 10
+
+
+def test_an_addition_after_the_stop_was_hit_is_not_made(ex):
+    run(plan())
+    ex.pos[("INJ-USDT", "short")] = 0
+    said = run(plan(kind="add", entry=19.0, post="x"))
+    assert "kapanmış" in said[0] and len(ex.entries()) == 1
+
+
+def test_after_its_stop_was_hit_the_next_trade_in_that_coin_is_opened(ex):
+    run(plan())
+    ex.pos[("INJ-USDT", "short")] = 0                            # stopped out on BingX
+    said = run(plan(post="new trade", entry=19.5))
+    assert len(ex.entries()) == 2 and "(1/3. giriş)" in said[-1]
+
+
+def test_a_network_failure_while_waiting_does_not_leave_the_order_behind(ex, monkeypatch):
+    ex.fill = False
+    real, n = at._order, [0]
+
+    def flaky(sym, oid):
+        n[0] += 1
+        if n[0] == 1:
+            raise urllib.error.URLError("reset")
+        return real(sym, oid)
+    monkeypatch.setattr(at, "_order", flaky)
+    run(plan())
+    assert ex.orders["1000"]["status"] == "CANCELLED"
+
+
+def test_closing_when_they_close(ex):
+    run(plan())
+    said = []
+    at._close("INJ-USDT", "short", said.append, "onlar kapattı")
+    assert ex.pos[("INJ-USDT", "short")] == 0 and said[-1] == "✅ INJ SHORT kapatıldı (onlar kapattı)."
+    assert all(o["status"] != "NEW" for o in ex.orders.values())          # the left-over stop is cancelled
+    assert storage.load(at.STATE, {})["held"] == {}
+
+
+def test_a_close_of_a_trade_jarvis_did_not_open_does_nothing(ex):
+    said = []
+    at._close("INJ-USDT", "short", said.append, "onlar kapattı")
+    assert said == [] and ex.calls == []
+
+
+# ---------------------------------------------------------------- wiring
+def test_a_telegram_post_hands_the_plan_over_and_says_so(ex, monkeypatch):
+    got = []
+    monkeypatch.setattr(at, "_spawn", lambda fn, sym, notify, *a: got.append((fn.__name__, a)))
+    monkeypatch.setattr(copytrade, "_read", lambda parts, text, hint="", models=None: [dict(
+        name="INJUSDT", side="short", closed=False, trader="Hiro", their_entry=20.0, seen=20.0, stop=21.0,
+        stop_pct=None, target=None, leverage=10.0, reason="", new=True, pnl=None, misread=False)])
+    monkeypatch.setattr(copytrade, "_resolve", lambda name: "INJ-USDT")
+    monkeypatch.setattr(copytrade, "_prices", lambda: {"INJ-USDT": 20.0})
+    said = []
+    copytrade.auto([], "INJ short", "hirozaki", said.append)
+    assert said[0].endswith("🤖 Bunu ben açıyorum, sonucu yazacağım.")
+    (name, (p, _)), = got
+    assert name == "_open" and p["stop"] == 21.0 and p["lev"] == 10.0 and p["kind"] == "open"
+
+
+def test_manual_cards_are_never_traded(ex, monkeypatch):
+    got = []
+    monkeypatch.setattr(at, "_spawn", lambda *a: got.append(a))
+    monkeypatch.setattr(copytrade, "_prices", lambda: {"INJ-USDT": 20.0})
+    monkeypatch.setattr(copytrade, "_resolve", lambda name: "INJ-USDT")
+    m = next(rx.match(t) for rx, fn in copytrade.COMMANDS for t in ["trade INJ short giriş 20 stop 21"] if rx.match(t)
+             and fn is copytrade._cmd_text)
+    out = copytrade._cmd_text("trade INJ short giriş 20 stop 21", m)
+    assert got == [] and "ben açıyorum" not in out
+
+
+def test_the_model_has_no_way_to_trade():
+    from jarvis import registry
+    registry.load()
+    names = {f.__name__ for f in registry.TOOLS}
+    assert not any(n for n in names if "order" in n or "autotrade" in n or n.startswith("place"))
+    assert not hasattr(at, "TOOLS")
+
+
+# ---------------------------------------------------------------- signing
+def test_the_signature_is_over_the_raw_parameters_and_the_url_is_encoded():
+    p = {"symbol": "INJ-USDT", "stopLoss": '{"stopPrice":21.0}', "timestamp": "1"}
+    url = at._signed(p, "secret")
+    raw = 'stopLoss={"stopPrice":21.0}&symbol=INJ-USDT&timestamp=1'
+    assert url.endswith("&signature=" + hmac.new(b"secret", raw.encode(), hashlib.sha256).hexdigest())
+    assert "stopLoss=" + urllib.parse.quote('{"stopPrice":21.0}', safe="") in url and "{" not in url
+
+
+def test_the_read_key_is_never_used_for_orders(monkeypatch):
+    seen = []
+    monkeypatch.setattr(at, "_creds", lambda: ("trade-key", "s"))
+
+    class R:
+        def read(self):
+            return b'{"code":0,"data":{}}'
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr(bingx._OPENER, "open", lambda req, timeout: seen.append(req) or R())
+    at._call("POST", "/openApi/swap/v2/trade/order", {"symbol": "INJ-USDT"})
+    assert seen[0].get_header("X-bx-apikey") == "trade-key" and seen[0].get_method() == "POST"
+    assert "recvWindow=5000" in seen[0].full_url
