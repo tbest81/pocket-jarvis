@@ -17,6 +17,7 @@ The safeguards, all here in code:
   account (his own too: cross margin shares one balance) stay under OPEN_SIZE x the balance, far from liquidation
 - the stop goes with the entry order; after the fill the stop is looked up on BingX, placed again if missing, and
   if it still is not there the position is closed
+- a side (long/short) that nothing else on the post, nor a second model, confirms is not traded (copytrade)
 - a misread card, a price already past their stop, or a price that has run more than SLIPPAGE from their entry is
   not traded; at most MAX_ENTRIES entries per coin; a coin he holds himself is not touched
 - one clientOrderId per post: the same post read twice cannot open twice; a lost reply is never sent again blindly
@@ -215,6 +216,8 @@ def _gate(p, st, eq, rule):
     held = st["held"].get(key)
     if p.get("misread"):
         return "kartı tam okuyamadım"
+    if p.get("doubt"):
+        return "yönünden (long/short) emin olamadım, Telegram'dan bak"
     if not p.get("stop"):
         return "stop yok ya da fiyat onların stopunu geçmiş"
     if not rule or str(rule.get("apiStateOpen", "true")).lower() == "false" or str(rule.get("status", 1)) == "0":
@@ -370,6 +373,9 @@ def _cross(sym, dry):
     if str(d.get("marginType", "")).upper() in ("CROSSED", "CROSS") or dry:
         return
     _call("POST", "/openApi/swap/v2/trade/marginType", {"symbol": sym, "marginType": "CROSSED"})
+    back = _call("GET", "/openApi/swap/v2/trade/marginType", {"symbol": sym}) or {}
+    if str(back.get("marginType", "")).upper() not in ("CROSSED", "CROSS"):
+        raise BingXError("cross", "Cross ayarlanamadı")
 
 
 def _open(p, notify):

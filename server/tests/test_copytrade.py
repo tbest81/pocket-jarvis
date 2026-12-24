@@ -133,6 +133,53 @@ def test_an_exact_copy_is_not_cut_for_the_stop(bx, monkeypatch):
     assert brain.ask("trade birebir", store=False).startswith("Tamam: birebir kopya") and ct._load()["exact"]
 
 
+@pytest.mark.parametrize("it, text, signs", [
+    (dict(side="short"), "#openai short", [True]), (dict(side="long"), "#openai short", [False]),
+    (dict(side="long"), "$link longladım", [True]), (dict(side="short"), "longu kapattım, short açtım", []),
+    (dict(side="short"), "", []), (dict(side="short"), None, []),
+    (dict(side="short", their_entry=100, seen=95, pnl="+50"), "", [True]),
+    (dict(side="long", their_entry=100, seen=95, pnl="+50"), "", [False]),
+    (dict(side="long", their_entry=100, seen=95, pnl="-50"), "", [True]),
+    (dict(side="short", their_entry=100, seen=100.1, pnl="+1"), "", []),
+    (dict(side="short", their_entry=100, stop=120), "", [True]), (dict(side="long", seen=100, stop=120), "", [False]),
+    (dict(side="long", seen=100, stop=90), "long", [True, True])])
+def test_what_else_tells_long_from_short(it, text, signs):
+    assert ct._side_signs(it, text) == signs
+
+
+def test_nothing_is_opened_until_its_side_is_sure(bx, monkeypatch):
+    acts, second = [], []
+    monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
+    first = llm.call
+
+    def model(contents, **kw):
+        if bx.asked:
+            assert "gemini-3.6-flash" not in kw["models"] and "gemini-3.8-flash" in kw["models"]      # it read first
+            bx.asked.append("second")
+            if second[0] is None:
+                raise RuntimeError("no model")
+            return pytypes.SimpleNamespace(text=json.dumps({"trades": second[0]}), candidates=[])
+        resp = first(contents, **kw)
+        resp.model_version = "gemini-3.6-flash"
+        return resp
+    monkeypatch.setattr(llm, "call", model)
+
+    def post(text, *cards, again=None):
+        bx.asked.clear()
+        second[:] = [again]
+        bx.reads = list(cards)
+        ct.auto([], text, "hirozaki", bx.said.append)
+        return acts[-1][1]["doubt"], "second" in bx.asked
+    assert post("$ZEC short", card("ZECUSDT", entry="100", new=True)) == (False, False)              # his word: no need to ask
+    assert post(" ", card("UNIUSDT", entry="4.25", new=True)) == (True, True)                        # nobody could be asked
+    assert post(" ", card("C1USDT", entry="1", new=True), again=[card("C1USDT")]) == (False, True)
+    assert post(" ", card("C2USDT", entry="1", new=True), again=[card("C2USDT", side="long")]) == (True, True)
+    assert post(" ", card("C3USDT", entry="1", new=True), again=[card("C4USDT")]) == (True, True)
+    assert post("long", card("C5USDT", entry="1", new=True), again=[card("C5USDT", side="long")]) == (True, True)
+    assert post("long", card("C6USDT", entry="1", new=True), again=[card("C6USDT")]) == (False, True)
+    assert post("$C7 short", card("C7USDT", entry="1", stop="0.9", new=True)) == (True, True)         # a stop on the wrong side
+
+
 @pytest.mark.parametrize("text, share", [
     ("0.62$ stoplu $dot longladım. Bakiyemin 20’de 1’i ile işlem açtım.\n\nhttps://x.com/a", 0.05),
     ("$link long $8 stop. Bakiyenin 8’de 1’i ile açtım. 9.6$ tp1.", 0.125),
@@ -366,7 +413,7 @@ def test_a_position_whose_stop_was_reached_is_no_longer_offered(bx, monkeypatch)
 
 def test_the_strong_models_read_first_and_others_look_again(bx):
     auto(bx, card("ZECUSDT", entry="100", new=True))
-    assert bx.asked[-1][0] == ct.config.STRONG_MODELS[0]
+    assert bx.asked[0][0] == ct.config.STRONG_MODELS[0]
     auto(bx, card("NOSUCHUSDT", entry="100", new=True))
     assert bx.asked[-2][0] == ct.config.STRONG_MODELS[0] and ct.config.STRONG_MODELS[0] not in bx.asked[-1]
 
