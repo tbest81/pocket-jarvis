@@ -19,6 +19,8 @@ install)
   find "$APP.new" -name __pycache__ -prune -exec rm -rf {} +
   chown -R jarvis:jarvis "$APP.new"
   $PY -m pip install -q pytest >/dev/null 2>&1 || true
+  # the packages the code needs (pinned in requirements.txt), so a new one such as telethon is never missing
+  $PY -m pip install -q -r "$APP.new/requirements.txt" >/dev/null 2>&1 || echo "--- WARNING: could not install requirements.txt"
   echo "--- google-genai on this server: $($PY -m pip show google-genai 2>/dev/null | grep -i ^version)"
   echo "--- node for the WhatsApp bridge test: $(sudo -u jarvis sh -c 'command -v node' || echo MISSING)"
   echo "--- offline tests:"

@@ -41,7 +41,7 @@ def _timed(fn):
     return wrapper
 
 ORDER = ["reminders", "school", "weather", "market", "bingx", "news", "web", "mail", "pc", "voice", "docs", "quiz",
-         "usage", "health", "briefing"]
+         "copytrade", "telegram_watch", "usage", "health", "briefing"]
 
 skills = []
 TOOLS, RULES, COMMANDS, CLAIMS, LIVE, ROUTES, STATUS = [], [], [], [], [], {}, {}

@@ -32,7 +32,8 @@ A skill is a plain module that may define:
 
 Mail sending is a command, not a tool: `draft_mail` only stores a draft; "send"/"gönder" from him sends it.
 
-Skills: reminders, school, weather, market, bingx, news, web, mail, pc, voice, docs, quiz, usage, health, briefing.
+Skills: reminders, school, weather, market, bingx, news, web, mail, pc, voice, docs, quiz, copytrade,
+telegram_watch, usage, health, briefing.
 
 ### One question, step by step
 
@@ -48,8 +49,8 @@ Skills: reminders, school, weather, market, bingx, news, web, mail, pc, voice, d
 ### Background jobs
 
 market (prices every 1 s, alerts every 5 s), bingx (positions every 2 s; a close counts only after 3 missing
-snapshots), reminders, school countdowns, mail alerts, usage warnings, health (every 5 min), briefing (morning
-brief and nightly learning). Messages that cannot be delivered because WhatsApp is down are retried.
+snapshots), reminders, school countdowns, mail alerts, usage warnings, copytrade (virtual trades, every
+20 s), telegram_watch (chosen groups, at once), health (every 5 min), briefing (morning brief and nightly learning). Messages that cannot be delivered because WhatsApp is down are retried.
 
 ## WhatsApp bridge (`bridge/`)
 
@@ -82,6 +83,7 @@ and are always reached through it (`audio.stream`, `server_link.tunnel`); a test
 |---|---|
 | server `jarvis-data/.env` | Gemini key, owner name, city, time zone, bill reminder |
 | server `secrets/` | BingX (read-only), ElevenLabs, Tavily keys, the PC token |
+| server `secrets/telegram.json` | Telegram login and the chosen groups, made by `telegram_login.py` |
 | server `wa/config.env` | owner and bot numbers |
 | laptop `jarvis-data/laptop.env` | server address, Spotify / YouTube / Google client ids |
 

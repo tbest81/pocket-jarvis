@@ -1,0 +1,220 @@
+"""Reads trade posts in the Telegram groups or channels he chose and hands them to copytrade.auto().
+
+Uses a Telegram login made with telegram_login.py (secrets/telegram.json). It only ever reads: nothing here sends,
+joins, deletes or marks anything as read. Telegram announces a new message at once; besides that, every POLL seconds
+the new messages of each chosen chat are fetched, so nothing is lost when an announcement is missed or the server was
+down. In a group with topics only the chosen topics are read. In a group only the admins' posts count, otherwise any member
+could post a fake card. Without the login file, or without the telethon package, this skill does nothing."""
+import asyncio
+import json
+import re
+import threading
+import time
+
+from .. import config, llm, storage
+from ..log import log
+
+STATE = "telegram_watch.json"           # {chat id: last message id handled}
+KEY_FILE = config.secret_path("telegram.json")
+POLL = 5
+SETTLE = 3                              # an album arrives as several messages: wait until it is complete
+FRESH = 20 * 60                         # after a longer outage an old post would get today's price: skip it
+TRIES = 5                               # a post that cannot be read (model busy, BingX down) is tried again
+MAX_IMAGE = 8 * 1024 * 1024
+WORTH = re.compile(r"\$[A-Za-z]{2,}|\b(?:short|long)\w*|\bkapat|\bkapan|\bkar(?:la)? al|\bekle(?:di|me)|"
+                   r"\bstop\b|\b(?:pozisyon|[iİıI][sş]lem)", re.I)
+_info = {"state": "kurulu değil", "seen": 0.0, "told": False}
+_tries = {}
+
+
+def _login():
+    try:
+        with open(KEY_FILE, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if d.get("session") and d.get("chats") else None
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def status_line():
+    ago = time.time() - _info["seen"] if _info["seen"] else None
+    if ago is None:
+        return "Telegram: " + _info["state"]
+    # an age instead of a clock time: he travels, and the server's time zone need not be his
+    text = "%d sn" % ago if ago < 120 else "%d dk" % (ago // 60) if ago < 7200 else "%d saat" % (ago // 3600)
+    return "Telegram: %s, son kontrol %s önce" % (_info["state"], text)
+
+
+def _posts(messages):
+    """Messages (any order) -> posts: an album is one post. Oldest first."""
+    groups = {}
+    for m in sorted(messages, key=lambda x: x.id):
+        groups.setdefault(m.grouped_id or -m.id, []).append(m)
+    return list(groups.values())
+
+
+def _topic(m):
+    """The forum topic a message was written in; 1 is the "General" topic, whose messages carry no mark."""
+    h = m.reply_to
+    if h is None or not getattr(h, "forum_topic", False):
+        return 1
+    return getattr(h, "reply_to_top_id", None) or h.reply_to_msg_id
+
+
+def _is_image(m):
+    if m.photo:
+        return True
+    f = m.file
+    return bool(m.document and f and (f.mime_type or "") in ("image/png", "image/jpeg", "image/webp")
+                and (f.size or 0) <= MAX_IMAGE)
+
+
+async def _admins(client, entity):
+    from telethon.tl.types import ChannelParticipantsAdmins
+    try:
+        return {u.id for u in await client.get_participants(entity, filter=ChannelParticipantsAdmins())}
+    except Exception as e:                                    # some groups hide the list; anonymous admins still count
+        log("telegram", "no admin list:", repr(e)[:150])
+        return set()
+
+
+def _by_admin(m, admins):
+    """admins None = a channel: every post is the owner's. Anonymous admins post as the group itself."""
+    return admins is None or m.sender_id in admins or m.sender_id == m.chat_id
+
+
+async def _handle(client, chat, post, notify):
+    """Read one post. True when it is finished with, False to try it again later."""
+    first = post[0]
+    text = "\n".join(m.message for m in post if m.message)
+    images = [m for m in post if _is_image(m)]
+    if not images and not WORTH.search(text):
+        return True
+    if time.time() - first.date.timestamp() > FRESH:
+        log("telegram", "old post skipped", first.id)
+        return True
+    parts = []
+    for m in images[:10]:
+        data = await client.download_media(m, file=bytes)
+        if data:
+            mime = "image/jpeg" if m.photo else m.file.mime_type
+            parts.append(llm.types.Part.from_bytes(data=data, mime_type=mime))
+    if first.is_reply:                                        # "kapattım" under his own card names no coin
+        parent = await first.get_reply_message()
+        if getattr(parent, "message", None):
+            text += "\n(This is a reply to an earlier post: %s)" % parent.message[:500]
+    sender = " ".join(str(x) for x in (first.post_author, getattr(first.sender, "username", ""),
+                                       getattr(first.sender, "first_name", ""), chat["title"]) if x)
+    from . import copytrade
+    try:
+        n = await asyncio.to_thread(copytrade.auto, parts, text, sender, notify)
+        log("telegram", "post %d read, %d trades" % (first.id, n))
+        return True
+    except llm.LLMBadRequest:
+        return True
+    except Exception as e:
+        key = (chat["id"], first.id)
+        _tries[key] = _tries.get(key, 0) + 1
+        log("telegram", "post %d not read (try %d):" % (first.id, _tries[key]), repr(e)[:150])
+        if _tries[key] < TRIES:
+            return False
+        _tries.pop(key)
+        notify("⚠️ Telegram'daki bir gönderiyi okuyamadım (%s). İşlemse ekran görüntüsünü 'trade' yazıp bana at."
+               % chat["title"])
+        return True
+
+
+async def _check(client, chat, entity, admins, notify):
+    """Handle the new messages of one chat. True when an album is still arriving."""
+    key = str(chat["id"])
+    last = storage.load(STATE, {}).get(key)
+    if last is None:                                          # first time: start from now, not from the history
+        newest = await client.get_messages(entity, limit=1)
+        _remember(key, newest[0].id if newest else 0)
+        return False
+    new = [m async for m in client.iter_messages(entity, min_id=last, limit=200)]
+    for post in _posts(new):
+        if post[0].grouped_id and time.time() - post[-1].date.timestamp() < SETTLE:
+            return True                                       # maybe more pictures are coming: look again soon
+        wanted = not chat.get("topics") or _topic(post[0]) in chat["topics"]
+        if wanted and _by_admin(post[0], admins) and not await _handle(client, chat, post, notify):
+            return False                                      # keep the order: the rest waits for this one
+        _remember(key, post[-1].id)
+    return False
+
+
+def _remember(key, message_id):
+    with storage.lock(STATE):
+        st = storage.load(STATE, {})
+        st[key] = max(message_id, st.get(key, 0))
+        storage.save(STATE, st)
+
+
+async def _session(login, notify):
+    from telethon import TelegramClient, events
+    from telethon.sessions import StringSession
+    client = TelegramClient(StringSession(login["session"]), int(login["api_id"]), login["api_hash"],
+                            device_model="Jarvis")
+    await client.connect()
+    try:
+        if not await client.is_user_authorized():
+            _info["state"] = "oturum kapanmış, yeniden giriş gerekiyor"
+            if not _info["told"]:
+                _info["told"] = True
+                notify("⚠️ Telegram oturumu kapanmış, grubu okuyamıyorum. telegram_login.py ile yeniden giriş lazım.")
+            return
+        _info["told"] = False
+        found = {d.id: d async for d in client.iter_dialogs()}     # also fills the client's address book
+        watched = []
+        for chat in login["chats"]:
+            d = found.get(chat["id"])
+            if d is None:
+                log("telegram", "no longer a member of", chat["title"])
+                continue
+            watched.append((chat, d.entity, not d.is_group))
+        if not watched:
+            _info["state"] = "seçilen gruplar bulunamadı"
+            return
+        news = asyncio.Event()
+
+        async def announced(event):
+            news.set()
+        client.add_event_handler(announced, events.NewMessage(chats=[c["id"] for c, _, _ in watched]))
+        admins, admins_t = {}, 0.0
+        while True:
+            if time.time() - admins_t > 3600:
+                for chat, entity, channel in watched:
+                    admins[chat["id"]] = None if channel else await _admins(client, entity)
+                admins_t = time.time()
+            news.clear()
+            arriving = [await _check(client, chat, entity, admins[chat["id"]], notify) for chat, entity, _ in watched]
+            blind = [c["title"] for c, _, _ in watched if admins[c["id"]] == set()]
+            _info.update(state="%d kaynak okunuyor" % len(watched) + (
+                " (yönetici listesi alınamadı: %s)" % ", ".join(blind) if blind else ""), seen=time.time())
+            try:
+                await asyncio.wait_for(news.wait(), 1 if any(arriving) else POLL)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        await client.disconnect()
+
+
+def _loop(ctx):
+    time.sleep(20)
+    while True:
+        login = _login()
+        wait = 300
+        if login:
+            try:
+                asyncio.run(_session(login, ctx.notify))
+            except ImportError:
+                _info["state"] = "telethon paketi yüklü değil"
+            except Exception as e:                            # network, flood limit ...: a fresh connection later
+                _info["state"] = "bağlantı sorunu, tekrar deniyorum"
+                log("telegram", "stopped:", repr(e)[:200])
+                wait = max(60, int(getattr(e, "seconds", 0) or 0) + 5)
+        time.sleep(wait)
+
+
+def start(ctx):
+    threading.Thread(target=_loop, args=(ctx,), daemon=True, name="telegram").start()

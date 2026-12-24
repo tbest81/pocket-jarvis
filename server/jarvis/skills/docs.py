@@ -75,6 +75,9 @@ def _route_doc(req):
             reply = handler(caption, m)
             if reply:
                 return {"reply": reply}
+    from . import copytrade
+    if mime in copytrade.IMAGES and copytrade.CAPTION.search(caption):   # "trade" as a photo's caption
+        return {"reply": copytrade._cmd_photo(caption, None)}
     task = caption or "Summarize this document in a clear structure and list the key concepts I should know."
     return {"reply": brain.ask("(document: %s) %s" % (name, task))}
 

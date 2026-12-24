@@ -19,6 +19,7 @@ Gemini tier). It is published to show how it works, not as a ready-to-install ap
 | **Markets** | Live crypto prices from BingX every second, stocks, FX and indices; price alerts on WhatsApp; read-only BingX account with open positions and a message when one opens (with its stop loss, or a warning if there is none) or closes |
 | **Daily life** | Reminders and tasks, exam and appointment countdowns, weather, news, web search, Gmail (read, plus drafts I approve before they are sent; bank cash-withdrawal mails forwarded at once, day or night), Calendar, a morning briefing |
 | **Studying** | "quiz me on <topic>": multiple-choice questions from the slides I sent (or the topic), one at a time on WhatsApp, graded in code, results kept; "review my mistakes" quizzes me again on what I got wrong |
+| **Virtual copy trading** | forward a screenshot of a trade post with the caption "trade": Jarvis reads it, sizes it, and after my "kaydet" follows it on paper, with a stop and the way the trader holds it; no order is ever placed. It can also read chosen Telegram groups by itself (`telegram_login.py`) |
 | **Memory** | Remembers facts I tell it; once a night it reads the day's chats and suggests what to remember |
 | **Looks after itself** | Tracks every quota (Gemini, voice credits, web searches, Gmail permission), checks its own health every 5 minutes and tells me when something breaks — and when it is fixed |
 
