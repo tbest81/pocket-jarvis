@@ -257,8 +257,8 @@ class LogCard(Card):
     PAD = 14          # bottom padding
     GAP = 6           # space between messages
 
-    def __init__(self, w, h, n=60):
-        super().__init__("Recent", w, h)
+    def __init__(self, w, h, n=60, title="Recent"):
+        super().__init__(title, w, h)
         self.items = deque(maxlen=n)
         self.scroll = 0.0         # pixels scrolled up from the bottom
 
@@ -469,6 +469,7 @@ class HUD(QWidget):
         self.card_bingx = BingXCard(10, self.ROW_H)
         self.card_exam = ExamCard(10, self.ROW_H)
         self.log = LogCard(10, self.ROW_H)
+        self.notices = LogCard(10, 10, n=50, title="Notifications")   # WhatsApp alerts, under the JARVIS title
         self.card_tasks = TaskCard(10, self.ROW_H)      # top row, above BingX
         self.card_market = MarketCard(10, self.ROW_H)   # top row, above Log
         self.bar = TextBar(self)
@@ -569,6 +570,17 @@ class HUD(QWidget):
                 w.show()
             self.card_bingx.move(self.MARGIN, int(tall_y))
             self.card_market.move(int(self.MARGIN + 2 * (col_w + self.GAP)), int(tall_y))
+
+            # notifications: a small scrolling box under the JARVIS title, never reaching the BingX card
+            top = 62
+            h = int(min(150, tall_y - self.GAP - top))
+            if h >= 80:
+                self.notices.setParent(self)
+                self.notices.setFixedSize(int(min(460, col_w)), h)
+                self.notices.move(self.MARGIN, top)
+                self.notices.show()
+            else:
+                self.notices.hide()
         else:
             size = int(BASE)
             self.resize(size, size)
@@ -577,7 +589,7 @@ class HUD(QWidget):
                 self.move(int(mx), int(my))
             else:
                 self.move(sg.right() - size - 16, sg.bottom() - size - 16)
-            for w in (self.card_bingx, self.card_exam, self.log, self.card_tasks, self.card_market):
+            for w in (self.card_bingx, self.card_exam, self.log, self.card_tasks, self.card_market, self.notices):
                 w.hide()
         if was_visible:
             self.show()  # re-apply the new window flags on Windows

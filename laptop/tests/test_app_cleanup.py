@@ -261,11 +261,11 @@ def test_whatsapp_alerts_pop_up_on_the_laptop(monkeypatch):
     shown, logged, rang = [], [], []
     monkeypatch.setattr(notices, "chime", lambda urgent=False: rang.append(urgent))
     bubble = type("B", (), {"show_text": lambda self, t, secs: shown.append(secs)})()
-    hud = type("H", (), {"log": type("L", (), {"push": lambda self, t: logged.append(t)})()})()
+    hud = type("H", (), {"notices": type("L", (), {"push": lambda self, t: logged.append(t)})()})()
     notices.popup(bubble, hud, "\U0001F6A8 stop loss hit")
     notices.popup(bubble, hud, "New mail: Ali")
     assert shown == [15, 8] and rang == [True, False]          # urgent ones stay longer and ring differently
-    assert logged[0] == "\U0001F514 \U0001F6A8 stop loss hit"
+    assert logged == ["\U0001F6A8 stop loss hit", "New mail: Ali"]      # kept in the notifications box
     w = notices.chime_wave(True)
     assert len(w) == 3 * int(notices.RATE * 0.13) and abs(w).max() <= 0.23 and abs(w[0]) < 0.01   # soft, no click
 
