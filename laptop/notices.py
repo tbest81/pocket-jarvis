@@ -1,6 +1,7 @@
 """WhatsApp alerts on the laptop: the server sends each proactive WhatsApp message here too (pc_remote /notify).
 It slides in at the top of the screen in Jarvis's own red bubble, with a short chime, whether the HUD is open,
-behind other windows, minimised or shrunk to the small orb, and it is added to Recent."""
+behind other windows, minimised or shrunk to the small orb, and it is kept in the HUD's small notifications box
+under the JARVIS title (scroll it with the mouse wheel)."""
 import html
 import threading
 
@@ -56,4 +57,5 @@ def chime(urgent=False):
 def popup(bubble, hud, text):
     bubble.show_text(as_html(text), seconds(text))
     chime(text.startswith(URGENT))
-    hud.log.push("\U0001F514 " + " ".join(text.split())[:200])
+    box = getattr(hud, "notices", None) or hud.log
+    box.push(" ".join(text.split())[:300])
