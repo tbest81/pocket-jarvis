@@ -207,6 +207,7 @@ def test_hedge_mode_uses_the_position_side(ex):
 # ---------------------------------------------------------------- not traded
 @pytest.mark.parametrize("p,why", [
     (plan(misread=True), "kartı tam okuyamadım"),
+    (dict(plan(), doubt=True), "yönünden (long/short) emin olamadım"),
     (plan(stop=None), "stop yok"),
     (plan(entry=20.0, price=21.0), "uzaklaşmış"),
     (plan(sym="ETH-USDT", stop=3100, entry=3000, price=3000), None),
@@ -484,6 +485,14 @@ def test_an_exact_copy_passes_the_stop_limit_but_not_the_size_limit(ex):
     ex.pos[("INIT-USDT", "long")] = 1000
     said = run(dict(plan("ETH-USDT", stop=3600.0, entry=3000.0, kind="add", post="c"), exact=True))
     assert "katını geçerdi" in said[0] and len(ex.entries()) == 2
+
+
+def test_no_order_when_cross_was_not_really_set(ex, monkeypatch):
+    real = ex.call
+    monkeypatch.setattr(at, "_call", lambda m, path, p=None: {} if m == "POST" and path.endswith("marginType") else real(m, path, p))
+    with pytest.raises(at.BingXError, match="Cross ayarlanamadı"):
+        at._open(plan(), print)
+    assert ex.entries() == []
 
 
 # ---------------------------------------------------------------- an entry whose job died on the way

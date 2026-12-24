@@ -337,6 +337,8 @@ def _read(parts, text, hint="", models=None, known=""):
     resp = llm.call([*parts, prompt], models=models or config.STRONG_MODELS[:2] + config.FAST_MODELS[:1], deadline_s=60,
                     extra_config={"response_mime_type": "application/json"})
     items = _items(llm.text_of(resp), hint)
+    for it in items:
+        it["model"] = str(getattr(resp, "model_version", None) or "")
     opened = [it for it in items if not it["closed"]]
     if len(opened) == 1:
         opened[0]["share"] = _share(text)
@@ -407,7 +409,7 @@ def _plan(it, sym, price, st, kind, post=""):
     stop, _ = _stop(it, price)
     p = {"kind": kind, "symbol": sym, "side": it["side"], "lev": lev, "stop": stop, "target": it.get("target"),
          "their_entry": it.get("their_entry"), "price": price, "trader": it["trader"],
-         "misread": bool(it.get("misread")), "post": post, "weight": 0.0, "total": False, "cap": 0.0}
+         "misread": bool(it.get("misread")), "doubt": bool(it.get("doubt")), "post": post, "weight": 0.0, "total": False, "cap": 0.0}
     if stop:
         p.update({k: v for k, v in _weight(it, price, stop, lev, st).items() if k != "how"})
     return p
@@ -590,6 +592,45 @@ def _confirm_cuts(items, parts, text):
                 it["size"] = None
 
 
+def _side_signs(it, text):
+    """What else on the post tells long from short, each True (fits the side that was read) or False: the only word used
+    in the text, the sign of the profit against entry and price, and the side of the price the stop is on."""
+    short, signs = it["side"] == "short", []
+    said = [bool(re.search(r"\b" + w, text or "", re.I)) for w in ("short", "long")]
+    if said[0] != said[1]:
+        signs.append(said[0] == short)
+    entry, price, pnl = it.get("their_entry"), it.get("seen"), _signed(it.get("pnl"))
+    if entry and price and pnl and abs(price / entry - 1) > 0.002:      # nearer than that the mark price decides the sign
+        signs.append(((price < entry) == short) == (pnl > 0))
+    stop, ref = _their_stop(it), price or entry
+    if stop and ref:
+        signs.append((stop > ref) == short)
+    return signs
+
+
+def _confirm_sides(items, parts, text):
+    """Long read as short would be the worst mistake of all (25 Dec; none in 317 old readings). A trade is opened only
+    when everything else on the post agrees with its side; when nothing does, or something does not, other models read
+    the post again and must see the same side. If they do not, or cannot be asked, it["doubt"] keeps the order back."""
+    todo = []
+    for it in (it for it in items if _resolve(it["name"])):
+        signs = _side_signs(it, text)
+        if not it["closed"] and not it.get("part") and not (signs and all(signs)):
+            todo.append(it)
+    if not todo:
+        return
+    try:
+        others = [m for m in dict.fromkeys(config.STRONG_MODELS + config.FAST_MODELS)
+                  if not any(it.get("model") and it["model"].startswith(m) for it in todo)]        # never the same one twice
+        again = _read(parts, text, models=others)
+    except Exception as e:
+        log("copytrade", "side not confirmed:", repr(e)[:120])
+        again = []
+    for it in todo:
+        sides = {a["side"] for a in again if _names(a["name"]) == _names(it["name"]) and not a["closed"]}
+        it["doubt"] = sides != {it["side"]}
+
+
 def _expire():
     """Positions whose stop was reached are over, also when nobody writes it: a stale one once gave a new HYPE long to
     the wrong trader (24 Dec, July's was still on the list). Failing here never holds a post up."""
@@ -634,6 +675,7 @@ def auto(parts, text, sender, notify, late=False):
     if not items:
         return 0
     _confirm_cuts(items, parts, text)
+    _confirm_sides([it for it in items if it["trader"] in _load()["follow"]], parts, text)
     actions = []
     msgs = _handle(items, _prices(), _equity(), auto_post=True, actions=actions, post=(sender + "|" + text)[:300])
     for m in msgs:
