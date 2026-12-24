@@ -49,8 +49,8 @@ telegram_watch, usage, health, briefing.
 ### Background jobs
 
 market (prices every 1 s, alerts every 5 s), bingx (positions every 2 s; a close counts only after 3 missing
-snapshots), reminders, school countdowns, mail alerts, usage warnings, copytrade (virtual trades, every
-20 s), telegram_watch (chosen groups, at once), health (every 5 min), briefing (morning brief and nightly learning). Messages that cannot be delivered because WhatsApp is down are retried.
+snapshots), reminders, school countdowns, mail alerts, usage warnings, telegram_watch (chosen groups, at
+once; each new trade becomes a copytrade instruction sized from his BingX balance), health (every 5 min), briefing (morning brief and nightly learning). Messages that cannot be delivered because WhatsApp is down are retried.
 
 ## WhatsApp bridge (`bridge/`)
 

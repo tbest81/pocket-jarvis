@@ -23,8 +23,15 @@ def run(snaps):
     return sent
 
 
+_REAL = bingx._snapshot, bingx._income, bingx._balance
+
+
 def setup_function():
     bingx.storage.save(bingx.STATE, {})
+
+
+def teardown_function():
+    bingx._snapshot, bingx._income, bingx._balance = _REAL       # never leak the fakes into other test files
 
 
 def test_one_empty_glitch_is_ignored():

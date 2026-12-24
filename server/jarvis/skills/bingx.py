@@ -543,5 +543,5 @@ RULE = ("BINGX: the key is read-only; you can report and analyse, never trade. F
         "(set_price_alert) at a level he picks instead.")
 # 19 Dec: the model told him "you opened it with a stop loss at 45,000, as we discussed" while the position had none
 CLAIMS = [claim(r"stop[- ]?loss|take[- ]?profit|SL|TP|positions?|longs?|shorts?|liquidation|margin|leverage|entry",
-                {"bingx_trade_status", "virtual_trades"})]
+                {"bingx_trade_status", "copy_trades"})]
 LIVE = live(r"\b(?:balance|positions?|my trades?|pnl|profit|bakiye|pozisyon\w*|equity)\b")
