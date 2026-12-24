@@ -130,7 +130,7 @@ def voice_loop():
                 audio = (audio * min(8.0, 0.9 / peak)).astype("float32")
             STATE["ui"] = "thinking"
             STATE["level"] = 0.0
-            if min_words > 1 and peak < 0.045:
+            if min_words > 1 and peak < 0.08:     # a video in the background peaks ~0.03-0.07, his voice 0.13+
                 log("follow-up capture too quiet (%.3f), ignored" % peak)
                 STATE["ui"] = "idle"
                 continue
