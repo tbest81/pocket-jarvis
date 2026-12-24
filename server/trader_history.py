@@ -697,6 +697,9 @@ def report(balance=200.0, now=None):
         usable = sorted(p["t"] for p in mine if "first" in p and not p["late"])
         mid = usable[len(usable) // 2] if usable else now
         rows = [("eski ayar: %10 teminat x 200X, stop %1,5", dict(bank=None, risk=0, far=None, old=True))]
+        flat = [dict(p, events=[(t, k, None if k in ("open", "add", "again") else v) for t, k, v in p["events"]]) for p in mine]
+        rows.append(("her işlem %%%.0f (likidasyon %gx)" % (100 / (ct.LIQ - 1), ct.LIQ),
+                     dict(bank=ct.LIQ - 1, risk=0, far=1.0, typical=1, ps=flat)))
         if bank and who in ct.TYPICAL:
             rows.append(("birebir onların oranı", dict(bank=bank, risk=0, far=1.0, typical=ct.TYPICAL[who])))
         for risk in (0.02, 0.05, 0.10):
@@ -705,7 +708,9 @@ def report(balance=200.0, now=None):
                     rows.append(("%s, işlem başı %%%g, stop yoksa %s" % (
                         "onların oranı" if b else "hep aynı boyut", risk * 100, "%%%g" % (far * 100) if far else "stopsuz"),
                         dict(bank=b, risk=risk, far=far)))
+        whole = mine
         for name, kw in rows:
+            mine = kw.pop("ps", whole)
             r = simulate(mine, data, funds, now, balance, least=least, **kw)
             if not r:
                 continue
