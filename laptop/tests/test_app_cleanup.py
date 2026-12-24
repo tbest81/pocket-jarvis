@@ -6,11 +6,9 @@ import sys
 import time
 import types
 
-import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.dirname(HERE)
-OLD = os.environ.get("OLD_JARVIS_APP")
 
 
 class _Meta(type):
@@ -65,29 +63,11 @@ def load(path, name):
     return mod
 
 
-SAMPLES = ["Hello there", "**Bold** answer, sir, with text.", "Price is $45,000!", "Done, sir.", "ok?", "",
-           "prize of aeternium ATH", "what's the price of eterium", "bitcoin price", "play the reminder please",
-           "the weather today", "close the document", "clear that doc please", "yes", "evet", "no thanks",
-           "pause", "next song", "Jarvis, what time", "jervis play music"]
-
-
 def test_app_loads_without_dead_code():
     m = load(os.path.join(APP, "jarvis_app.py"), "app_new")
     for dead in ("beep", "_voice_cfg", "HOTWORDS", "PROMPT", "HOT_OK", "EXTRA_OK", "CURRENT_LANG", "difflib"):
         assert not hasattr(m, dead), dead
     assert "jarvis_orb" not in open(os.path.join(APP, "jarvis_app.py"), encoding="utf-8").read()
-
-
-@pytest.mark.skipif(not OLD, reason="set OLD_JARVIS_APP to compare")
-def test_text_helpers_unchanged():
-    new = load(os.path.join(APP, "jarvis_app.py"), "app_new2")
-    old = load(OLD, "app_old")
-    for s in SAMPLES:
-        assert new._speakable(s) == old._speakable(s), s
-        assert new._fix_misheard(s) == old._fix_misheard(s), s
-        for rx in ("CLOSE_DOC_RE", "YES_NO_RE", "SHORT_CMD_RE", "WAKE_RE", "NONSPEECH"):
-            assert bool(getattr(new, rx).search(s)) == bool(getattr(old, rx).search(s)), (rx, s)
-        assert new._tts_chunks(s) == old._tts_chunks(s), s
 
 
 def test_server_address_comes_from_laptop_env(tmp_path, monkeypatch):

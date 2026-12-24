@@ -32,7 +32,7 @@ flowchart LR
     bridge <--> api[Jarvis API<br/>127.0.0.1:8765]
     api --> brain[Brain<br/>prompt + honesty checks]
     brain <--> llm[Gemini models<br/>raced]
-    brain --> skills[15 skills / 35 tools<br/>market, BingX, mail, reminders, PC ...]
+    brain --> skills[17 skills / 35 tools<br/>market, BingX, mail, reminders, PC ...]
     skills -- reverse tunnel --> laptop
 ```
 
@@ -51,7 +51,7 @@ More detail in [docs/architecture.md](docs/architecture.md). The parts I find mo
 
 ## Tests
 
-About 135 offline tests, run on every push by GitHub Actions (badge above). They use a fake Gemini, fake voices and
+About 230 offline tests, run on every push by GitHub Actions (badge above). They use a fake Gemini, fake voices and
 a fake WhatsApp, so they need no keys and touch no real data:
 
 - the brain: tool loop, racing, busy and slow models, honesty checks, commands
@@ -60,6 +60,8 @@ a fake WhatsApp, so they need no keys and touch no real data:
 - **the real WhatsApp bridge code**, driven end to end against the real API (who may talk to Jarvis, voice notes,
   PDFs, messages queued while offline)
 - the laptop's command parser (English, Turkish, misheard speech)
+- virtual copy trading and the Telegram reader (sizes, stops, fees, funding, fake cards, albums, topics)
+- the research backtests in `tools/` (hand-made candles, so every fill and fee can be checked by hand)
 
 Each important check was verified by deliberately breaking the code and confirming the test fails.
 `server/tests/selftest.py` is a separate live test against the running server.
@@ -70,6 +72,7 @@ Each important check was verified by deliberately breaking the code and confirmi
 server/     the brain: API, Gemini, skills, tests        (Python, runs on the Linux server)
 bridge/     WhatsApp bridge + its end-to-end test         (Node, runs on the server)
 laptop/     Windows app: wake word, HUD, local commands   (Python + Qt)
+tools/      research only: pump-short and funding backtests on BingX data (no orders)
 examples/   settings templates (no real values)
 docs/       architecture notes
 deploy.sh   install / switch / rollback on the server

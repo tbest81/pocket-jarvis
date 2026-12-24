@@ -1,29 +1,71 @@
-"""Laptop commands: the cleaned-up local_commands.py must understand exactly what the old one did (except that
-"wake up" no longer opens the removed Slack), greet the same way, and stay silent for WhatsApp commands."""
+"""Laptop commands: local_commands.py must keep understanding every phrase below the same way, greet the same way,
+and stay silent for WhatsApp commands."""
 import importlib.util
 import os
 import sys
-import tempfile
-
-import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NEW = os.path.join(HERE, "..", "local_commands.py")
-OLD = os.environ.get("OLD_LOCAL_COMMANDS")          # the version before the cleanup, for the comparison test
-
-PHRASES = [
-    "pause", "stop the music", "resume", "continue", "play music", "next", "skip the song", "previous", "last song",
-    "volume 40", "set volume to 75 percent", "volume 30%", "louder", "turn it down", "volume up",
-    "play get lucky on spotify", "spotify play blinding lights", "play uzi dene", "put on lose yourself",
-    "play despacito on youtube", "youtube play lo-fi beats", "open youtube music video", "search youtube for cats",
-    "open tradingview", "open bingx", "open calculator", "open gmail", "open some unknown song",
-    "OpenMertcan Bahar", "playUzi", "peace", "paws", "presume", "next one", "pase", "skipp",
-    "durdur", "müziği durdur", "devam et", "sonraki şarkı", "geç", "önceki", "sesi aç", "sesi kıs",
-    "sesi 40 yap", "sesi düşür", "ses yüzde 20", "anarchy high çal", "uzi'yi çalar mısın", "çal: blok3 sokak",
-    "youtube aç", "tradingview'i aç", "what's the weather", "remind me to study", "hello jarvis",
-    "wake up jarvis",
-]
-FIXED = {"OpenMertcan Bahar"}      # speech recognition glued a capitalised verb to the name
+# what every phrase does: frozen from the version checked against the pre-cleanup app on 17 Dec (its old file
+# is gone now). A change here must be on purpose.
+EXPECTED = {
+    'pause': [('control', 'pause', None)],
+    'stop the music': [('control', 'pause', None)],
+    'resume': [('control', 'resume', None)],
+    'continue': [('control', 'resume', None)],
+    'play music': [('control', 'resume', None)],
+    'next': [('control', 'next', None)],
+    'skip the song': [('control', 'next', None)],
+    'previous': [('control', 'previous', None)],
+    'last song': [('control', 'previous', None)],
+    'volume 40': [('control', 'volume', 40)],
+    'set volume to 75 percent': [('control', 'volume', 75)],
+    'volume 30%': [('control', 'volume', 30)],
+    'louder': [('control', 'louder', None)],
+    'turn it down': [('control', 'quieter', None)],
+    'volume up': [('control', 'louder', None)],
+    'play get lucky on spotify': [('spotify', 'get lucky')],
+    'spotify play blinding lights': [('spotify', 'blinding lights')],
+    'play uzi dene': [('spotify', 'uzi dene')],
+    'put on lose yourself': [('spotify', 'lose yourself')],
+    'play despacito on youtube': [('youtube', 'despacito')],
+    'youtube play lo-fi beats': [('youtube', 'lo-fi beats')],
+    'open youtube music video': [('youtube', 'music video')],
+    'search youtube for cats': [('browser', 'https://www.youtube.com/results?search_query=cats')],
+    'open tradingview': [('open', 'tradingview')],
+    'open bingx': [('open', 'bingx')],
+    'open calculator': [('open', 'calculator')],
+    'open gmail': [('open', 'gmail')],
+    'open some unknown song': [('open', 'some unknown song')],
+    'OpenMertcan Bahar': [('open', 'Mertcan Bahar')],
+    'playUzi': [('spotify', 'Uzi')],
+    'peace': [('control', 'pause', None)],
+    'paws': [('control', 'pause', None)],
+    'presume': [('control', 'resume', None)],
+    'next one': [('control', 'next', None)],
+    'pase': [('control', 'pause', None)],
+    'skipp': [],
+    'durdur': [('control', 'pause', None)],
+    'müziği durdur': [('control', 'pause', None)],
+    'devam et': [('control', 'resume', None)],
+    'sonraki şarkı': [('control', 'next', None)],
+    'geç': [('control', 'next', None)],
+    'önceki': [('control', 'previous', None)],
+    'sesi aç': [('control', 'louder', None)],
+    'sesi kıs': [('control', 'quieter', None)],
+    'sesi 40 yap': [('control', 'volume', 40)],
+    'sesi düşür': [('control', 'quieter', None)],
+    'ses yüzde 20': [('control', 'volume', 20)],
+    'anarchy high çal': [('spotify', 'anarchy high')],
+    "uzi'yi çalar mısın": [('spotify', 'uzi')],
+    'çal: blok3 sokak': [('spotify', 'blok3 sokak')],
+    'youtube aç': [('open', 'youtube')],
+    "tradingview'i aç": [('open', 'tradingview')],
+    "what's the weather": [],
+    'remind me to study': [],
+    'hello jarvis': [],
+    'wake up jarvis': [('open', 'tradingview'), ('open', 'bingx')],
+}
 
 
 def load(path, name):
@@ -54,19 +96,10 @@ def test_new_file_has_no_layered_patches():
     assert src.index("def handle(") < src.index('if __name__ == "__main__":')   # usable when run directly
 
 
-@pytest.mark.skipif(not OLD, reason="set OLD_LOCAL_COMMANDS to the old file to compare")
-def test_same_understanding_as_before():
-    new, nc = load(NEW, "lc_new")
-    old, oc = load(OLD, "lc_old")
-    for p in PHRASES:
-        a, b = run(new, nc, p), run(old, oc, p)
-        if p in FIXED:                                # fixed on purpose: the old version did nothing here
-            assert b == (None, []) and a[1], p
-            continue
-        if p.startswith("wake up"):                  # only difference on purpose: Slack is gone
-            assert [c for c in b[1] if c != ("open", "slack")] == a[1], p
-            continue
-        assert a == b, p
+def test_every_phrase_is_understood_as_before():
+    m, c = load(NEW, "lc_all")
+    for phrase, calls in EXPECTED.items():
+        assert run(m, c, phrase)[1] == calls, phrase
 
 
 def test_examples():
