@@ -91,3 +91,15 @@ def test_pc_offline_is_said_plainly(laptop):
 
 def test_file_contents_never_go_into_the_log():
     assert pc._short({"name": "a.pdf", "b64": "x" * 5000}) == {"name": "a.pdf", "b64": "<5000 chars>"}
+
+
+def test_the_laptop_gets_alerts_without_whatsapp_stars(monkeypatch, tmp_path):
+    import json
+    from jarvis import config, notify
+    (tmp_path / "pc_token.txt").write_text("t")
+    monkeypatch.setattr(config, "SECRETS", str(tmp_path))
+    sent = []
+    monkeypatch.setattr(notify.urllib.request, "urlopen", lambda req, timeout: sent.append(json.loads(req.data)["text"]) or 1 / 0)
+    notify.to_pc("🏁 *INJ SHORT kapatıldı*\n💰 +3 USDT").join(5)
+    notify.to_pc("**Ders** 3*4=12 ve 5*2").join(5)
+    assert sent == ["🏁 INJ SHORT kapatıldı\n💰 +3 USDT", "Ders 3*4=12 ve 5*2"]

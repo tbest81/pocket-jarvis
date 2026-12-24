@@ -422,11 +422,38 @@ def _plan(it, sym, price, st, kind, post=""):
     return p
 
 
+def _card(it, sym, price, equity, st, head):
+    """The same trade when Jarvis places it: what is happening, without the steps for doing it by hand."""
+    lev = it.get("leverage") or DEFAULT_LEV
+    stop, stop_text = _stop(it, price)
+    lines = ["*%s*" % head]
+    if stop and equity:
+        size = equity * _weight(it, price, stop, lev, st)["weight"]
+        lines.append("💵 %.2f USDT · %gx Cross" % (size, lev))
+    else:
+        lines.append("💵 Bakiye %s · %gx Cross" % ("0 USDT" if equity == 0 else "okunamadı" if equity is None else "%.2f USDT" % equity, lev))
+    lines.append("📍 %sşimdi %s" % ("Giriş %s · " % bingx._p(it["their_entry"]) if it.get("their_entry") else "", bingx._p(price)))
+    if stop:
+        lines.append("🛡 Stop %s%s%s" % (bingx._p(stop), "" if _their_stop(it) else " (kendi yok, uzağa koydum)",
+                                         " · en fazla -%.2f USDT" % (size * abs(price - stop) / price) if equity else ""))
+    else:
+        lines.append(stop_text)
+    if it.get("target"):
+        lines.append("🎯 Hedef %s" % bingx._p(it["target"]))
+    if it.get("reason"):
+        lines.append("💬 " + it["reason"])
+    if it.get("misread"):
+        lines.append("⚠️ Kartı tam okuyamadım, Telegram'dan bak")
+    return "\n".join(lines + [autotrade.note()])
+
+
 def _instruction(it, sym, price, equity, st, head, auto_post=False):
     lev = it.get("leverage") or DEFAULT_LEV
     lines = [head]
     if it.get("misread"):
         lines.append("⚠️ Kartı tam okuyamadım: sayıları Telegram'dan bir kontrol et")
+    if sym and auto_post and autotrade.note():
+        return _card(it, sym, price, equity, st, head)
     if not sym:
         return "\n".join(lines + ["⚠️ BingX'te %s diye bir vadeli kontrat bulamadım" % it["name"]])
     name = _short(sym)
@@ -508,9 +535,10 @@ def _handle(items, prices, equity, auto_post, actions=None, post=""):
             old = (_closed_match(st, sym, it) if it["closed"] else _match(st, sym, it["side"], who)) if sym else None
             if it.get("part"):
                 if old or not auto_post:
-                    out.append("✂️ %s %s %s pozisyonunun %%%g'ini kapattı%s. Sende de aynı oranda kapat." % (
+                    out.append("✂️ %s %s %s pozisyonunun %%%g'ini kapattı%s.%s" % (
                         who, name, it["side"].upper(), round(it["part"] * 100, 1),
-                        (" (kart %s%%)" % it["pnl"]) if it.get("pnl") else ""))
+                        (" (kart %s%%)" % it["pnl"]) if it.get("pnl") else "",
+                        "" if auto_post and autotrade.note() else " Sende de aynı oranda kapat."))
                     if old and _same_cut(old, it["part"]):
                         out[-1] = "ℹ️ %s %s: az önceki küçültmenin tekrarı saydım, ikinci kez kapatmadım." % (who, name)
                     elif old:
@@ -527,7 +555,8 @@ def _handle(items, prices, equity, auto_post, actions=None, post=""):
                         if auto_post:
                             actions.append(("close", sym, it["side"], who))
                     pct = (" (kart %s%%)" % it["pnl"]) if it.get("pnl") else ""
-                    out.append("✅ %s %s %s işlemini kapattı%s. Sende açıksa kapat." % (who, name, it["side"].upper(), pct))
+                    out.append("✅ %s %s %s işlemini kapattı%s.%s" % (who, name, it["side"].upper(), pct, "" if
+                                                                                auto_post and autotrade.note() else " Sende açıksa kapat."))
                 continue
             if old:
                 change = _change(old, it, price)
@@ -549,8 +578,9 @@ def _handle(items, prices, equity, auto_post, actions=None, post=""):
                     if copied and price:
                         actions.append(("add", _plan(it, sym, price, st, "add", post)))
                 elif change:
-                    out.append("✂️ %s %s %s pozisyonunu %%%.0f küçültmüş (karttaki boyuttan). Sende de aynı oranda "
-                               "kapat." % (who, name, it["side"].upper(), change[1] * 100))
+                    out.append("✂️ %s %s %s pozisyonunu %%%.0f küçültmüş (karttaki boyuttan).%s" % (
+                        who, name, it["side"].upper(), change[1] * 100,
+                        "" if auto_post and autotrade.note() else " Sende de aynı oranda kapat."))
                     if auto_post:
                         actions.append(("reduce", sym, it["side"], change[1], who))
                     old["cut"] = [time.time(), change[1]]
@@ -834,25 +864,28 @@ def _cmd_status(text, m):
     from . import telegram_watch
     st = _load()
     eq = _equity()
-    out = ["*Kopya trade*" + ("" if config.TRADERS_SET else
+    out = ["🤖 *KOPYA TRADE*" + ("" if config.TRADERS_SET else
                               "\n⚠️ Trader adları ayarlı değil (JARVIS_TRADERS): kimseyi kopyalamıyorum"),
-           "Bakiyen: %s" % ("okunamadı" if eq is None else "%.2f USDT" % eq),
-           "Ayar: onların kaldıracı, Cross, " + _size_rule(st),
-           "Kasaları: " + (", ".join("%s %s USDT" % (k, "{:,.0f}".format(v).replace(",", "."))
+           "",
+           "💰 Bakiye: *%s*" % ("okunamadı" if eq is None else "%.2f USDT" % eq),
+           "🎯 Kopyalanan: *%s*%s" % (" ve ".join(st["follow"]), "" if len(st["follow"]) > 1 else " (diğerleri sadece haber)"),
+           "⚖️ Boyut: " + _size_rule(st),
+           "⚙️ Cross, onun kaldıracı",
+           None if st["liq"] else "🏦 Kasaları: " + (", ".join("%s %s USDT" % (k, "{:,.0f}".format(v).replace(",", "."))
                                      for k, v in sorted(st["bank"].items())) or "ayarlı değil (boyut yarım açılır)"),
-           "Kendim açtıklarım: %s · diğerini sadece haber veririm" % " ve ".join(st["follow"]) if len(st["follow"]) < 2
-           else "Kendim açtıklarım: " + " ve ".join(st["follow"]),
-           telegram_watch.status_line(), autotrade.status_line()]
+           "📡 " + telegram_watch.status_line(), autotrade.status_line()]
+    out = [line for line in out if line is not None]          # their account plays no part in the liquidation rule
     recent = st["signals"][-8:]
     if recent:
         out.append("")
         out.append("*Son işlemler*")
         for s in reversed(recent):
-            out.append("%s %s %s %s · giriş %s%s" % (
-                time.strftime("%d.%m %H:%M", time.localtime(s["t"])), s["trader"], _short(s["symbol"]),
+            out.append("%s %s %s %s %s · giriş %s%s" % (
+                "🟢" if s["open"] else "⚪", time.strftime("%d.%m %H:%M", time.localtime(s["t"])), s["trader"], _short(s["symbol"]),
                 s["side"].upper(), bingx._p(s["entry"]), "" if s["open"] else " · kapandı"))
     else:
-        out.append("Henüz işlem gelmedi. Yeni işlem atılınca kendim okuyup yazarım.")
+        out.append("")
+        out.append("👀 Pusudayım. %s işlem attığı an buradayım." % st["follow"][0])
     return "\n".join(out)
 
 

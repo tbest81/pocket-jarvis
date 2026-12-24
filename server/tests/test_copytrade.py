@@ -199,14 +199,16 @@ def test_his_own_size_rule_is_the_default(bx, monkeypatch):
     p = acts[0][1]
     assert p["weight"] == pytest.approx(1 / 9) and p["cap"] == pytest.approx(2 / 9) and p["exact"] and not p["total"]
     assert p["lev"] == 50 and "Pozisyon: 13.78 USDT" in bx.said[0] and "likidasyon 10x uzakta" in bx.said[0]
-    assert "her işlem bakiyenin %11'i (likidasyon 10x uzakta)" in brain.ask("trade durum", store=False)
+    status = brain.ask("trade durum", store=False)
+    assert "her işlem bakiyenin %11'i (likidasyon 10x uzakta)" in status and "Kasaları" not in status
     assert "%25'i" in brain.ask("trade liq 5", store=False) and ct._load()["liq"] == 5
     assert "3 ile 50" in brain.ask("trade liq 1", store=False)
     bx.reads = [card("UNIUSDT", entry="4.25", new=True)]
     ct.auto([], "UNI short, bakiyemin 20'de 1'i ile açtım", "alfa", bx.said.append)
     assert acts[1][1]["weight"] == pytest.approx(0.05) and acts[1][1]["exact"]                # what he says of one trade wins
     brain.ask("trade birebir", store=False)
-    assert ct._load()["liq"] is None and "birebir" in brain.ask("trade durum", store=False)
+    status = brain.ask("trade durum", store=False)
+    assert ct._load()["liq"] is None and "birebir" in status and "Kasaları: Alfa 2.000.000 USDT" in status
     brain.ask("trade liq 10x", store=False)
     brain.ask("trade pay 5", store=False)
     assert ct._load()["liq"] is None and not ct._load()["exact"]
@@ -392,7 +394,7 @@ def test_only_the_followed_trader_is_copied_the_other_is_reported(bx, monkeypatc
     assert acts[1] == ("close", "ZEC-USDT", "short", "Beta")
     assert "sadece Beta" in brain.ask("trade takip beta", store=False)
     auto(bx, card("UNIUSDT", entry="4.25", new=True), sender="trader_Beta")
-    assert acts[2][1]["trader"] == "Beta" and "Kendim açtıklarım: Beta" in brain.ask("trade durum", store=False)
+    assert acts[2][1]["trader"] == "Beta" and "Kopyalanan: *Beta*" in brain.ask("trade durum", store=False)
     assert "Alfa ve Beta" in brain.ask("trade takip ikisi", store=False) and ct._load()["follow"] == ["Alfa", "Beta"]
 
 
@@ -581,7 +583,7 @@ def test_typed_trade_needs_no_model(bx):
 def test_status_help_and_ordinary_words(bx):
     auto(bx, card(entry="0.24182", stop="0.31", leverage="10"))
     status = brain.ask("trade durum", store=False)
-    assert "Bakiyen: 124.00 USDT" in status and "birebir onların oranı" in status and "ayarlı değil" in status
+    assert "Bakiye: *124.00 USDT*" in status and "birebir onların oranı" in status and "ayarlı değil" in status
     assert "Alfa INIT SHORT · giriş 0.2418" in status and "Telegram:" in status
     assert "trade kasa alfa" in brain.ask("trade yardım", store=False)
     for word in ("ok", "tamam", "evet", "kaydet"):                        # no longer commands of this skill

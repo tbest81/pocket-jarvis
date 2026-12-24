@@ -158,8 +158,8 @@ def test_a_short_is_opened_with_their_leverage_cross_the_planned_weight_and_the_
     assert json.loads(o["stopLoss"]) == {"type": "STOP_MARKET", "stopPrice": 21.0, "workingType": "MARK_PRICE"}
     assert json.loads(o["takeProfit"])["stopPrice"] == 18.0
     assert ex.lev["short"] == 10 and ex.margin == "CROSSED"
-    assert said[0].startswith("🤖 Açıyorum: INJ SHORT · 10x Cross · 6.2 adet")
-    assert said[-1].startswith("✅ INJ SHORT açıldı (1/3. giriş)") and "stop 21 yerinde" in said[-1]
+    assert said == ["✅ *INJ SHORT açıldı*\n💵 124.00 USDT · 6.2 adet · 1. giriş\n🛡 Stop 21, BingX'te yerinde"]
+    assert "1. giriş" in said[-1]
     assert storage.load(at.STATE, {})["held"]["INJ-USDT|short"]["entries"] == 1
 
 
@@ -247,7 +247,7 @@ def test_off_places_nothing_and_dry_only_tests(ex):
     storage.save(at.STATE, {"mode": "dry"})
     said = run(plan(post="d"))
     assert ex.writes() == [] and any(pa.endswith("order/test") for _, pa, _ in ex.calls)
-    assert said[0].startswith("🧪 Deneme (emir açılmadı): INJ SHORT · 10x Cross · 6.2 adet")
+    assert said[0].startswith("🧪 *PROVA · INJ SHORT*\n10x Cross · 6.2 adet") and "kabul ederdi" in said[0]
 
 
 def test_without_a_trading_key_nothing_happens(ex, monkeypatch):
@@ -403,10 +403,10 @@ def test_a_partial_close_lowers_the_open_risk(ex):
 # ---------------------------------------------------------------- additions and closing
 def test_going_in_again_opens_anew_after_a_stop_and_adds_while_he_is_still_in(ex):
     run(plan())
-    assert "(2/3. giriş)" in run(plan(kind="again", entry=20.5, price=20.5, post="b"))[-1]
+    assert "2. giriş" in run(plan(kind="again", entry=20.5, price=20.5, post="b"))[-1]
     ex.pos[("INJ-USDT", "short")] = 0                            # stopped out; the traders open the coin once more
     said = run(plan(kind="again", entry=20.0, post="c"))
-    assert "(1/3. giriş)" in said[-1] and len(ex.entries()) == 3
+    assert "1. giriş" in said[-1] and len(ex.entries()) == 3
     assert "uzaklaşmış" in run(plan("ETH-USDT", kind="again", entry=3300, price=3000, stop=3600, post="d"))[0]
 
 
@@ -414,7 +414,7 @@ def test_additions_up_to_three_entries(ex):
     run(plan(post="a1"))
     for n in (2, 3):
         said = run(plan(kind="add", entry=19.0, post="a%d" % n))
-        assert "(%d/3. giriş)" % n in said[-1]
+        assert "%d. giriş" % n in said[-1]
     assert "3 giriş sınırı" in run(plan(kind="add", entry=18.5, post="a4"))[0]
     assert len(ex.entries()) == 3 and ex.lev["short"] == 10
 
@@ -430,7 +430,7 @@ def test_after_its_stop_was_hit_the_next_trade_in_that_coin_is_opened(ex):
     run(plan())
     ex.pos[("INJ-USDT", "short")] = 0                            # stopped out on BingX
     said = run(plan(post="new trade", entry=19.5))
-    assert len(ex.entries()) == 2 and "(1/3. giriş)" in said[-1]
+    assert len(ex.entries()) == 2 and "1. giriş" in said[-1]
 
 
 def test_a_network_failure_while_waiting_does_not_leave_the_order_behind(ex, monkeypatch):
@@ -451,7 +451,7 @@ def test_closing_when_they_close(ex):
     run(plan())
     said = []
     at._close("INJ-USDT", "short", said.append, "onlar kapattı")
-    assert ex.pos[("INJ-USDT", "short")] == 0 and said[-1] == "✅ INJ SHORT kapatıldı (onlar kapattı)."
+    assert ex.pos[("INJ-USDT", "short")] == 0 and said[-1] == "🏁 *INJ SHORT kapatıldı*\nOnlar kapattı"
     assert all(o["status"] != "NEW" for o in ex.orders.values())          # the left-over stop is cancelled
     assert storage.load(at.STATE, {})["held"] == {}
 
@@ -473,7 +473,8 @@ def test_a_telegram_post_hands_the_plan_over_and_says_so(ex, monkeypatch):
     monkeypatch.setattr(copytrade, "_prices", lambda: {"INJ-USDT": 20.0})
     said = []
     copytrade.auto([], "INJ short", "alfa", said.append)
-    assert said[0].endswith("🤖 Bunu ben açıyorum, sonucu yazacağım.")
+    assert said[0] == ("*🆕 Alfa: INJ SHORT*\n💵 13.78 USDT · 10x Cross\n📍 Giriş 20.0000 · şimdi 20.0000\n"
+                       "🛡 Stop 21.0000 · en fazla -0.69 USDT\n⚡ Giriyorum…")
     (name, (p, _)), = got
     assert name == "_open" and p["stop"] == 21.0 and p["lev"] == 10.0 and p["kind"] == "open"
 
@@ -545,6 +546,21 @@ def test_a_finished_entry_leaves_nothing_pending(ex):
     assert at._load()["pending"] == {} and at._load()["held"]
 
 
+def test_a_close_tells_what_it_brought(ex, monkeypatch):
+    run(plan())
+    row = ex.positions
+    monkeypatch.setattr(bingx, "_positions", lambda: [dict(p, unrealizedProfit="3.214") for p in row()])
+    said = []
+    at._reduce("INJ-USDT", "short", 0.5, said.append)
+    at._close("INJ-USDT", "short", said.append, "Alfa kapattı, ben de çıktım")
+    assert said[-1] == "🏁 *INJ SHORT kapatıldı*\n💰 yaklaşık +3.21 USDT\nAlfa kapattı, ben de çıktım"
+    ex.pos[("INJ-USDT", "short")] = 1
+    monkeypatch.setattr(bingx, "_positions", lambda: [dict(p, unrealizedProfit="-2") for p in row()])
+    assert at._upnl("INJ-USDT", "short", False) == -2 and at._upnl("INJ-USDT", "long", False) is None
+    monkeypatch.setattr(bingx, "_positions", lambda: 1 / 0)
+    assert at._upnl("INJ-USDT", "short", False) is None
+
+
 def test_one_traders_posts_do_not_touch_the_copy_of_the_other(ex, monkeypatch):
     got = []
     monkeypatch.setattr(at, "_spawn", lambda fn, sym, notify, *a: got.append(fn.__name__))
@@ -611,7 +627,7 @@ def test_a_partial_close_closes_the_same_share(ex):
     run(plan())                                                    # 6.2 INJ short
     said = []
     at._reduce("INJ-USDT", "short", 0.5, said.append)
-    assert ex.pos[("INJ-USDT", "short")] == 3.1 and said[-1].startswith("✂️ INJ SHORT: %50 kapatıldı (3.1 adet), kalan 3.1")
+    assert ex.pos[("INJ-USDT", "short")] == 3.1 and said[-1].startswith("✂️ *INJ SHORT · %50 kapatıldı*\n💵 3.1 adet kapandı, 3.1 adet devam")
     assert storage.load(at.STATE, {})["held"]["INJ-USDT|short"]["entries"] == 1     # still open, still followed
 
 
@@ -645,7 +661,7 @@ def test_a_partial_close_post_is_passed_on(ex, monkeypatch):
     said = []
     monkeypatch.setattr(copytrade, "_read", lambda *a, **k: items)
     copytrade.auto([], "yarısını kapattım", "alfa", said.append)
-    assert said == ["✂️ Alfa INJ SHORT pozisyonunun %50'ini kapattı (kart +100%). Sende de aynı oranda kapat."]
+    assert said == ["✂️ Alfa INJ SHORT pozisyonunun %50'ini kapattı (kart +100%)."]
     assert got == [("_reduce", ("INJ-USDT", "short", 0.5))]
     assert copytrade._load()["signals"][0]["open"]                  # still followed for the final close
 
