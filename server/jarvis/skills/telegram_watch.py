@@ -22,7 +22,7 @@ SETTLE = 3                              # an album arrives as several messages: 
 FRESH = 20 * 60                         # after a longer outage an old post would get today's price: skip it
 TRIES = 5                               # a post that cannot be read (model busy, BingX down) is tried again
 MAX_IMAGE = 8 * 1024 * 1024
-WORTH = re.compile(r"\$[A-Za-z]{2,}|\b(?:short|long)\w*|\bkapat|\bkapan|\bkar(?:la)? al|\bekle(?:di|me)|"
+WORTH = re.compile(r"\$[A-Za-z]{2,}|\b(?:short|long)\w*|\bkapat|\bkapan|\bkapad|\bkurtul|\bkar(?:la)? al|\bekle(?:di|me)|"
                    r"\bstop\b|\b(?:pozisyon|[iİıI][sş]lem)", re.I)
 _info = {"state": "kurulu değil", "seen": 0.0, "told": False}
 _tries = {}
