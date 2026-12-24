@@ -724,3 +724,16 @@ def test_a_made_up_stop_loss_never_reaches_him():
     assert brain._violation("but i already opened the position", lie, ["bingx_trade_status"]) is None
     plan = "Direction: Long on a minor pullback.\nStop Loss: 45,000 USDT (1.75% away)\nLeverage: 5.0x"
     assert brain._violation("give me a plan", plan, ["bingx_market"]) is None       # a proposal is not a claim
+
+
+def test_a_question_spoken_on_the_laptop_says_so_to_the_model(monkeypatch):
+    """24 Dec: asked by voice on the PC, the model answered "we are talking on WhatsApp"."""
+    seen = []
+
+    def fake(contents, deep):
+        seen.append(" ".join(getattr(p, "text", "") or "" for p in contents[-1].parts))
+        return llm.Result("Sure, sir.", [], "fake")
+    monkeypatch.setattr(brain, "_generate", fake)
+    assert brain.ask("what can you see", store=False, via="pc") == "Sure, sir."
+    assert brain.ask("what can you see", store=False) == "Sure, sir."
+    assert brain.PC_NOTE in seen[0] and brain.PC_NOTE not in seen[1]

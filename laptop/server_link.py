@@ -151,7 +151,7 @@ def think(text):
             break
         time.sleep(0.5)
     try:
-        r = requests.post(API, json={"text": text}, timeout=120)
+        r = requests.post(API, json={"text": text, "via": "pc"}, timeout=120)
         reply = r.json()["reply"]
     except Exception as e:
         log("api error", e)

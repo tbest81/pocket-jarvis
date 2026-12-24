@@ -121,11 +121,18 @@ def _generate(contents, deep):
                    system=system, tools=registry.TOOLS)
 
 
-def answer(text, doc_part=None, deep=None):
-    """The model's checked reply to text (no history saved)."""
+# 24 Dec: spoken to on the laptop, the model said "we are talking on WhatsApp": both send the same /ask
+PC_NOTE = ("(Channel: he is talking to you by voice on his laptop right now, not on WhatsApp. Your answer is read "
+           "aloud there and shown on the laptop screen; keep it short and speakable.)")
+
+
+def answer(text, doc_part=None, deep=None, via=None):
+    """The model's checked reply to text (no history saved). via="pc": he is speaking on the laptop."""
     if deep is None:
         deep = needs_thinking(text)
     contents = _contents(text, doc_part)
+    if via == "pc":
+        contents[-1].parts.append(llm.part_text(PC_NOTE))
     res = _generate(contents, deep)
     reply, called = res.text, res.called
     problem = _violation(text, reply, called)
@@ -148,7 +155,7 @@ def answer(text, doc_part=None, deep=None):
     return HONEST_FAIL
 
 
-def ask(text, store=True, doc_part=None):
+def ask(text, store=True, doc_part=None, via=None):
     """Full handling of one user message. Never raises; always returns something to say."""
     text = (text or "").strip()
     if not text:
@@ -171,7 +178,7 @@ def ask(text, store=True, doc_part=None):
     CURRENT["text"] = text
     t0 = time.monotonic()
     try:
-        reply = answer(text, doc_part, deep)
+        reply = answer(text, doc_part, deep, via)
         events.ok("model")
     except llm.LLMUnavailable as e:
         log("brain", "no model answered:", e)
