@@ -376,6 +376,17 @@ def test_all_open_copies_together_are_limited(ex, monkeypatch):
     assert "açıldı" in run(plan("ETH-USDT", stop=3600.0, entry=3000.0, post="c"))[-1]
 
 
+def test_the_whole_account_stays_far_from_liquidation(ex, monkeypatch):
+    """Many trades with close stops risk little each, but together they must not grow to many times the balance."""
+    ex.pos[("INIT-USDT", "long")] = 1000                                        # his own 242 USDT count too
+    run(plan(stop=20.2))                                                       # +124 = 366 of 372 allowed
+    assert len(ex.entries()) == 1
+    said = run(plan("ETH-USDT", stop=3030.0, entry=3000.0, post="b"))
+    assert "bakiyenin 3 katını geçerdi" in said[0] and len(ex.entries()) == 1
+    monkeypatch.setattr(bingx, "_positions", lambda: [])
+    assert at._open_size(at._load()) == pytest.approx(124)                     # an empty answer is not believed
+
+
 def test_an_empty_answer_from_bingx_does_not_hide_the_open_risk(ex, monkeypatch):
     run(plan(stop=26.0))
     monkeypatch.setattr(bingx, "_positions", lambda: [])

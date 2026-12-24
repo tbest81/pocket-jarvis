@@ -12,7 +12,8 @@ The safeguards, all here in code:
 - the quantity comes from his live balance and copytrade's weight (their size as a share of their account), never from
   the model; one coin with its additions stays under the weight's cap, and an order larger than planned (+2%) is not
   sent; the position is read back after the fill and anything above that is closed again
-- all open copies together may cost at most OPEN_RISK of the balance if every stop is hit
+- all open copies together may cost at most OPEN_RISK of the balance if every stop is hit, and all positions in the
+  account (his own too: cross margin shares one balance) stay under OPEN_SIZE x the balance, far from liquidation
 - the stop goes with the entry order; after the fill the stop is looked up on BingX, placed again if missing, and
   if it still is not there the position is closed
 - a misread card, a price already past their stop, or a price that has run more than SLIPPAGE from their entry is
@@ -44,6 +45,8 @@ MODES = ("off", "dry", "live")
 MAX_ENTRIES = 3            # entries per coin (his choice, 24 Dec)
 SLIPPAGE = 0.03            # the price may be this far from their entry
 OPEN_RISK = 0.40           # what all open copies may cost together at their stops, share of the balance
+OPEN_SIZE = 3.0            # all positions in the account together, times the balance: a stop that fills badly in a
+                           # sudden jump must not reach the liquidation price
 SLACK = 1.02               # an order may be this much above the planned size (rounding), never more
 WAIT = 120                 # seconds a post-only entry may wait to be filled
 POLL = 3
@@ -239,6 +242,15 @@ def _open_risk(st):
     return sum(h.get("risk", 0.0) for k, h in st["held"].items() if not live or k.split("|")[0] in live)
 
 
+def _open_size(st):
+    """USDT value of every open position in the account; for an empty answer, what Jarvis remembers having opened."""
+    ps = bingx._positions()
+    if not ps:
+        return sum(h.get("notional", 0.0) for h in st["held"].values())
+    return sum(abs(bingx._num(p.get("positionAmt"))) * (bingx._num(p.get("markPrice")) or bingx._num(p.get("avgPrice")))
+               for p in ps)
+
+
 def _sized(notional, rule, price):
     qty = _qty(notional, price, rule)
     least_q = bingx._num(rule.get("tradeMinQuantity"))
@@ -401,6 +413,10 @@ def _open(p, notify):
     risk = want * abs(p["stop"] - price) / price
     if _open_risk(st) + risk > eq * OPEN_RISK:
         notify("🤖 %s: açmadım, açık işlemlerin stoplarda toplam kaybı bakiyenin %%%g'ini geçerdi." % (name, OPEN_RISK * 100))
+        return
+    if _open_size(st) + want > eq * OPEN_SIZE:
+        notify("🤖 %s: açmadım, açık pozisyonların toplamı bakiyenin %g katını geçerdi (likidasyondan uzak durmak için)." % (
+            name, OPEN_SIZE))
         return
     qty, notional, why = _sized(want, rule, price)
     if why:
