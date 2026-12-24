@@ -10,7 +10,7 @@ import sounddevice as sd
 
 from common import HOME, SR, STATE, bubble, log
 from server_link import _fetch_wav
-from speech_text import SPEAK_MAX, _speakable, _tts_chunks
+from speech_text import _speakable, _tts_chunks, spoken_part
 
 
 BLOCK = 800
@@ -98,10 +98,7 @@ def say(text):
     text = _speakable(text)
     if not text:
         return
-    if len(text) > SPEAK_MAX:      # long answers: speak the start, the full text is in Recent (saves credits)
-        cut = text[:SPEAK_MAX]
-        end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
-        text = cut[:end + 1] if end > SPEAK_MAX // 3 else cut.rsplit(" ", 1)[0] + "..."
+    text = spoken_part(text)
     t0 = time.time()
     q = queue.Queue()
 

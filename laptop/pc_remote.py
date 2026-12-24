@@ -12,6 +12,7 @@ Routes (POST, JSON):
   /power     {"action","target"} -> lock | sleep | shutdown | restart | cancel | close_app
   /file      {"name"}           -> {"name","mime","b64"} from Desktop / Downloads / Documents
   /save      {"name","b64"}     -> saves a file sent on WhatsApp into Downloads (never overwrites)
+  /notify    {"text"}           -> the WhatsApp alert he was just sent, shown as a Windows pop-up with its sound
 """
 import base64
 import json
@@ -115,6 +116,13 @@ def save_download(name, data, folder=None):
     return path
 
 
+def notify_on_pc(text):
+    """Hand the alert to the window (Qt only draws in its own thread): pop-up, sound, and a line in Recent."""
+    import common
+    if common.BRIDGE is not None:
+        common.BRIDGE.notify.emit(text)
+
+
 def serve(lc, screenshot):
     """lc: the local_commands module (or None); screenshot(): returns JPEG bytes, thread-safe."""
     tok = token()
@@ -162,6 +170,11 @@ def serve(lc, screenshot):
                     return self._reply(200, {"name": os.path.basename(p),
                                              "mime": mimetypes.guess_type(p)[0] or "application/octet-stream",
                                              "b64": base64.b64encode(data).decode("ascii")})
+                if self.path == "/notify":
+                    text = (req.get("text") or "").strip()
+                    if text:
+                        notify_on_pc(text)
+                    return self._reply(200, {"ok": True})
                 if self.path == "/save":
                     data = base64.b64decode(req.get("b64", ""))
                     if not data:

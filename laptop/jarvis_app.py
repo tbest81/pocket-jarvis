@@ -24,6 +24,7 @@ import audio as audio_mod  # noqa: E402  (not "audio": the main loop has a local
 import server_link  # noqa: E402
 from audio import BLOCK, NOISE, flush, listen, open_stream, say, wait_for_wake  # noqa: E402,F401
 from bubble import Bubble  # noqa: E402
+import notices  # noqa: E402
 from instance import LOCK_PORT, _bring_to_front, _show_requests, _wake_running_copy  # noqa: E402
 from common import SERVER, SR, STATE, bubble, log, recent  # noqa: E402,F401
 from server_link import ensure_tunnel, think, transcribe, tunnel_watchdog  # noqa: E402,F401
@@ -204,6 +205,7 @@ class Bridge(QObject):
     recent = Signal(str)
     shot = Signal(object)          # a queue: the GUI thread puts a JPEG screenshot into it
     show = Signal()                # bring the window back (Jarvis was opened again while running)
+    notify = Signal(str)           # a WhatsApp alert: Jarvis's own bubble at the top, with a chime
 
 
 def _grab_screen(q):
@@ -294,6 +296,7 @@ def main():
     bridge.bubble.connect(bub.show_text)
     bridge.recent.connect(orb.log.push)
     bridge.show.connect(lambda: _bring_to_front(orb))
+    notices.attach(bridge, orb, bub)            # WhatsApp alerts slide in at the top, with a chime
     threading.Thread(target=_show_requests, args=(LOCK_SOCK, bridge), daemon=True).start()
     orb.show()
     log("window shown %.1fs after launch" % (time.time() - _T0))

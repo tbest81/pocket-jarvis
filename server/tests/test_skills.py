@@ -737,3 +737,20 @@ def test_a_question_spoken_on_the_laptop_says_so_to_the_model(monkeypatch):
     assert brain.ask("what can you see", store=False, via="pc") == "Sure, sir."
     assert brain.ask("what can you see", store=False) == "Sure, sir."
     assert brain.PC_NOTE in seen[0] and brain.PC_NOTE not in seen[1]
+
+
+def test_every_whatsapp_alert_also_goes_to_the_laptop(monkeypatch):
+    """24 Dec: alerts should pop up on the PC too; a laptop that is off must not break WhatsApp."""
+    from jarvis import notify
+    sent = []
+    monkeypatch.setattr(notify, "to_pc", lambda text: sent.append(text))
+    monkeypatch.setattr(notify.urllib.request, "urlopen", lambda *a, **k: type("R", (), {"read": lambda s: b"{}"})())
+    assert notify.whatsapp("New mail: Ali: dinner?") is True
+    assert sent == ["New mail: Ali: dinner?"]
+
+
+def test_the_laptop_push_never_raises_when_the_pc_is_off():
+    from jarvis import notify
+    t = notify.to_pc("hello")             # no token file and nothing listening in tests
+    t.join(10)
+    assert not t.is_alive()
