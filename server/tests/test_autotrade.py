@@ -454,3 +454,53 @@ def test_the_read_key_is_never_used_for_orders(monkeypatch):
     at._call("POST", "/openApi/swap/v2/trade/order", {"symbol": "INJ-USDT"})
     assert seen[0].get_header("X-bx-apikey") == "trade-key" and seen[0].get_method() == "POST"
     assert "recvWindow=5000" in seen[0].full_url
+
+
+# ---------------------------------------------------------------- partial closes (his rule, 24 Dec: follow them exactly)
+def test_a_partial_close_closes_the_same_share(ex):
+    run(plan())                                                    # 6.2 INJ short
+    said = []
+    at._reduce("INJ-USDT", "short", 0.5, said.append)
+    assert ex.pos[("INJ-USDT", "short")] == 3.1 and said[-1].startswith("✂️ INJ SHORT: %50 kapatıldı (3.1 adet), kalan 3.1")
+    assert storage.load(at.STATE, {})["held"]["INJ-USDT|short"]["entries"] == 1     # still open, still followed
+
+
+def test_a_partial_close_rounds_down_and_a_tiny_rest_closes_everything(ex):
+    run(plan())
+    said = []
+    at._reduce("INJ-USDT", "short", 0.333, said.append)            # 2.06 -> 2.0 coins, never more than asked
+    assert ex.pos[("INJ-USDT", "short")] == 4.2
+    at._reduce("INJ-USDT", "short", 0.99, said.append)             # 0.04 would be left, below the 0.1 minimum
+    assert ex.pos[("INJ-USDT", "short")] == 0 and "kapatıldı" in said[-1]
+
+
+def test_a_partial_close_in_trial_mode_or_of_a_trade_jarvis_did_not_open(ex):
+    said = []
+    at._reduce("INJ-USDT", "short", 0.5, said.append)
+    assert said == [] and ex.calls == []
+    storage.save(at.STATE, {"mode": "dry", "held": {"INJ-USDT|short": {"entries": 1, "notional": 124}}})
+    at._reduce("INJ-USDT", "short", 0.5, said.append)
+    assert said == ["🧪 Deneme: INJ SHORT pozisyonunun %50'ini kapatırdım."] and ex.writes() == []
+
+
+def test_a_partial_close_post_is_passed_on(ex, monkeypatch):
+    got = []
+    monkeypatch.setattr(at, "_spawn", lambda fn, sym, notify, *a: got.append((fn.__name__, a[:3])))
+    monkeypatch.setattr(copytrade, "_resolve", lambda name: "INJ-USDT")
+    monkeypatch.setattr(copytrade, "_prices", lambda: {"INJ-USDT": 18.0})
+    storage.save(copytrade.STATE, {"signals": [{"trader": "Hiro", "symbol": "INJ-USDT", "side": "short", "open": True,
+                                                "entry": 20.0, "t": 0}], "share": 0.10})
+    items = copytrade._items(json.dumps({"trades": [{"symbol": "INJUSDT", "side": "short", "status": "open",
+                                                     "closed_pct": "50", "pnl_pct": "+100"}]}), "hiro")
+    said = []
+    monkeypatch.setattr(copytrade, "_read", lambda *a, **k: items)
+    copytrade.auto([], "yarısını kapattım", "hirozaki", said.append)
+    assert said == ["✂️ Hiro INJ SHORT pozisyonunun %50'ini kapattı (kart +100%). Sende de aynı oranda kapat."]
+    assert got == [("_reduce", ("INJ-USDT", "short", 0.5))]
+    assert copytrade._load()["signals"][0]["open"]                  # still followed for the final close
+
+
+def test_closing_orders_get_different_ids_even_in_the_same_millisecond(monkeypatch):
+    monkeypatch.setattr(at.time, "time", lambda: 1000.0)
+    a, b = at._closing("INJ-USDT", "short", False, "1"), at._closing("INJ-USDT", "short", False, "1")
+    assert a["clientOrderId"] != b["clientOrderId"] and len(a["clientOrderId"]) <= 40

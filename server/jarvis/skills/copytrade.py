@@ -29,6 +29,7 @@ Return only JSON: {{"trades": [{{
  "symbol": "contract name as on the card, e.g. UNIUSDT, 1000PEPEUSDT, SNDK, ANTUS(ANTHROPIC)",
  "side": "short" or "long",
  "status": "closed" if the card or the text says the position is closed, else "open",
+ "closed_pct": if the post says only PART of the position was closed or profit was partly taken ("yarısını kapattım", "%30 kar aldım", "half closed"), that share of the position in percent (50 for half), else null,
  "trader": "name of the trader shown on the card or as the author, or null",
  "entry": entry price or null,
  "price": last price or close price on the card or null,
@@ -155,10 +156,17 @@ def _items(text, hint=""):
                     "target": _number(r.get("target")),
                     "leverage": _number(r.get("leverage")), "reason": str(r.get("reason") or "")[:300],
                     "new": r.get("new") if isinstance(r.get("new"), bool) else None,
+                    "part": _part(r.get("closed_pct")),
                     "pnl": re.sub(r"[^0-9.,+-]", "", str(r.get("pnl_pct") or ""))[:10] or None,
                     "misread": _misread(side, _number(r.get("entry")), _number(r.get("price")),
                                         _number(r.get("leverage")), r.get("pnl_pct"))})
     return out[:20]
+
+
+def _part(x):
+    """A partial close as a share of the position (0 < share < 1), else None."""
+    v = _number(x)
+    return v / 100.0 if v and 0 < v < 100 else None
 
 
 def _misread(side, entry, price, leverage, pct):
@@ -295,6 +303,14 @@ def _handle(items, prices, equity, auto_post, actions=None, post=""):
             name = (sym or it["name"]).replace("-USDT", "")
             who = it["trader"]
             old = _match(st, sym, it["side"], who) if sym else None
+            if it.get("part"):
+                if old or not auto_post:
+                    out.append("✂️ %s %s %s pozisyonunun %%%g'ini kapattı%s. Sende de aynı oranda kapat." % (
+                        who, name, it["side"].upper(), round(it["part"] * 100, 1),
+                        (" (kart %s%%)" % it["pnl"]) if it.get("pnl") else ""))
+                    if old and auto_post:
+                        actions.append(("reduce", sym, it["side"], it["part"]))
+                continue
             if it["closed"]:
                 if old or not auto_post:
                     if old:
