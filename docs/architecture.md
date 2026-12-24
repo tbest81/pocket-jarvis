@@ -43,9 +43,9 @@ at 10x the price, with room for one addition; their account need not be known. W
 copied as it is once their account is known (`trade birebir`, up to 65% of the balance; a card without a size counts as
 their typical one). A share he writes himself ("bakiyenin 8'de 1'i ile açtım") is read by code from the text and beats both.
 With `trade pay N` it is capped where the stop costs `trade pay` percent of the balance (5) for the coin, additions included; an unknown size
-takes half of the cap. A trade counts only when it is Hiro's or F777's (the card, else the X link in the text, else who
-wrote the post; a post by Hiro himself is always his). Orders are opened only for the followed trader (`trade takip`,
-default Hiro: copying F777's last six months lost money at 2% and 5% per trade), the other one is reported; a post by one
+takes half of the cap. A trade counts only when it is one of the traders' in `JARVIS_TRADERS` (.env; the card, else the X link in the text, else who
+wrote the post; a post by the first one himself is always his). Orders are opened only for the followed trader (`trade takip`,
+default the first: copying the second one's last six months lost money at 2% and 5% per trade), the other one is reported; a post by one
 never closes or changes the copy of the other. The strong models read a post first, others look again at a card that does
 not add up. Nothing is opened until its side is sure: the word in the text, the sign of the
 profit and the side of the stop must agree with it, otherwise a different model has to read the same side again; if it

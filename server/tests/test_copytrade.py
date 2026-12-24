@@ -73,7 +73,7 @@ def card(symbol="INITUSDT", side="short", **kw):
                  "stop": None, "stop_pct": None, "target": None, "leverage": None, "pnl_pct": None, "new": None}, **kw)
 
 
-def auto(bx, *cards, sender="hirozaki"):
+def auto(bx, *cards, sender="alfa"):
     bx.reads = list(cards)
     return ct.auto([], "post", sender, bx.said.append)
 
@@ -86,11 +86,11 @@ def photo(caption="trade", mime="image/jpeg"):
 # ---------------------------------------------------------------- the instruction
 def test_a_new_post_copies_their_share_of_their_account(bx):
     """24 Dec: he opens some trades big and some small; the same share of the balance is used here."""
-    assert brain.ask("trade kasa hiro 1m", store=False).startswith("Tamam: Hiro'nun kasasını 1.000.000 USDT")
+    assert brain.ask("trade kasa alfa 1m", store=False).startswith("Tamam: Alfa'nun kasasını 1.000.000 USDT")
     assert auto(bx, card(entry="0.24182", price="0.2400", stop="0.31", leverage="10", pnl_pct="+7.53", pnl_usdt="+75.3",
                          reason="pompa sonrası short")) == 1
     msg = bx.said[0]
-    assert msg.startswith("🆕 Hiro: INIT SHORT") and "Kaldıraç: 10x Cross" in msg
+    assert msg.startswith("🆕 Alfa: INIT SHORT") and "Kaldıraç: 10x Cross" in msg
     assert "Onların pozisyonu ~10.000 USDT" in msg
     assert "Pozisyon: 1.24 USDT, teminat 0.12 (bakiyen 124.00; onlarla birebir oran)" in msg        # 1% of theirs
     assert "Stop: 0.31 (onların) → stopta -0.35 USDT" in msg and "BingX'in en küçük emri 5 USDT" in msg
@@ -102,10 +102,10 @@ def test_a_new_post_copies_their_share_of_their_account(bx):
 
 def test_a_big_share_is_cut_where_the_stop_costs_five_percent(bx):
     brain.ask("trade pay 5", store=False)
-    brain.ask("trade kasa f777 100.000", store=False)
-    auto(bx, card("SNDK", trader="F777", entry="100", price="99", stop="120", leverage="200", pnl_pct="+200", pnl_usdt="900"),
-         sender="trader_F777")
-    assert bx.said[0].startswith("🆕 F777: SNDK SHORT") and "Vadeli → SNDK" in bx.said[0]
+    brain.ask("trade kasa beta 100.000", store=False)
+    auto(bx, card("SNDK", trader="Beta", entry="100", price="99", stop="120", leverage="200", pnl_pct="+200", pnl_usdt="900"),
+         sender="trader_Beta")
+    assert bx.said[0].startswith("🆕 Beta: SNDK SHORT") and "Vadeli → SNDK" in bx.said[0]
     assert "Onların pozisyonu ~90.000 USDT" in bx.said[0]
     assert "Pozisyon: 31.00 USDT, teminat 0.15 (bakiyen 124.00; oranları %90, sınırda kestim)" in bx.said[0]
     assert "stopta -6.20 USDT" in bx.said[0]                  # 5% of 124; their stop stays where they put it
@@ -115,7 +115,7 @@ def test_an_exact_copy_is_not_cut_for_the_stop(bx, monkeypatch):
     """25 Dec: "oran orantısını, kaldıracı aynı tutarak"."""
     acts = []
     monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
-    brain.ask("trade kasa hiro 2m", store=False)
+    brain.ask("trade kasa alfa 2m", store=False)
     auto(bx, card("ZECUSDT", entry="100", price="99", leverage="10", pnl_pct="+10", pnl_usdt="+10000"))      # 1M of 2M, no stop
     p = acts[0][1]
     assert p["weight"] == pytest.approx(0.5) and p["total"] and p["exact"] and p["lev"] == 10
@@ -168,7 +168,7 @@ def test_nothing_is_opened_until_its_side_is_sure(bx, monkeypatch):
         bx.asked.clear()
         second[:] = [again]
         bx.reads = list(cards)
-        ct.auto([], text, "hirozaki", bx.said.append)
+        ct.auto([], text, "alfa", bx.said.append)
         return acts[-1][1]["doubt"], "second" in bx.asked
     assert post("$ZEC short", card("ZECUSDT", entry="100", new=True)) == (False, False)              # his word: no need to ask
     assert post(" ", card("UNIUSDT", entry="4.25", new=True)) == (True, True)                        # nobody could be asked
@@ -180,11 +180,21 @@ def test_nothing_is_opened_until_its_side_is_sure(bx, monkeypatch):
     assert post("$C7 short", card("C7USDT", entry="1", stop="0.9", new=True)) == (True, True)         # a stop on the wrong side
 
 
+def test_the_names_come_from_the_settings(bx, monkeypatch):
+    t = ct.config._traders
+    assert t("Ada = ada_l ;Bob=bob99") == {"Ada": "ada_l", "Bob": "bob99"} and list(t("B=bbb;A=aaa")) == ["B", "A"]
+    assert t("") == t(None) == t("x") == t("Ada=") == t("Ada=a;=bob") == {}                    # one letter would fit everybody
+    monkeypatch.setattr(ct.config, "TRADERS_SET", False)
+    assert "Trader adları ayarlı değil" in brain.ask("trade durum", store=False)
+    monkeypatch.setattr(ct.config, "TRADERS_SET", True)
+    assert "ayarlı değil (JARVIS" not in brain.ask("trade durum", store=False)
+
+
 def test_his_own_size_rule_is_the_default(bx, monkeypatch):
-    """Hiro, 25 Dec: never mind my account, open them so that the liquidation price is 10x away."""
+    """Alfa, 25 Dec: never mind my account, open them so that the liquidation price is 10x away."""
     acts = []
     monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
-    storage.save(ct.STATE, {"signals": [], "bank": {"Hiro": 2e6}, "exact": True})             # what he has on the server
+    storage.save(ct.STATE, {"signals": [], "bank": {"Alfa": 2e6}, "exact": True})             # what he has on the server
     auto(bx, card("ZECUSDT", entry="100", price="99", leverage="50", pnl_pct="+50", pnl_usdt="+10000"))      # 1M of 2M
     p = acts[0][1]
     assert p["weight"] == pytest.approx(1 / 9) and p["cap"] == pytest.approx(2 / 9) and p["exact"] and not p["total"]
@@ -193,7 +203,7 @@ def test_his_own_size_rule_is_the_default(bx, monkeypatch):
     assert "%25'i" in brain.ask("trade liq 5", store=False) and ct._load()["liq"] == 5
     assert "3 ile 50" in brain.ask("trade liq 1", store=False)
     bx.reads = [card("UNIUSDT", entry="4.25", new=True)]
-    ct.auto([], "UNI short, bakiyemin 20'de 1'i ile açtım", "hirozaki", bx.said.append)
+    ct.auto([], "UNI short, bakiyemin 20'de 1'i ile açtım", "alfa", bx.said.append)
     assert acts[1][1]["weight"] == pytest.approx(0.05) and acts[1][1]["exact"]                # what he says of one trade wins
     brain.ask("trade birebir", store=False)
     assert ct._load()["liq"] is None and "birebir" in brain.ask("trade durum", store=False)
@@ -219,16 +229,16 @@ def test_his_own_words_beat_the_guessed_account(bx, monkeypatch):
     monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
     says = "Bakiyenin 8’de 1’i ile açtım."
     bx.reads = [card("UNIUSDT", entry="4.25", price="4.25", stop="5", leverage="31", new=True)]
-    ct.auto([], says, "hirozaki", bx.said.append)                                             # no account set at all
+    ct.auto([], says, "alfa", bx.said.append)                                             # no account set at all
     p = acts[0][1]
     assert p["weight"] == pytest.approx(0.125) and p["exact"] and not p["total"]
     assert "Pozisyon: 15.50 USDT" in bx.said[0] and "kendi yazdığı oran %12.5" in bx.said[0]
     bx.reads = [card("ZECUSDT", entry="100", new=True), card("INITUSDT", entry="0.2418", new=True)]
-    ct.auto([], says, "hirozaki", bx.said.append)                                             # two trades: whose is it?
+    ct.auto([], says, "alfa", bx.said.append)                                             # two trades: whose is it?
     assert "kendi yazdığı" not in bx.said[1]
     brain.ask("trade pay 5", store=False)
     bx.reads = [card("SNDK", entry="100", new=True)]
-    ct.auto([], says, "hirozaki", bx.said.append)                                             # no stop: 5% is the limit
+    ct.auto([], says, "alfa", bx.said.append)                                             # no stop: 5% is the limit
     assert acts[-1][1]["weight"] == pytest.approx(0.05) and "exact" not in acts[-1][1] and "sınırda kestim" in bx.said[-1]
 
 
@@ -281,9 +291,9 @@ def test_his_limit_and_their_account_can_be_changed(bx):
     assert brain.ask("trade pay 80", store=False).startswith("0,5 ile 20 arasında")
     auto(bx, card("ZECUSDT", entry="100", stop="120", leverage="50"))
     assert "Pozisyon: 31.00 USDT" in bx.said[0]
-    assert "Örnek" in brain.ask("trade kasa hiro 5", store=False)
-    brain.ask("Trade kasa F777 250k", store=False)
-    assert ct._load()["bank"] == {"F777": 250000.0} and "F777 250.000 USDT" in brain.ask("trade durum", store=False)
+    assert "Örnek" in brain.ask("trade kasa alfa 5", store=False)
+    brain.ask("Trade kasa Beta 250k", store=False)
+    assert ct._load()["bank"] == {"Beta": 250000.0} and "Beta 250.000 USDT" in brain.ask("trade durum", store=False)
 
 
 @pytest.mark.parametrize("r,size", [
@@ -315,9 +325,9 @@ def test_close_and_addition_are_passed_on_and_repeats_are_quiet(bx):
     assert len(bx.said) == 1
     bx.price["INIT-USDT"] = 0.26
     auto(bx, card(entry="0.2500", leverage="10"))                              # they added: average moved
-    assert bx.said[1] == "ℹ️ Hiro INIT SHORT'a eklemiş: ortalama girişi 0.25 (önce 0.24182)"
+    assert bx.said[1] == "ℹ️ Alfa INIT SHORT'a eklemiş: ortalama girişi 0.25 (önce 0.24182)"
     auto(bx, card(status="closed", entry="0.2500", pnl_pct="+12.40", leverage="10"))
-    assert bx.said[2] == "✅ Hiro INIT SHORT işlemini kapattı (kart +12.40%). Sende açıksa kapat."
+    assert bx.said[2] == "✅ Alfa INIT SHORT işlemini kapattı (kart +12.40%). Sende açıksa kapat."
     assert ct._load()["signals"][-1]["open"] is False
 
 
@@ -325,7 +335,7 @@ def test_a_bigger_or_smaller_card_is_an_addition_or_a_cut(bx, monkeypatch):
     acts = []
     monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
     brain.ask("trade pay 5", store=False)
-    brain.ask("trade kasa hiro 100k", store=False)
+    brain.ask("trade kasa alfa 100k", store=False)
     sized = lambda entry, price, usd: card("ZECUSDT", entry=entry, price=price, leverage="10", pnl_usdt=usd)   # noqa: E731
     auto(bx, sized("100", "90", "1000"))                                       # 10,000
     auto(bx, sized("100", "80", "2050"))                                       # 10,250: rounding, nothing happened
@@ -334,13 +344,13 @@ def test_a_bigger_or_smaller_card_is_an_addition_or_a_cut(bx, monkeypatch):
     auto(bx, sized("110", "120", "-2727.3"))                                   # 30,000 at a higher average
     assert "eklemiş" in bx.said[1] and acts[1][0] == "add" and acts[1][1]["total"]
     auto(bx, sized("110", "90", "2727.3"))                                     # 15,000 at the same average
-    assert "%50 küçültmüş" in bx.said[2] and acts[2][:3] == ("reduce", "ZEC-USDT", "short") and acts[2][4] == "Hiro"
+    assert "%50 küçültmüş" in bx.said[2] and acts[2][:3] == ("reduce", "ZEC-USDT", "short") and acts[2][4] == "Alfa"
     assert acts[2][3] == pytest.approx(0.5, abs=0.01)
     auto(bx, card("ZECUSDT", closed_pct="50"))                                 # the same cut told in the other topic
     assert "ikinci kez kapatmadım" in bx.said[3] and len(acts) == 3
     monkeypatch.setattr(ct, "SAME_CUT", 0)
     auto(bx, card("ZECUSDT", closed_pct="50"))
-    assert acts[3] == ("reduce", "ZEC-USDT", "short", 0.5, "Hiro")
+    assert acts[3] == ("reduce", "ZEC-USDT", "short", 0.5, "Alfa")
     auto(bx, sized("110", "90", "1363.6"))                                     # the card after that cut: 7,500
     assert len(acts) == 4
 
@@ -360,30 +370,30 @@ def test_what_counts_as_a_change():
 
 
 def test_whose_trade_it_is():
-    assert ct._who("GroupAccount", "x https://x.com/hirozaki2020/status/1", "trader_F777 trader_F777 Group") == "Hiro"
-    assert ct._who("Group Account", "https://x.com/groupaccount/status/1", "trader_F777 Group") == "F777"
-    assert ct._who("hirozaki", "", "trader_F777") == "Hiro" and ct._who("AKE", "", "hirozaki_tg") == "Hiro"
+    assert ct._who("GroupAccount", "x https://x.com/alfa2020/status/1", "trader_Beta trader_Beta Group") == "Alfa"
+    assert ct._who("Group Account", "https://x.com/groupaccount/status/1", "trader_Beta Group") == "Beta"
+    assert ct._who("alfa", "", "trader_Beta") == "Alfa" and ct._who("AKE", "", "alfa_tg") == "Alfa"
     assert ct._who("someone", "SUI short", "someone Group") == "?"
-    assert ct._who("F777", "77$ stoplu HYPE long", "hirozaki_tg") == "Hiro"       # the model had copied an old name
+    assert ct._who("Beta", "77$ stoplu HYPE long", "alfa_tg") == "Alfa"       # the model had copied an old name
 
 
 def test_only_the_followed_trader_is_copied_the_other_is_reported(bx, monkeypatch):
     acts = []
     monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
     monkeypatch.setattr(ct.autotrade, "note", lambda: "BEN AÇIYORUM")
-    auto(bx, card("ZECUSDT", entry="100", new=True), sender="trader_F777")
-    auto(bx, card("ZECUSDT", entry="100", new=True), sender="hirozaki_tg")
-    assert [a[1]["trader"] for a in acts] == ["Hiro"]
-    assert "F777: ZEC SHORT" in bx.said[0] and "BEN AÇIYORUM" not in bx.said[0] and "BEN AÇIYORUM" in bx.said[1]
-    auto(bx, card("ZECUSDT", entry="104", price="104.1"), sender="trader_F777")              # nor an addition, nor again
-    auto(bx, card("ZECUSDT", entry="102", price="100"), sender="trader_F777")
+    auto(bx, card("ZECUSDT", entry="100", new=True), sender="trader_Beta")
+    auto(bx, card("ZECUSDT", entry="100", new=True), sender="alfa_tg")
+    assert [a[1]["trader"] for a in acts] == ["Alfa"]
+    assert "Beta: ZEC SHORT" in bx.said[0] and "BEN AÇIYORUM" not in bx.said[0] and "BEN AÇIYORUM" in bx.said[1]
+    auto(bx, card("ZECUSDT", entry="104", price="104.1"), sender="trader_Beta")              # nor an addition, nor again
+    auto(bx, card("ZECUSDT", entry="102", price="100"), sender="trader_Beta")
     assert len(acts) == 1
-    auto(bx, card("ZECUSDT", status="closed"), sender="trader_F777")
-    assert acts[1] == ("close", "ZEC-USDT", "short", "F777")
-    assert "sadece F777" in brain.ask("trade takip f777", store=False)
-    auto(bx, card("UNIUSDT", entry="4.25", new=True), sender="trader_F777")
-    assert acts[2][1]["trader"] == "F777" and "Kendim açtıklarım: F777" in brain.ask("trade durum", store=False)
-    assert "Hiro ve F777" in brain.ask("trade takip ikisi", store=False) and ct._load()["follow"] == ["Hiro", "F777"]
+    auto(bx, card("ZECUSDT", status="closed"), sender="trader_Beta")
+    assert acts[1] == ("close", "ZEC-USDT", "short", "Beta")
+    assert "sadece Beta" in brain.ask("trade takip beta", store=False)
+    auto(bx, card("UNIUSDT", entry="4.25", new=True), sender="trader_Beta")
+    assert acts[2][1]["trader"] == "Beta" and "Kendim açtıklarım: Beta" in brain.ask("trade durum", store=False)
+    assert "Alfa ve Beta" in brain.ask("trade takip ikisi", store=False) and ct._load()["follow"] == ["Alfa", "Beta"]
 
 
 def test_a_thousands_point_is_not_a_decimal_point():
@@ -423,7 +433,7 @@ def test_a_position_whose_stop_was_reached_is_no_longer_offered(bx, monkeypatch)
     st["signals"][0]["open"] = True
     ct._save(st)
     bx.reads = []
-    ct.auto([], "günaydın", "hirozaki_tg", bx.said.append)                                # checked before every reading
+    ct.auto([], "günaydın", "alfa_tg", bx.said.append)                                # checked before every reading
     assert [s["open"] for s in ct._load()["signals"]] == [False, True]
     monkeypatch.setattr(bingx, "_get", lambda *a, **k: 1 / 0)
     st = ct._load()
@@ -452,14 +462,14 @@ def test_a_close_without_a_coin_is_understood_from_the_open_positions(bx, monkey
         prompts.append(contents[-1])
         return pytypes.SimpleNamespace(text=json.dumps({"trades": bx.reads}), candidates=[])
     monkeypatch.setattr(llm, "call", model)
-    auto(bx, card("ZECUSDT", entry="100", new=True), sender="trader_F777")
+    auto(bx, card("ZECUSDT", entry="100", new=True), sender="trader_Beta")
     assert "known to be open" not in prompts[0]
     bx.reads = [card("ZEC", status="closed")]
-    ct.auto([], "Stop oldu, yeniden giriş için takipteyiz.", "trader_F777", bx.said.append)
-    assert "- F777: ZEC short, entry 100.00" in prompts[1] and "newest" in prompts[1]
+    ct.auto([], "Stop oldu, yeniden giriş için takipteyiz.", "trader_Beta", bx.said.append)
+    assert "- Beta: ZEC short, entry 100.00" in prompts[1] and "newest" in prompts[1]
     assert "işlemini kapattı" in bx.said[-1] and not ct._load()["signals"][0]["open"]
     bx.reads = []
-    ct.auto([], "Stop oldu.", "trader_F777", bx.said.append)
+    ct.auto([], "Stop oldu.", "trader_Beta", bx.said.append)
     assert "known to be open" not in prompts[-1]                               # a closed one is not offered again
 
 
@@ -468,17 +478,17 @@ def test_a_close_read_with_the_wrong_direction_still_closes(bx, monkeypatch):
     monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
     auto(bx, card("ZECUSDT", entry="100", new=True))
     auto(bx, card("ZECUSDT", side="long", status="closed"))
-    assert acts[1] == ("close", "ZEC-USDT", "short", "Hiro") and "ZEC SHORT işlemini kapattı" in bx.said[-1]
+    assert acts[1] == ("close", "ZEC-USDT", "short", "Alfa") and "ZEC SHORT işlemini kapattı" in bx.said[-1]
 
 
 def test_after_an_outage_only_their_closes_count(bx, monkeypatch):
     acts = []
     monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
     bx.reads = [card("UNIUSDT", entry="4.25", new=True)]
-    assert ct.auto([], "x", "hirozaki_tg", bx.said.append, late=True) == 0 and not bx.asked      # nothing open: not even read
+    assert ct.auto([], "x", "alfa_tg", bx.said.append, late=True) == 0 and not bx.asked      # nothing open: not even read
     auto(bx, card("ZECUSDT", entry="100", new=True))
     bx.reads = [card("UNIUSDT", entry="4.25", new=True), card("ZECUSDT", status="closed")]
-    ct.auto([], "x", "hirozaki_tg", bx.said.append, late=True)
+    ct.auto([], "x", "alfa_tg", bx.said.append, late=True)
     assert [a[:2] for a in acts[1:]] == [("close", "ZEC-USDT")] and len(ct._load()["signals"]) == 1
 
 
@@ -512,19 +522,19 @@ def test_a_smaller_card_closes_nothing_until_a_second_reading_confirms_it(bx, mo
     monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
 
     def show(usd):
-        return ct._items(json.dumps({"trades": [card("ZECUSDT", trader="hiro", entry="100", price="90", leverage="10",
+        return ct._items(json.dumps({"trades": [card("ZECUSDT", trader="alfa", entry="100", price="90", leverage="10",
                                                      pnl_usdt=usd)]}))
     monkeypatch.setattr(ct, "_read", lambda parts, text, hint="", models=None, known="": reads.pop(0))
     reads[:] = [show("1000")]
-    ct.auto([], "", "hiro", bx.said.append)
+    ct.auto([], "", "alfa", bx.said.append)
     reads[:] = [show("100"), show("1000")]                       # one digit lost, the strong model sees it
-    ct.auto([], "", "hiro", bx.said.append)
+    ct.auto([], "", "alfa", bx.said.append)
     assert len(acts) == 1 and len(bx.said) == 1 and ct._load()["signals"][0]["size"] == pytest.approx(10000)
     reads[:] = [show("500"), []]
-    ct.auto([], "", "hiro", bx.said.append)
+    ct.auto([], "", "alfa", bx.said.append)
     assert len(acts) == 1
     reads[:] = [show("500"), show("500")]
-    ct.auto([], "", "hiro", bx.said.append)
+    ct.auto([], "", "alfa", bx.said.append)
     assert acts[1][0] == "reduce" and acts[1][3] == pytest.approx(0.5)
 
 
@@ -548,9 +558,9 @@ def test_many_trades_in_one_post_are_capped(bx):
 
 # ---------------------------------------------------------------- by hand
 def test_photo_with_trade_caption_gets_the_instruction(bx):
-    bx.reads = [card(entry="0.24182", stop="0.31", leverage="10", trader="F777")]
+    bx.reads = [card(entry="0.24182", stop="0.31", leverage="10", trader="Beta")]
     reply = photo("trade")
-    assert reply.startswith("📋 F777: INIT SHORT") and "Pozisyon: 10.99 USDT" in reply
+    assert reply.startswith("📋 Beta: INIT SHORT") and "Pozisyon: 10.99 USDT" in reply
 
 
 def test_other_photos_and_pdfs_never_reach_the_trade_reader(bx, monkeypatch):
@@ -572,8 +582,8 @@ def test_status_help_and_ordinary_words(bx):
     auto(bx, card(entry="0.24182", stop="0.31", leverage="10"))
     status = brain.ask("trade durum", store=False)
     assert "Bakiyen: 124.00 USDT" in status and "birebir onların oranı" in status and "ayarlı değil" in status
-    assert "Hiro INIT SHORT · giriş 0.2418" in status and "Telegram:" in status
-    assert "trade kasa hiro" in brain.ask("trade yardım", store=False)
+    assert "Alfa INIT SHORT · giriş 0.2418" in status and "Telegram:" in status
+    assert "trade kasa alfa" in brain.ask("trade yardım", store=False)
     for word in ("ok", "tamam", "evet", "kaydet"):                        # no longer commands of this skill
         assert all(not rx.search(word) for rx, _ in ct.COMMANDS)
 

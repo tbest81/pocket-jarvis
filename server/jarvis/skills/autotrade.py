@@ -671,7 +671,7 @@ def submit(actions, notify):
     if mode() == "off" or not _creds()[0]:
         return
     for a in actions:
-        who = a[-1] if a[0] in ("close", "reduce") else None       # F777 closing his UNI must not close Hiro's copy
+        who = a[-1] if a[0] in ("close", "reduce") else None       # one trader closing his UNI must not close the copy of the other
         if who and _load()["held"].get("%s|%s" % (a[1], a[2]), {}).get("trader", who) not in (who, "?"):
             continue
         if a[0] == "reduce":

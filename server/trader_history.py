@@ -171,7 +171,7 @@ def positions(reads, resolve):
     for r in sorted(reads, key=lambda x: x["t"]):
         for it in r["items"]:
             sym = resolve(it["name"])
-            if not sym or it["trader"] not in ("Hiro", "F777") or it.get("misread"):
+            if not sym or it["trader"] not in ct.TRADERS or it.get("misread"):
                 continue
             key = (it["trader"], sym, it["side"])
             p = live.get(key)
@@ -227,7 +227,7 @@ def positions(reads, resolve):
 
 def legs(ps):
     """Every entry on its own. They often go into a coin again, months later and at three times the price; measured
-    as one trade with the last entry, the first one looked like a misread price and was dropped (24 Dec: Hiro's two
+    as one trade with the last entry, the first one looked like a misread price and was dropped (24 Dec: the first trader's two
     worst trades, shorts that went 2.8 and 11 times against him, were missing from the report)."""
     out = []
     for p in ps:
@@ -526,7 +526,7 @@ def coverage(reads, resolve, posts):
             sym, key = resolve(it["name"]), None
             if it.get("misread"):
                 n["misread"] += 1
-            elif it["trader"] not in ("Hiro", "F777"):
+            elif it["trader"] not in ct.TRADERS:
                 n["other"] += 1
                 others[it["trader"]] = others.get(it["trader"], 0) + 1
             elif not sym:
@@ -687,7 +687,7 @@ def report(balance=200.0, now=None):
         out.append("⚠️ RAPOR EKSİK, sonuç çıkarma: verisi olmayanlar " + ", ".join(ct._short(s) for s in sorted(missing)))
     least = _least()
     out += coverage(_rows(READS), ct._resolve, len(_rows(POSTS)))
-    for who in ("Hiro", "F777"):
+    for who in ct.TRADERS:
         mine = [p for p in ps if p["trader"] == who]
         if not mine:
             continue

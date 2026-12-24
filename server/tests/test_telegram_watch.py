@@ -23,7 +23,7 @@ ADMIN, MEMBER = 7, 8
 def msg(i, text="", photo=False, sender=ADMIN, group=None, age=60, reply=None, topic=None):
     m = pytypes.SimpleNamespace(
         id=i, message=text, photo=photo or None, document=None, file=None, grouped_id=group, sender_id=sender,
-        chat_id=-100, post_author=None, sender=pytypes.SimpleNamespace(username="trader_F777", first_name="F"),
+        chat_id=-100, post_author=None, sender=pytypes.SimpleNamespace(username="trader_Beta", first_name="F"),
         is_reply=reply is not None, reply_to=topic and pytypes.SimpleNamespace(
             forum_topic=True, reply_to_top_id=topic if reply else None, reply_to_msg_id=99 if reply else topic), date=datetime.datetime.fromtimestamp(time.time() - age, datetime.timezone.utc))
 
@@ -78,7 +78,7 @@ def test_only_admin_posts_that_can_be_trades_are_read(seen):
     check(Client(msg(1, "günaydın"), msg(2, "$UNI Short"), msg(3, "$UNI Short", sender=MEMBER),
                  msg(4, "", photo=True, sender=MEMBER), msg(5, "", photo=True), msg(6, "ZEC kapattım", sender=-100)), seen)
     assert [(n, t) for n, t, _ in seen.calls] == [(0, "$UNI Short"), (1, ""), (0, "ZEC kapattım")]
-    assert "trader_F777" in seen.calls[0][2] and last() == 6
+    assert "trader_Beta" in seen.calls[0][2] and last() == 6
 
 
 def test_every_post_of_a_channel_counts(seen):
@@ -181,7 +181,7 @@ def test_login_file_is_private_and_group_choice(tmp_path):
     telegram_login.save({"session": "s"}, path)
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600 and json.load(open(path)) == {"session": "s"}
     assert telegram_login.choose("1, 3", 3) == [0, 2]
-    assert telegram_login.choose("4", 3) is None and telegram_login.choose("hiro", 3) is None
+    assert telegram_login.choose("4", 3) is None and telegram_login.choose("alfa", 3) is None
     assert telegram_login.choose("", 3) is None
 
 

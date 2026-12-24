@@ -137,7 +137,7 @@ def ex(monkeypatch):
 
 def plan(sym="INJ-USDT", side="short", lev=10, stop=21.0, entry=20.0, price=None, kind="open", **kw):
     p = {"kind": kind, "symbol": sym, "side": side, "lev": lev, "stop": stop, "target": kw.get("target"),
-         "their_entry": entry, "price": price or entry, "trader": "Hiro", "misread": kw.get("misread", False),
+         "their_entry": entry, "price": price or entry, "trader": "Alfa", "misread": kw.get("misread", False),
          "post": kw.get("post", "p1"), "weight": kw.get("weight", 1.0), "total": kw.get("total", False),
          "cap": kw.get("cap", 3.0)}
     return p
@@ -467,12 +467,12 @@ def test_a_telegram_post_hands_the_plan_over_and_says_so(ex, monkeypatch):
     got = []
     monkeypatch.setattr(at, "_spawn", lambda fn, sym, notify, *a: got.append((fn.__name__, a)))
     monkeypatch.setattr(copytrade, "_read", lambda parts, text, hint="", models=None, known="": [dict(
-        name="INJUSDT", side="short", closed=False, trader="Hiro", their_entry=20.0, seen=20.0, stop=21.0,
+        name="INJUSDT", side="short", closed=False, trader="Alfa", their_entry=20.0, seen=20.0, stop=21.0,
         stop_pct=None, target=None, leverage=10.0, reason="", new=True, pnl=None, misread=False)])
     monkeypatch.setattr(copytrade, "_resolve", lambda name: "INJ-USDT")
     monkeypatch.setattr(copytrade, "_prices", lambda: {"INJ-USDT": 20.0})
     said = []
-    copytrade.auto([], "INJ short", "hirozaki", said.append)
+    copytrade.auto([], "INJ short", "alfa", said.append)
     assert said[0].endswith("🤖 Bunu ben açıyorum, sonucu yazacağım.")
     (name, (p, _)), = got
     assert name == "_open" and p["stop"] == 21.0 and p["lev"] == 10.0 and p["kind"] == "open"
@@ -548,14 +548,14 @@ def test_a_finished_entry_leaves_nothing_pending(ex):
 def test_one_traders_posts_do_not_touch_the_copy_of_the_other(ex, monkeypatch):
     got = []
     monkeypatch.setattr(at, "_spawn", lambda fn, sym, notify, *a: got.append(fn.__name__))
-    storage.save(at.STATE, {"mode": "live", "held": {"INJ-USDT|short": {"entries": 1, "notional": 50, "trader": "Hiro"}}})
-    at.submit([("close", "INJ-USDT", "short", "F777"), ("reduce", "INJ-USDT", "short", 0.5, "F777")], print)
+    storage.save(at.STATE, {"mode": "live", "held": {"INJ-USDT|short": {"entries": 1, "notional": 50, "trader": "Alfa"}}})
+    at.submit([("close", "INJ-USDT", "short", "Beta"), ("reduce", "INJ-USDT", "short", 0.5, "Beta")], print)
     assert got == []
-    at.submit([("reduce", "INJ-USDT", "short", 0.5, "Hiro"), ("close", "INJ-USDT", "short", "Hiro")], print)
+    at.submit([("reduce", "INJ-USDT", "short", 0.5, "Alfa"), ("close", "INJ-USDT", "short", "Alfa")], print)
     assert got == ["_reduce", "_close"]
     ex.pos[("INJ-USDT", "short")] = 2.5
     for kind in ("open", "add", "again"):
-        assert "Hiro'nun işlemini taşıyorum" in run(dict(plan(kind=kind), trader="F777"))[0]
+        assert "Alfa'nun işlemini taşıyorum" in run(dict(plan(kind=kind), trader="Beta"))[0]
     assert ex.entries() == []
 
 
@@ -638,14 +638,14 @@ def test_a_partial_close_post_is_passed_on(ex, monkeypatch):
     monkeypatch.setattr(at, "_spawn", lambda fn, sym, notify, *a: got.append((fn.__name__, a[:3])))
     monkeypatch.setattr(copytrade, "_resolve", lambda name: "INJ-USDT")
     monkeypatch.setattr(copytrade, "_prices", lambda: {"INJ-USDT": 18.0})
-    storage.save(copytrade.STATE, {"signals": [{"trader": "Hiro", "symbol": "INJ-USDT", "side": "short", "open": True,
+    storage.save(copytrade.STATE, {"signals": [{"trader": "Alfa", "symbol": "INJ-USDT", "side": "short", "open": True,
                                                 "entry": 20.0, "t": 0}], "risk": 0.05})
     items = copytrade._items(json.dumps({"trades": [{"symbol": "INJUSDT", "side": "short", "status": "open",
-                                                     "closed_pct": "50", "pnl_pct": "+100"}]}), "hiro")
+                                                     "closed_pct": "50", "pnl_pct": "+100"}]}), "alfa")
     said = []
     monkeypatch.setattr(copytrade, "_read", lambda *a, **k: items)
-    copytrade.auto([], "yarısını kapattım", "hirozaki", said.append)
-    assert said == ["✂️ Hiro INJ SHORT pozisyonunun %50'ini kapattı (kart +100%). Sende de aynı oranda kapat."]
+    copytrade.auto([], "yarısını kapattım", "alfa", said.append)
+    assert said == ["✂️ Alfa INJ SHORT pozisyonunun %50'ini kapattı (kart +100%). Sende de aynı oranda kapat."]
     assert got == [("_reduce", ("INJ-USDT", "short", 0.5))]
     assert copytrade._load()["signals"][0]["open"]                  # still followed for the final close
 

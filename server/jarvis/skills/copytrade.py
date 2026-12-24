@@ -1,4 +1,4 @@
-"""Copy-trade instructions: when hirozaki or F777 post a trade in the Telegram topic he chose (telegram_watch hands
+"""Copy-trade instructions: when a trader he follows (config.TRADERS) posts a trade in the Telegram topic he chose (telegram_watch hands
 it to auto()), Jarvis reads the card and sends him at once what to do on BingX, sized from his REAL BingX balance:
 the traders' leverage, cross margin, their stop, their target, and THEIR SIZE: the position on their card (computed
 from its profit, percentage and leverage) as a share of their account is the share of his balance used here, never more
@@ -19,15 +19,16 @@ from . import autotrade, bingx
 STATE = "copytrade.json"
 RISK = 0.05                # one coin, additions included, costs at most this share of his balance at the stop
 MAX_WEIGHT = 1.0           # one position is never bigger than his balance, however close the stop is
-EXACT_MAX = 0.65           # "trade birebir": their share as it is, up to a little above the biggest Hiro ever showed (61%);
+EXACT_MAX = 0.65           # "trade birebir": their share as it is, up to a little above the biggest the first trader ever showed (61%);
                            # more than that is a misread card. All positions together stay under autotrade.OPEN_SIZE
-LIQ = 10                   # "trade liq 10", Hiro's own advice (25 Dec): open each trade so small that the price would have to
+LIQ = 10                   # "trade liq 10", the trader's own advice (25 Dec): open each trade so small that the price would have to
                            # go 10x before it is liquidated: 1/9 of the balance. His account need not be guessed then
-TYPICAL = {"Hiro": 130_000}            # the middle one of the sizes he showed in six months, for a card that shows none
+TYPICAL = {tuple(config.TRADERS)[0]: 130_000}      # the middle one of the sizes he showed in six months, for a card that shows none
 FAR = {"short": 1.0, "long": 0.5}      # stop for a trade posted without one, distance from the price
 SAME_CUT = 1800            # seconds in which an equal cut is taken for the same one told twice
-TRADERS = ("Hiro", "F777")  # nobody else's trade is followed, whatever a card in the topic says
-FOLLOW = ("Hiro",)         # whose trades are OPENED by itself. 24 Dec: copying F777's last six months lost money with
+TRADERS = tuple(config.TRADERS)      # nobody else's trade is followed, whatever a card in the topic says
+MAIN = TRADERS[0]
+FOLLOW = (MAIN,)           # whose trades are OPENED by itself. 24 Dec: copying the second one's last six months lost money with
                            # 2% and 5% per trade, whatever the stop (he posts stops he does not use); only reported
 FRESH = 0.007              # a card whose price is this close to its entry shows a position opened just now
 CHANGE = 0.10              # their size on a new card must differ this much to count as an addition or a cut
@@ -68,7 +69,7 @@ def _load():
     if not isinstance(st.get("signals"), list):
         st["signals"] = []                       # also drops the old paper-trading data
     st.setdefault("risk", RISK)                  # the old "share" (margin per trade) had another meaning: ignored
-    st.setdefault("bank", {})                    # {"Hiro": their account in USDT}
+    st.setdefault("bank", {})                    # {"name": their account in USDT}
     st.setdefault("follow", list(FOLLOW))
     st.setdefault("liq", LIQ)                    # every trade the same size by this rule; None = "exact" or "risk" decides
     st.setdefault("exact", True)                 # their share exactly, not cut to what costs st["risk"] at the stop
@@ -180,10 +181,9 @@ def _number(x):
 def _trader(*texts):
     for t in texts:
         low = str(t or "").lower()
-        if "hiro" in low:
-            return "Hiro"
-        if "f777" in low:
-            return "F777"
+        for name, word in config.TRADERS.items():
+            if word in low:
+                return name
     for t in texts:
         if t and str(t).strip().lower() not in ("null", "none"):
             return re.sub(r"[^\w .-]", "", str(t)).strip()[:20] or "?"
@@ -209,7 +209,7 @@ def _items(text, hint=""):
         entry, price = _number(r.get("entry")), _number(r.get("price"))
         entry, price = _thousands(entry, price), _thousands(price, entry)
         out.append({"name": str(r["symbol"])[:40], "side": side, "closed": str(r.get("status")).lower() == "closed",
-                    "trader": _trader(hint) if _trader(hint) in ("Hiro", "F777") else _trader(r.get("trader")),
+                    "trader": _trader(hint) if _trader(hint) in TRADERS else _trader(r.get("trader")),
                     "their_entry": entry, "seen": price, "stop": _thousands(_number(r.get("stop")), entry, price),
                     "stop_pct": _number(r.get("stop_pct")), "target": _thousands(_number(r.get("target")), entry, price),
                     "leverage": _number(r.get("leverage")), "reason": str(r.get("reason") or "")[:300],
@@ -286,11 +286,11 @@ def _misread(side, entry, price, leverage, pct):
 
 
 def _who(card, text, sender):
-    """Whose trade it is. Cards often show the group's own account ("their group") and F777 passes on Hiro's X posts,
-    so after the name on the card comes the link in the text, then who wrote the post. Hiro himself posts only his own.
+    """Whose trade it is. Cards often show the group's own account ("their group") and the second one passes on the first one's X posts,
+    so after the name on the card comes the link in the text, then who wrote the post. The first one himself posts only his own.
     "?" = neither of the two."""
-    if _trader(sender) == "Hiro":
-        return "Hiro"
+    if _trader(sender) == MAIN:
+        return MAIN
     for t in (card, " ".join(re.findall(r"(?:twitter|x)\.com/(\w+)/", str(text or ""))), sender):
         if _trader(t) in TRADERS:
             return _trader(t)
@@ -384,7 +384,7 @@ def _weight(it, price, stop, lev, st):
     """How big his position should be, as shares of his balance: {"weight", "total", "cap", "how"}.
     Their size on the card / their account = the same share here ("total": the whole position, additions included).
     When either is unknown: half of what is allowed, which leaves room for an addition. The cap is the size at which
-    the stop costs st["risk"] of the balance. st["exact"]: no such cut, as he asked on 25 Dec; copying Hiro's last six
+    the stop costs st["risk"] of the balance. st["exact"]: no such cut, as he asked on 25 Dec; copying the first trader's last six
     months that way made more than the cut version, with the same deepest fall."""
     bank, share = st["bank"].get(it["trader"]), it.get("share")
     if share:                                                   # he said it himself: no account to guess
@@ -708,7 +708,7 @@ def _reply(parts, text, hint=""):
 
 # ---------------------------------------------------------------- commands
 def _cmd_photo(text, m):
-    """Caption of a photo ("trade", "hiro", "f777"), or the message "trade" right after a photo."""
+    """Caption of a photo ("trade" or a trader's name), or the message "trade" right after a photo."""
     from . import docs
     info = storage.load(docs.INFO, None)
     if not info or info.get("mime") not in IMAGES:
@@ -733,7 +733,7 @@ def _cmd_text(text, m):
     target, _ = after("hedef|target|tp")
     lev, _ = after("kald[ıi]ra[çc]|lev")
     it = {"name": m.group("sym"), "side": m.group("side").lower(), "closed": False,
-          "trader": _trader(body) if re.search(r"hiro|f777", body, re.I) else "Sen", "their_entry": entry,
+          "trader": _trader(body) if _trader(body) in TRADERS else "Sen", "their_entry": entry,
           "leverage": lev, "reason": "", "stop": None if pct else stop, "stop_pct": stop if pct else None,
           "target": target, "new": True, "misread": False}
     try:
@@ -766,7 +766,7 @@ def _cmd_bank(text, m):
     if v and m.group("k"):
         v *= 1000 if m.group("k").lower() in ("k", "bin") else 1e6
     if not v or v < 1000:
-        return "Örnek: trade kasa hiro 800k"
+        return "Örnek: trade kasa %s 800k" % MAIN.lower()
     with storage.lock(STATE):
         st = _load()
         st["bank"][who] = v
@@ -783,7 +783,7 @@ def _cmd_follow(text, m):
         st["follow"] = names
         _save(st)
     return "Tamam: sadece %s işlemlerini kendim açarım, diğerini yalnız haber veririm." % names[0] if len(names) == 1 else (
-        "Tamam: Hiro ve F777'nin işlemlerini kendim açarım.")
+        "Tamam: %s işlemlerini kendim açarım." % " ve ".join(names))
 
 
 def _cmd_exact(text, m):
@@ -792,7 +792,7 @@ def _cmd_exact(text, m):
         st["exact"], st["liq"] = True, None
         _save(st)
     return "Tamam: birebir kopya. Pozisyonun bakiyene oranı onunkiyle aynı olur, stop için küçültmem." + (
-        "" if st["bank"] else " Bunun için kasası lazım, örnek: trade kasa hiro 2m")
+        "" if st["bank"] else " Bunun için kasası lazım, örnek: trade kasa %s 2m" % MAIN.lower())
 
 
 def _cmd_liq(text, m):
@@ -807,15 +807,15 @@ def _cmd_liq(text, m):
 
 
 def _cmd_help(text, m):
-    return ("*Kopya trade*\n"
-            "Hiro ve F777 Telegram'a işlem atınca kendim okur, BingX bakiyene göre ne yapacağını yazarım: "
+    names, me = " ve ".join(TRADERS), MAIN.lower()
+    return ("*Kopya trade*\n" + names + " Telegram'a işlem atınca kendim okur, BingX bakiyene göre ne yapacağını yazarım: "
             "onların kaldıracı, Cross, bakiyene oranla onların boyutu, onların stopu ve hedefi.\n"
             "• trade durum: son işlemler ve ayarlar\n"
-            "• trade liq 10: her işlem aynı boyutta, tek başına fiyat 10x olmadan likit olmaz (Hiro'nun kuralı)\n"
+            "• trade liq 10: her işlem aynı boyutta, tek başına fiyat 10x olmadan likit olmaz (trader'ın kendi önerisi)\n"
             "• trade birebir: onların oranını aynen kopyala\n"
             "• trade pay 5: birebir yerine sınırlı; bir işlem stop olursa en fazla bakiyenin %5'i gitsin\n"
-            "• trade kasa hiro 800k: Hiro'nun kasası; oran buna göre hesaplanır\n"
-            "• trade takip hiro: sadece onun işlemlerini açayım (f777 ya da ikisi de olur)\n"
+            "• trade kasa " + me + " 800k: onun kasası; oran buna göre hesaplanır\n"
+            "• trade takip " + me + ": sadece onun işlemlerini açayım (diğerinin adı ya da ikisi de olur)\n"
             "• Elle: ekran görüntüsünü 'trade' yazıp at, ya da\n"
             "  trade UNI short giriş 4.296 stop 5.155 hedef 3.6 kaldıraç 10\n"
             "*Otomatik işlem* (Telegram'daki işlemleri kendim açarım)\n"
@@ -834,13 +834,14 @@ def _cmd_status(text, m):
     from . import telegram_watch
     st = _load()
     eq = _equity()
-    out = ["*Kopya trade*",
+    out = ["*Kopya trade*" + ("" if config.TRADERS_SET else
+                              "\n⚠️ Trader adları ayarlı değil (JARVIS_TRADERS): kimseyi kopyalamıyorum"),
            "Bakiyen: %s" % ("okunamadı" if eq is None else "%.2f USDT" % eq),
            "Ayar: onların kaldıracı, Cross, " + _size_rule(st),
            "Kasaları: " + (", ".join("%s %s USDT" % (k, "{:,.0f}".format(v).replace(",", "."))
                                      for k, v in sorted(st["bank"].items())) or "ayarlı değil (boyut yarım açılır)"),
            "Kendim açtıklarım: %s · diğerini sadece haber veririm" % " ve ".join(st["follow"]) if len(st["follow"]) < 2
-           else "Kendim açtıklarım: Hiro ve F777",
+           else "Kendim açtıklarım: " + " ve ".join(st["follow"]),
            telegram_watch.status_line(), autotrade.status_line()]
     recent = st["signals"][-8:]
     if recent:
@@ -857,15 +858,15 @@ def _cmd_status(text, m):
 
 # ---------------------------------------------------------------- registration
 def copy_trades() -> str:
-    """The traders' (Hiro, F777) recent trades that Jarvis read from the Telegram topic and passed on, whether each is
+    """The followed traders' recent trades that Jarvis read from the Telegram topic and passed on, whether each is
     still open, his BingX balance used for the sizes, the settings, and whether the Telegram reader is running.
-    Use when he asks about copy trades, Hiro or F777, the Telegram group or "any new positions"."""
+    Use when he asks about copy trades, one of the traders by name, the Telegram group or "any new positions"."""
     return _cmd_status("", None)
 
 
 TOOLS = [copy_trades]
 # 24 Dec: asked "look at the Telegram, any more positions?", the model said it could not read Telegram at all
-RULE = ("COPY TRADES: Jarvis itself reads the traders' (Hiro, F777) Telegram topic and, the moment they post a trade, "
+RULE = ("COPY TRADES: Jarvis itself reads the traders' (" + ", ".join(TRADERS) + ") Telegram topic and, the moment they post a trade, "
         "sends him on WhatsApp what to do on BingX, sized from his real balance. For those trades call copy_trades; "
         "for his own open positions on BingX call bingx_trade_status; when he just says positions or trades and it is "
         "unclear, call both and keep them apart. Never say you cannot read Telegram. You never place, change or close "
@@ -873,16 +874,17 @@ RULE = ("COPY TRADES: Jarvis itself reads the traders' (Hiro, F777) Telegram top
         "the commands 'trade deneme', 'trade canlı', 'trade dur', 'trade kapat' (tell him these if he asks). Give the "
         "numbers as they are, without adding risk warnings or advice he did not ask for.")
 _T = r"(?:trades?|[iİıI][sşSŞ]lem(?:ler)?)"         # "İ" listed by hand: re.I does not fold it
-CAPTION = re.compile(r"^\W*(?:%s|hiro\w*|(?:trader[_ ]?)?f777)\b" % _T, re.I)     # caption of a photo
+_WHO = "|".join(r"(?:trader[_ ]?)?%s\w*" % re.escape(w) for w in config.TRADERS.values())
+CAPTION = re.compile(r"^\W*(?:%s|%s)\b" % (_T, _WHO), re.I)     # caption of a photo
 COMMANDS = [
     (re.compile(r"^\W*%s\W+(?:yard[ıi]m|help)\W*$" % _T, re.I), _cmd_help),
     (re.compile(r"^\W*%s\W+(?:durum\w*|status|rapor\w*)\W*$" % _T, re.I), _cmd_status),
     (re.compile(r"^\W*%s\W+liq\W+(?P<x>\d+(?:[.,]\d+)?)\s*x?\W*$" % _T, re.I), _cmd_liq),
     (re.compile(r"^\W*%s\W+bire\s?bir\W*$" % _T, re.I), _cmd_exact),
     (re.compile(r"^\W*%s\W+(?:pay|oran|share)\W+%%?\s*(?P<pct>\d+(?:[.,]\d+)?)\s*%%?\W*$" % _T, re.I), _cmd_share),
-    (re.compile(r"^\W*%s\W+kasa\W+(?P<who>hiro\w*|(?:trader[_ ]?)?f777)\W+(?P<v>\d[\d.,]*)\s*(?P<k>k|bin|m|milyon)?\W*$"
-                % _T, re.I), _cmd_bank),
-    (re.compile(r"^\W*%s\W+takip\W+(?P<who>hiro\w*|(?:trader[_ ]?)?f777|ikisi\w*)\W*$" % _T, re.I), _cmd_follow),
+    (re.compile(r"^\W*%s\W+kasa\W+(?P<who>%s)\W+(?P<v>\d[\d.,]*)\s*(?P<k>k|bin|m|milyon)?\W*$"
+                % (_T, _WHO), re.I), _cmd_bank),
+    (re.compile(r"^\W*%s\W+takip\W+(?P<who>%s|ikisi\w*)\W*$" % (_T, _WHO), re.I), _cmd_follow),
     (re.compile(r"^\W*%s\s+\$?(?P<body>(?P<sym>[A-Za-z0-9]{2,20})\s+(?P<side>short|long)\b[^\n]*)$" % _T, re.I),
      _cmd_text),
     (re.compile(r"^\W*%s\s*:\s*(?P<post>\S.*)$" % _T, re.I | re.S), _cmd_post),

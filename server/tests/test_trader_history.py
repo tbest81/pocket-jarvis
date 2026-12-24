@@ -28,7 +28,7 @@ def clean(monkeypatch):
     shutil.rmtree(th.DIR, ignore_errors=True)
 
 
-def item(name="AUSDT", side="short", trader="Hiro", **kw):
+def item(name="AUSDT", side="short", trader="Alfa", **kw):
     return dict({"name": name, "side": side, "closed": False, "trader": trader, "their_entry": 100.0, "seen": None,
                  "stop": None, "stop_pct": None, "target": None, "leverage": 10.0, "reason": "", "new": None, "size": None,
                  "part": None, "pnl": None, "misread": False}, **kw)
@@ -77,7 +77,7 @@ def test_the_reader_is_told_what_is_open(monkeypatch):
     monkeypatch.setattr(th, "_resolve", resolve)
     rs = reads((0, item()), (1, item("BUSDT")), (2, item("BUSDT", closed=True)))
     text = th._open_now(rs, T0 + 9 * H)
-    assert "- Hiro: A short, entry 100.00" in text and ": B " not in text and th._open_now(rs, T0) == ""
+    assert "- Alfa: A short, entry 100.00" in text and ": B " not in text and th._open_now(rs, T0) == ""
 
 
 # ---------------------------------------------------------------- measurements
@@ -89,7 +89,7 @@ def test_a_trade_ends_where_the_stop_they_named_was_reached():
 
 
 def test_every_entry_is_measured_from_its_own_price():
-    """24 Dec: Hiro's two worst shorts were compared with their LAST entry and dropped as misread."""
+    """24 Dec: Alfa's two worst shorts were compared with their LAST entry and dropped as misread."""
     rows = candles(100, 300, 600, 500, 400)
     ps = th.positions(reads((0, item()), (2, item(their_entry=600.0, seen=600.0, stop=700.0, size=50.0)), (4, item(closed=True))), resolve)
     a, b = built(th.legs(built(ps, rows, T0 + 4 * H)), rows, T0 + 4 * H)
@@ -197,7 +197,7 @@ def test_a_stop_costs_the_risk_and_a_jump_costs_more():
 
 
 def test_without_any_stop_a_big_squeeze_takes_the_account():
-    rs = reads(*[(0, item("AUSDT", trader=t, side="short", size=100.0)) for t in ("Hiro", "F777")])
+    rs = reads(*[(0, item("AUSDT", trader=t, side="short", size=100.0)) for t in ("Alfa", "Beta")])
     r = sim(rs, candles(100, 6000), bank=100.0, far=None)
     assert r["end"] == 0 and r["fall"] == 1.0
 
@@ -261,7 +261,7 @@ def test_positions_first_seen_late_are_not_copied():
 def message(i, text="", photo=False, topic=40, days=1, group=None, reply=None):
     return pytypes.SimpleNamespace(
         id=i, message=text, photo=photo or None, document=None, file=None, grouped_id=group, post_author=None,
-        sender=pytypes.SimpleNamespace(username="trader_F777", first_name="F"), web_preview=None,
+        sender=pytypes.SimpleNamespace(username="trader_Beta", first_name="F"), web_preview=None,
         date=datetime.datetime.fromtimestamp(th.time.time() - days * 86400, datetime.timezone.utc),
         reply_to=pytypes.SimpleNamespace(forum_topic=True, reply_to_top_id=topic if reply else None,
                                          reply_to_msg_id=reply or topic))
@@ -301,7 +301,7 @@ def test_fetch_keeps_only_the_chosen_topic_and_continues_where_it_stopped():
 
 def test_reading_is_saved_as_it_goes_and_stops_when_the_quota_is_used_up(monkeypatch):
     for i in range(8):
-        th._add(th.POSTS, {"id": str(i), "t": i, "text": "p%d" % i, "files": [], "mime": [], "sender": "trader_F777",
+        th._add(th.POSTS, {"id": str(i), "t": i, "text": "p%d" % i, "files": [], "mime": [], "sender": "trader_Beta",
                            "parent": "0" if i == 1 else None})
     seen = []
 
@@ -316,7 +316,7 @@ def test_reading_is_saved_as_it_goes_and_stops_when_the_quota_is_used_up(monkeyp
     monkeypatch.setattr(ct, "_resolve", resolve)
     assert th.read(100) == 5
     rows = th._rows(th.READS)
-    assert [r["id"] for r in rows] == ["0", "1", "2"] and rows[0]["items"][0]["trader"] == "F777" and rows[1]["items"] == []
+    assert [r["id"] for r in rows] == ["0", "1", "2"] and rows[0]["items"][0]["trader"] == "Beta" and rows[1]["items"] == []
     assert "earlier post: p0" in seen[1][0] and len(seen) == 7 and len(seen[0][1]) == 1
     monkeypatch.setattr(ct, "_read", lambda *a, **k: [])
     assert th.read(2) == 3 and th.read(100) == 0
@@ -324,7 +324,7 @@ def test_reading_is_saved_as_it_goes_and_stops_when_the_quota_is_used_up(monkeyp
 
 def test_a_busy_model_is_asked_again_at_the_end_and_knows_the_open_positions(monkeypatch):
     for i in range(3):
-        th._add(th.POSTS, {"id": str(i), "t": T0 + i * H, "text": "p%d" % i, "files": [], "mime": [], "sender": "hirozaki",
+        th._add(th.POSTS, {"id": str(i), "t": T0 + i * H, "text": "p%d" % i, "files": [], "mime": [], "sender": "alfa",
                            "parent": None})
     seen = []
 
@@ -358,7 +358,7 @@ def test_the_whole_report_runs(monkeypatch, capsys):
         return [{"fundingTime": T0, "fundingRate": "0.0001"}]
     monkeypatch.setattr(th.bingx, "_get", bingx)
     text = th.report(200.0, now)
-    assert "Hiro: 12 giriş (12 pozisyon)" in text and "kapanışını paylaştığı: 9" in text and "Stop yazdığı: 12/12" in text
+    assert "Alfa: 12 giriş (12 pozisyon)" in text and "kapanışını paylaştığı: 9" in text and "Stop yazdığı: 12/12" in text
     assert "eski ayar" in text and "her işlem %11 (likidasyon 10x)" in text and "onların oranı, işlem başı %5, stop yoksa %100" in text and "şans olabilir" in text
     assert "RAPOR EKSİK" not in text and "İşlem listesi" in text and text.count("kapandı") >= 9
     assert "sakin coinler" in text and "Kasa tahmini" in text
