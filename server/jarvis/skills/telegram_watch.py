@@ -3,7 +3,8 @@
 Uses a Telegram login made with telegram_login.py (secrets/telegram.json). It only ever reads: nothing here sends,
 joins, deletes or marks anything as read. Telegram announces a new message at once; besides that, every POLL seconds
 the new messages of each chosen chat are fetched, so nothing is lost when an announcement is missed or the server was
-down. In a group with topics only the chosen topics are read. In a group only the admins' posts count, otherwise any member
+down. In a group with topics only the chosen topics are read, and every post in them counts: he chooses a topic only
+the admins (the traders) write in. In a group read as a whole only the admins' posts count, otherwise any member
 could post a fake card. Without the login file, or without the telethon package, this skill does nothing."""
 import asyncio
 import json
@@ -137,7 +138,8 @@ async def _check(client, chat, entity, admins, notify):
         if post[0].grouped_id and time.time() - post[-1].date.timestamp() < SETTLE:
             return True                                       # maybe more pictures are coming: look again soon
         wanted = not chat.get("topics") or _topic(post[0]) in chat["topics"]
-        if wanted and _by_admin(post[0], admins) and not await _handle(client, chat, post, notify):
+        trusted = bool(chat.get("topics")) or _by_admin(post[0], admins)     # a chosen topic is the traders' own
+        if wanted and trusted and not await _handle(client, chat, post, notify):
             return False                                      # keep the order: the rest waits for this one
         _remember(key, post[-1].id)
     return False
@@ -188,7 +190,7 @@ async def _session(login, notify):
                 admins_t = time.time()
             news.clear()
             arriving = [await _check(client, chat, entity, admins[chat["id"]], notify) for chat, entity, _ in watched]
-            blind = [c["title"] for c, _, _ in watched if admins[c["id"]] == set()]
+            blind = [c["title"] for c, _, _ in watched if admins[c["id"]] == set() and not c.get("topics")]
             _info.update(state="%d kaynak okunuyor" % len(watched) + (
                 " (yönetici listesi alınamadı: %s)" % ", ".join(blind) if blind else ""), seen=time.time())
             try:

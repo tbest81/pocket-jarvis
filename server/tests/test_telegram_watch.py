@@ -192,3 +192,11 @@ def test_the_real_library_accepts_our_settings():
     async def make():
         return TelegramClient(StringSession(""), 1, "hash", device_model="Jarvis")
     assert asyncio.run(make()) is not None
+
+
+def test_a_chosen_topic_is_read_whoever_posts_and_without_an_admin_list(seen):
+    """He picks the topic only the traders write in: no admin check there, so a hidden admin list cannot blind it."""
+    chat = dict(CHAT, topics=[40])
+    check(Client(msg(1, "$UNI Short", topic=40, sender=MEMBER), msg(2, "$ZEC Short", topic=50, sender=MEMBER)),
+          seen, admins=frozenset(), chat=chat)
+    assert [t for _, t, _ in seen.calls] == ["$UNI Short"]
