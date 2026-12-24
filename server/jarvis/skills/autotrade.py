@@ -18,10 +18,12 @@ The safeguards, all here in code:
 - one clientOrderId per post: the same post read twice cannot open twice; a lost reply is never sent again blindly
 - the entry is a post-only limit order (maker fee); if it is not filled in WAIT seconds it is cancelled and, while the
   price is still within SLIPPAGE of their entry, a market order is sent
+- when they close part of a position, the same share of his is closed; when they close it, his is closed
 - "trade dur" stops everything at once; "trade kapat" closes the positions Jarvis opened
 Messages to him are in Turkish."""
 import hashlib
 import hmac
+import itertools
 import json
 import re
 import threading
@@ -43,6 +45,7 @@ SLACK = 1.02               # an order may be this much above balance x share x l
 WAIT = 120                 # seconds a post-only entry may wait to be filled
 POLL = 3
 _locks = {}
+_seq = itertools.count(1)
 _guard = threading.Lock()
 
 
@@ -184,7 +187,7 @@ def _closing(sym, side, hedge, qty, price_type="MARKET", stop=None, rule=None):
     p = {"symbol": sym, "side": "BUY" if side == "short" else "SELL", "type": price_type, "quantity": qty,
          "positionSide": side.upper() if hedge else "BOTH"}
     if price_type == "MARKET":                    # BingX takes a clientOrderId only on market and limit orders
-        p["clientOrderId"] = "jc%d" % (time.time() * 1000)
+        p["clientOrderId"] = "jc%d_%d" % (time.time() * 1000, next(_seq))       # unique even within one ms
     if not hedge:
         p["reduceOnly"] = "true"
     if stop is not None:
@@ -484,6 +487,41 @@ def _close(sym, side, notify, why):
     notify("✅ %s kapatıldı (%s)." % (name, why) if amount else "ℹ️ %s zaten kapalıydı (stop ya da hedef olmuş)." % name)
 
 
+def _reduce(sym, side, share, notify):
+    """They closed part of the position: the same share of his is closed, rounded down to BingX's step."""
+    name = "%s %s" % (sym.replace("-USDT", ""), side.upper())
+    st = _load()
+    if "%s|%s" % (sym, side) not in st["held"]:
+        return
+    if st["mode"] == "dry":
+        notify("🧪 Deneme: %s pozisyonunun %%%g'ini kapatırdım." % (name, round(share * 100, 1)))
+        return
+    hedge = _hedge()
+    amount, _ = _position(sym, side, hedge)
+    if not amount:
+        return _close(sym, side, notify, "onlar kısmen kapattı")
+    rule = _rule(sym) or {}
+    part = _qty(amount * share, 1.0, rule)                    # coins, rounded down
+    rest = amount - part
+    if share >= 0.95 or rest <= 0 or rest < bingx._num(rule.get("tradeMinQuantity")):
+        return _close(sym, side, notify, "onlar neredeyse tamamını kapattı")       # no crumbs left behind
+    if part <= 0:
+        notify("🤖 %s: kapatılacak kısım BingX'in en küçük adımından küçük, dokunmadım." % name)
+        return
+    oid, err = _place(_closing(sym, side, hedge, _fmt(part, 12)))
+    if not oid:
+        notify("⚠️ %s kısmen kapatılamadı: %s. Elle kapat." % (name, err))
+        return
+    with storage.lock(STATE):
+        st = _load()
+        h = st["held"].get("%s|%s" % (sym, side))
+        if h:
+            h["notional"] = h.get("notional", 0) * (1 - share)
+        _save(st)
+    notify("✂️ %s: %%%g kapatıldı (%s adet), kalan %s adet. Stop yerinde." % (
+        name, round(share * 100, 1), _fmt(part, 12), _fmt(rest, 12)))
+
+
 # ---------------------------------------------------------------- entry points
 def _run(fn, sym, notify, *a):
     with _lock(sym):                              # one job per coin at a time: an addition waits for the entry
@@ -499,11 +537,13 @@ def _spawn(fn, sym, notify, *a):
 
 
 def submit(actions, notify):
-    """actions from copytrade: ("open"|"add", plan) or ("close", symbol, side)."""
+    """actions from copytrade: ("open"|"add", plan), ("close", symbol, side) or ("reduce", symbol, side, share)."""
     if mode() == "off" or not _creds()[0]:
         return
     for a in actions:
-        if a[0] == "close":
+        if a[0] == "reduce":
+            _spawn(_reduce, a[1], notify, a[1], a[2], a[3], notify)
+        elif a[0] == "close":
             _spawn(_close, a[1], notify, a[1], a[2], notify, "onlar kapattı")
         else:
             _spawn(_open, a[1]["symbol"], notify, a[1], notify)

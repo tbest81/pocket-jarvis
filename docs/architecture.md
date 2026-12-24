@@ -41,7 +41,8 @@ own trading key (`secrets/bingx_trade.json`). copytrade computes the plan (contr
 autotrade sizes it from the live balance in coins rounded down, refuses anything above balance x share x leverage,
 sends a post-only limit entry with the stop attached (one clientOrderId per post, so a re-read post or a lost reply
 never opens twice), falls back to a market order only while the price is within 3% of their entry, then reads the
-position back: an oversized fill is cut, a missing stop is placed again or the position is closed.
+position back: an oversized fill is cut, a missing stop is placed again or the position is closed. A partial close by
+them closes the same share of his (rounded down; 95% or more closes it all), a full close closes it.
 
 ### One question, step by step
 
