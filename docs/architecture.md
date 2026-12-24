@@ -49,7 +49,8 @@ default the first: copying the second one's last six months lost money at 2% and
 never closes or changes the copy of the other. The strong models read a post first, others look again at a card that does
 not add up. Nothing is opened until its side is sure: the word in the text, the sign of the
 profit and the side of the stop must agree with it, otherwise a different model has to read the same side again; if it
-does not, the trade is only reported. A position whose stop the price has reached is taken off the open list. The model is told which positions are open, so "stop oldu" without a coin closes the right one; a
+does not, the trade is only reported. While autotrade is on, a trade is
+announced as a short card without the steps for doing it by hand, and a close says roughly what it brought. A position whose stop the price has reached is taken off the open list. The model is told which positions are open, so "stop oldu" without a coin closes the right one; a
 different entry at the current price is a new entry ("again"), an average the price has left is an old addition and is
 not copied. A card that shows a smaller position is a cut only after a second reading confirms it.
 autotrade turns the weight into coins from the live balance, rounded down, keeps all open copies together under 40% of

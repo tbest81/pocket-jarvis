@@ -179,6 +179,19 @@ def _position(sym, side, hedge):
     return 0.0, 0.0
 
 
+def _upnl(sym, side, hedge):
+    """The open profit BingX shows for his position, before the closing fee; None when it cannot be read."""
+    try:
+        for p in bingx._positions():
+            ps, amt = str(p.get("positionSide", "")).upper(), bingx._num(p.get("positionAmt"))
+            mine = ps == side.upper() if hedge and ps in ("LONG", "SHORT") else (amt < 0) == (side == "short")
+            if p.get("symbol") == sym and mine and amt and p.get("unrealizedProfit") not in (None, ""):
+                return bingx._num(p["unrealizedProfit"])
+    except Exception as e:
+        log("autotrade", "profit unreadable:", repr(e)[:80])
+    return None
+
+
 def _protected(sym, side, hedge, amount):
     """True when stop orders on BingX cover the whole position."""
     orders = _call("GET", "/openApi/swap/v2/trade/openOrders", {"symbol": sym}) or {}
@@ -398,47 +411,47 @@ def _open(p, notify):
             st["held"].pop(key, None)
             _save(st)
         if p["kind"] == "add":
-            notify("🤖 %s: eklemedim, ilk pozisyon kapanmış (stop olmuş olabilir)." % name)
+            notify("🚫 *%s* · eklemedim, ilk pozisyon kapanmış (stop olmuş olabilir)." % name)
             return
     rule = _rule(sym)
     eq = copytrade._equity()
     why = _gate(p, st, eq, rule)
     if why:
-        notify("🤖 %s: açmadım, %s." % (name, why))
+        notify("🚫 *%s* · açmadım, %s." % (name, why))
         return
     held = st["held"].get(key)
     cid = _cid(p, held["entries"] + 1 if held else 1)
     if cid in st["done"]:
         return
     if amount and not held:
-        notify("🤖 %s: açmadım, bu coinde senin kendi pozisyonun var, ona dokunmam." % name)
+        notify("🚫 *%s* · açmadım, bu coinde senin kendi pozisyonun var, ona dokunmam." % name)
         return
     other, _ = _position(sym, "long" if side == "short" else "short", hedge)
     if other and not hedge:
-        notify("🤖 %s: açmadım, bu coinde ters yönde pozisyonun var." % name)
+        notify("🚫 *%s* · açmadım, bu coinde ters yönde pozisyonun var." % name)
         return
     lev = _leverage(sym, ps, side, int(p["lev"]), held, dry=True)        # what it will be; nothing changed yet
     bid, ask = _book(sym)
     price = (ask if side == "short" else bid) or p["price"]
     s = -1 if side == "short" else 1
     if s * (price - p["stop"]) <= 0:
-        notify("🤖 %s: açmadım, fiyat (%s) stopu (%s) geçmiş." % (name, bingx._p(price), bingx._p(p["stop"])))
+        notify("🚫 *%s* · açmadım, fiyat (%s) stopu (%s) geçmiş." % (name, bingx._p(price), bingx._p(p["stop"])))
         return
     want = _want(p, eq, held)
     if want <= 0:
-        notify("🤖 %s: eklemedim, bu coinde sınırına geldin." % name)
+        notify("🚫 *%s* · eklemedim, bu coinde sınırına geldin." % name)
         return
     risk = want * abs(p["stop"] - price) / price
     if not p.get("exact") and _open_risk(st) + risk > eq * OPEN_RISK:
-        notify("🤖 %s: açmadım, açık işlemlerin stoplarda toplam kaybı bakiyenin %%%g'ini geçerdi." % (name, OPEN_RISK * 100))
+        notify("🚫 *%s* · açmadım, açık işlemlerin stoplarda toplam kaybı bakiyenin %%%g'ini geçerdi." % (name, OPEN_RISK * 100))
         return
     if _open_size(st) + want > eq * OPEN_SIZE:
-        notify("🤖 %s: açmadım, açık pozisyonların toplamı bakiyenin %g katını geçerdi (likidasyondan uzak durmak için)." % (
+        notify("🚫 *%s* · açmadım, açık pozisyonların toplamı bakiyenin %g katını geçerdi (likidasyondan uzak durmak için)." % (
             name, OPEN_SIZE))
         return
     qty, notional, why = _sized(want, rule, price)
     if why:
-        notify("🤖 %s: açmadım, %s." % (name, why))
+        notify("🚫 *%s* · açmadım, %s." % (name, why))
         return
     if not dry:                                   # every check passed: only now is the account touched
         if not held:
@@ -455,11 +468,11 @@ def _open(p, notify):
     if dry:
         try:
             _call("POST", "/openApi/swap/v2/trade/order/test", order)
-            notify("🧪 Deneme (emir açılmadı): %s. BingX kontrolü geçti. Doğruysa 'trade canlı' yaz." % plan)
+            notify("🧪 *PROVA · %s*\n%s\n✅ BingX bu emri kabul ederdi. Gerçeğe geçmek için: trade canlı" % (name, plan.split(" · ", 1)[1]))
         except BingXError as e:
-            notify("🧪 Deneme: %s. BingX bunu reddederdi: %s" % (plan, str(e)[:120]))
+            notify("🧪 *PROVA · %s*\n%s\n❌ BingX bunu reddederdi: %s" % (name, plan.split(" · ", 1)[1], str(e)[:120]))
         return
-    notify("🤖 Açıyorum: " + plan)
+    log("autotrade", "opening:", plan)                   # he already got the card (copytrade); the next message is the result
     _pending(cid, {"p": p, "qty": qty, "held": held, "name": name, "t": time.time()})
     _enter(p, sym, side, hedge, rule, qty, cid, order, notify, name, held)
     _pending(cid, None)                           # not reached when something failed on the way: _recover() looks at it
@@ -535,8 +548,8 @@ def _after_fill(p, sym, side, hedge, rule, qty, notify, name, held):
         h["stop"] = p["stop"]
         st["held"][key] = h
         _save(st)
-    notify("✅ %s açıldı (%d/%d. giriş): %s adet, pozisyon ~%.2f USDT, stop %s yerinde." % (
-        name, h["entries"], MAX_ENTRIES, _fmt(amount, 12), amount * mark, _px(p["stop"], rule)))
+    notify("✅ *%s açıldı*\n💵 %.2f USDT · %s adet · %d. giriş\n🛡 Stop %s, BingX'te yerinde" % (
+        name, amount * mark, _fmt(amount, 12), h["entries"], _px(p["stop"], rule)))
 
 
 def _recover(notify):
@@ -599,6 +612,7 @@ def _close(sym, side, notify, why):
         return
     hedge = _hedge()
     amount, _ = _position(sym, side, hedge)
+    money = _upnl(sym, side, hedge) if amount else None
     if amount:
         oid, err = _place(_closing(sym, side, hedge, _fmt(amount, 12)))
         if not oid:
@@ -612,7 +626,9 @@ def _close(sym, side, notify, why):
         st = _load()
         st["held"].pop(key, None)
         _save(st)
-    notify("✅ %s kapatıldı (%s)." % (name, why) if amount else "ℹ️ %s zaten kapalıydı (stop ya da hedef olmuş)." % name)
+    notify("🏁 *%s kapatıldı*%s\n%s" % (name, "" if money is None else "\n%s yaklaşık %+.2f USDT" % (
+        "💰" if money >= 0 else "🔻", money), why[:1].upper() + why[1:]) if amount else
+           "ℹ️ *%s* zaten kapalıydı (stop ya da hedef olmuş)." % name)
 
 
 def _reduce(sym, side, share, notify):
@@ -647,7 +663,7 @@ def _reduce(sym, side, share, notify):
             h["notional"] = h.get("notional", 0) * (1 - share)
             h["risk"] = h.get("risk", 0) * (1 - share)
         _save(st)
-    notify("✂️ %s: %%%g kapatıldı (%s adet), kalan %s adet. Stop yerinde." % (
+    notify("✂️ *%s · %%%g kapatıldı*\n💵 %s adet kapandı, %s adet devam\n🛡 Stop yerinde" % (
         name, round(share * 100, 1), _fmt(part, 12), _fmt(rest, 12)))
 
 
@@ -677,7 +693,7 @@ def submit(actions, notify):
         if a[0] == "reduce":
             _spawn(_reduce, a[1], notify, a[1], a[2], a[3], notify)
         elif a[0] == "close":
-            _spawn(_close, a[1], notify, a[1], a[2], notify, "onlar kapattı")
+            _spawn(_close, a[1], notify, a[1], a[2], notify, "%s kapattı, ben de çıktım" % who)
         else:
             _spawn(_open, a[1]["symbol"], notify, a[1], notify)
 
@@ -686,16 +702,16 @@ def note():
     m = mode()
     if m == "off" or not _creds()[0]:
         return ""
-    return "🤖 Bunu ben açıyorum%s, sonucu yazacağım." % (" (deneme: gerçek emir yok)" if m == "dry" else "")
+    return "🧪 Prova yapıyorum, gerçek emir yok" if m == "dry" else "⚡ Giriyorum…"
 
 
 def status_line():
     st = _load()
     if not _creds()[0]:
         return "Otomatik işlem: kapalı (işlem anahtarı yok)"
-    text = {"off": "kapalı", "dry": "deneme (emir gönderilmiyor)", "live": "AÇIK (gerçek emir)"}[st["mode"]]
-    held = ", ".join(k.replace("-USDT|", " ").upper() for k in st["held"]) or "yok"
-    return "Otomatik işlem: %s · Jarvis'in açtıkları: %s" % (text, held)
+    text = {"off": "⏸ Otomatik işlem kapalı", "dry": "🧪 Prova modu, gerçek emir yok", "live": "🟢 CANLI, gerçek emir"}[st["mode"]]
+    held = ", ".join(k.replace("-USDT|", " ").upper() for k in st["held"])
+    return "%s\n📂 Açık: %s" % (text, held or "yok")
 
 
 def _set(m):
