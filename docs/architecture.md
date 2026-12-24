@@ -38,7 +38,8 @@ telegram_watch, usage, health, briefing.
 Orders: the model has no order tool. `autotrade` places the copied trades only when he switched it on with a
 command (`trade deneme` = BingX test endpoint, `trade canlı` = real orders, `trade dur`, `trade kapat`), with its
 own trading key (`secrets/bingx_trade.json`). copytrade computes the plan (contract, side, leverage, stop, target)
-and the weight: their position (profit / percentage x leverage on the card) as a share of their account (`trade kasa`),
+and the weight. By default (`trade liq 10`) every trade gets 1/(10-1) of the balance, so that alone it is liquidated only
+at 10x the price, with room for one addition; their account need not be known. With `trade birebir`: their position (profit / percentage x leverage on the card) as a share of their account (`trade kasa`),
 copied as it is once their account is known (`trade birebir`, up to 65% of the balance; a card without a size counts as
 their typical one). A share he writes himself ("bakiyenin 8'de 1'i ile açtım") is read by code from the text and beats both.
 With `trade pay N` it is capped where the stop costs `trade pay` percent of the balance (5) for the coin, additions included; an unknown size
@@ -52,7 +53,7 @@ does not, the trade is only reported. A position whose stop the price has reache
 different entry at the current price is a new entry ("again"), an average the price has left is an old addition and is
 not copied. A card that shows a smaller position is a cut only after a second reading confirms it.
 autotrade turns the weight into coins from the live balance, rounded down, keeps all open copies together under 40% of
-the balance at their stops (not in `trade birebir`) and all positions in the account under 3x the balance, refuses anything above the planned size,
+the balance at their stops (only with `trade pay`) and all positions in the account under 3x the balance, refuses anything above the planned size,
 sends a post-only limit entry with the stop attached (one clientOrderId per post, so a re-read post or a lost reply
 never opens twice), falls back to a market order only while the price is within 3% of their entry, then reads the
 position back: an oversized fill is cut, a missing stop is placed again or the position is closed. A partial close by

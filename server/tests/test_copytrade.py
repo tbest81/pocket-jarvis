@@ -53,8 +53,8 @@ def bx(monkeypatch):
     fake = FakeBingx()
     monkeypatch.setattr(bingx, "_get", fake.get)
     ct._contracts.update(t=0.0, rows=[])
-    for name in (ct.STATE, quiz.STATE):
-        storage.save(name, None)
+    storage.save(quiz.STATE, None)
+    storage.save(ct.STATE, {"signals": [], "liq": None})          # most tests are about the other two size rules
     storage.save(brain.HIST, [])
     docs.close()
     fake.said, fake.asked, fake.reads = [], [], []
@@ -178,6 +178,28 @@ def test_nothing_is_opened_until_its_side_is_sure(bx, monkeypatch):
     assert post("long", card("C5USDT", entry="1", new=True), again=[card("C5USDT", side="long")]) == (True, True)
     assert post("long", card("C6USDT", entry="1", new=True), again=[card("C6USDT")]) == (False, True)
     assert post("$C7 short", card("C7USDT", entry="1", stop="0.9", new=True)) == (True, True)         # a stop on the wrong side
+
+
+def test_his_own_size_rule_is_the_default(bx, monkeypatch):
+    """Hiro, 25 Dec: never mind my account, open them so that the liquidation price is 10x away."""
+    acts = []
+    monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
+    storage.save(ct.STATE, {"signals": [], "bank": {"Hiro": 2e6}, "exact": True})             # what he has on the server
+    auto(bx, card("ZECUSDT", entry="100", price="99", leverage="50", pnl_pct="+50", pnl_usdt="+10000"))      # 1M of 2M
+    p = acts[0][1]
+    assert p["weight"] == pytest.approx(1 / 9) and p["cap"] == pytest.approx(2 / 9) and p["exact"] and not p["total"]
+    assert p["lev"] == 50 and "Pozisyon: 13.78 USDT" in bx.said[0] and "likidasyon 10x uzakta" in bx.said[0]
+    assert "her işlem bakiyenin %11'i (likidasyon 10x uzakta)" in brain.ask("trade durum", store=False)
+    assert "%25'i" in brain.ask("trade liq 5", store=False) and ct._load()["liq"] == 5
+    assert "3 ile 50" in brain.ask("trade liq 1", store=False)
+    bx.reads = [card("UNIUSDT", entry="4.25", new=True)]
+    ct.auto([], "UNI short, bakiyemin 20'de 1'i ile açtım", "hirozaki", bx.said.append)
+    assert acts[1][1]["weight"] == pytest.approx(0.05) and acts[1][1]["exact"]                # what he says of one trade wins
+    brain.ask("trade birebir", store=False)
+    assert ct._load()["liq"] is None and "birebir" in brain.ask("trade durum", store=False)
+    brain.ask("trade liq 10x", store=False)
+    brain.ask("trade pay 5", store=False)
+    assert ct._load()["liq"] is None and not ct._load()["exact"]
 
 
 @pytest.mark.parametrize("text, share", [

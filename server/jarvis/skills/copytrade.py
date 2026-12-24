@@ -21,6 +21,8 @@ RISK = 0.05                # one coin, additions included, costs at most this sh
 MAX_WEIGHT = 1.0           # one position is never bigger than his balance, however close the stop is
 EXACT_MAX = 0.65           # "trade birebir": their share as it is, up to a little above the biggest Hiro ever showed (61%);
                            # more than that is a misread card. All positions together stay under autotrade.OPEN_SIZE
+LIQ = 10                   # "trade liq 10", Hiro's own advice (25 Dec): open each trade so small that the price would have to
+                           # go 10x before it is liquidated: 1/9 of the balance. His account need not be guessed then
 TYPICAL = {"Hiro": 130_000}            # the middle one of the sizes he showed in six months, for a card that shows none
 FAR = {"short": 1.0, "long": 0.5}      # stop for a trade posted without one, distance from the price
 SAME_CUT = 1800            # seconds in which an equal cut is taken for the same one told twice
@@ -68,6 +70,7 @@ def _load():
     st.setdefault("risk", RISK)                  # the old "share" (margin per trade) had another meaning: ignored
     st.setdefault("bank", {})                    # {"Hiro": their account in USDT}
     st.setdefault("follow", list(FOLLOW))
+    st.setdefault("liq", LIQ)                    # every trade the same size by this rule; None = "exact" or "risk" decides
     st.setdefault("exact", True)                 # their share exactly, not cut to what costs st["risk"] at the stop
     return st
 
@@ -75,7 +78,7 @@ def _load():
 def _save(st):
     st["signals"] = st["signals"][-KEEP:]
     storage.save(STATE, {"signals": st["signals"], "risk": st["risk"], "bank": st["bank"],
-                          "follow": st["follow"], "exact": st["exact"]})
+                          "follow": st["follow"], "exact": st["exact"], "liq": st["liq"]})
 
 
 # ---------------------------------------------------------------- BingX public data
@@ -385,9 +388,13 @@ def _weight(it, price, stop, lev, st):
     months that way made more than the cut version, with the same deepest fall."""
     bank, share = st["bank"].get(it["trader"]), it.get("share")
     if share:                                                   # he said it himself: no account to guess
-        cap = min(EXACT_MAX if st["exact"] else min(st["risk"] / (abs(price - stop) / price), MAX_WEIGHT), lev * 0.5)
+        cap = min(EXACT_MAX if st["exact"] or st["liq"] else min(st["risk"] / (abs(price - stop) / price), MAX_WEIGHT), lev * 0.5)
         return dict({"weight": min(share, cap), "total": False, "cap": cap, "how": "kendi yazdığı oran %%%g%s" % (
-            round(share * 100, 1), "" if share <= cap else ", sınırda kestim")}, **({"exact": True} if st["exact"] else {}))
+            round(share * 100, 1), "" if share <= cap else ", sınırda kestim")}, **({"exact": True} if st["exact"] or st["liq"] else {}))
+    if st["liq"]:
+        w = min(1.0 / (st["liq"] - 1), EXACT_MAX, lev * 0.5)         # room for one addition of the same size
+        return {"weight": w, "total": False, "cap": min(2 * w, EXACT_MAX, lev * 0.5), "exact": True,
+                "how": "likidasyon %gx uzakta kuralı" % st["liq"]}
     if st["exact"] and bank and (it.get("size") or it["trader"] in TYPICAL):
         cap = min(EXACT_MAX, lev * 0.5)
         w = (it.get("size") or TYPICAL[it["trader"]]) / bank
@@ -746,7 +753,7 @@ def _cmd_share(text, m):
         return "0,5 ile 20 arasında olmalı, örnek: trade pay 5"
     with storage.lock(STATE):
         st = _load()
-        st["risk"], st["exact"] = pct / 100.0, False
+        st["risk"], st["exact"], st["liq"] = pct / 100.0, False, None
         _save(st)
     return "Tamam: bir işlem stop olursa en fazla bakiyenin %%%g'i gider." % pct
 
@@ -782,10 +789,21 @@ def _cmd_follow(text, m):
 def _cmd_exact(text, m):
     with storage.lock(STATE):
         st = _load()
-        st["exact"] = True
+        st["exact"], st["liq"] = True, None
         _save(st)
     return "Tamam: birebir kopya. Pozisyonun bakiyene oranı onunkiyle aynı olur, stop için küçültmem." + (
         "" if st["bank"] else " Bunun için kasası lazım, örnek: trade kasa hiro 2m")
+
+
+def _cmd_liq(text, m):
+    x = _number(m.group("x"))
+    if not x or not 3 <= x <= 50:
+        return "3 ile 50 arasında olmalı, örnek: trade liq 10"
+    with storage.lock(STATE):
+        st = _load()
+        st["liq"] = x
+        _save(st)
+    return "Tamam: her işlem bakiyenin %%%.0f'i, yani tek başına fiyat %gx olmadan likit olmaz." % (100 / (x - 1), x)
 
 
 def _cmd_help(text, m):
@@ -793,6 +811,7 @@ def _cmd_help(text, m):
             "Hiro ve F777 Telegram'a işlem atınca kendim okur, BingX bakiyene göre ne yapacağını yazarım: "
             "onların kaldıracı, Cross, bakiyene oranla onların boyutu, onların stopu ve hedefi.\n"
             "• trade durum: son işlemler ve ayarlar\n"
+            "• trade liq 10: her işlem aynı boyutta, tek başına fiyat 10x olmadan likit olmaz (Hiro'nun kuralı)\n"
             "• trade birebir: onların oranını aynen kopyala\n"
             "• trade pay 5: birebir yerine sınırlı; bir işlem stop olursa en fazla bakiyenin %5'i gitsin\n"
             "• trade kasa hiro 800k: Hiro'nun kasası; oran buna göre hesaplanır\n"
@@ -805,6 +824,8 @@ def _cmd_help(text, m):
 
 
 def _size_rule(st):
+    if st["liq"]:
+        return "her işlem bakiyenin %%%.0f'i (likidasyon %gx uzakta)" % (100 / (st["liq"] - 1), st["liq"])
     return "birebir onların oranı" if st["exact"] else (
         "onların oranı · bir işlem stopta en fazla bakiyenin %%%g'i" % (st["risk"] * 100))
 
@@ -856,6 +877,7 @@ CAPTION = re.compile(r"^\W*(?:%s|hiro\w*|(?:trader[_ ]?)?f777)\b" % _T, re.I)   
 COMMANDS = [
     (re.compile(r"^\W*%s\W+(?:yard[ıi]m|help)\W*$" % _T, re.I), _cmd_help),
     (re.compile(r"^\W*%s\W+(?:durum\w*|status|rapor\w*)\W*$" % _T, re.I), _cmd_status),
+    (re.compile(r"^\W*%s\W+liq\W+(?P<x>\d+(?:[.,]\d+)?)\s*x?\W*$" % _T, re.I), _cmd_liq),
     (re.compile(r"^\W*%s\W+bire\s?bir\W*$" % _T, re.I), _cmd_exact),
     (re.compile(r"^\W*%s\W+(?:pay|oran|share)\W+%%?\s*(?P<pct>\d+(?:[.,]\d+)?)\s*%%?\W*$" % _T, re.I), _cmd_share),
     (re.compile(r"^\W*%s\W+kasa\W+(?P<who>hiro\w*|(?:trader[_ ]?)?f777)\W+(?P<v>\d[\d.,]*)\s*(?P<k>k|bin|m|milyon)?\W*$"
