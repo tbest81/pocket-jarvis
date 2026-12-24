@@ -1,6 +1,6 @@
 """The local HTTP API (127.0.0.1:8765) used by the WhatsApp bridge and, through an SSH tunnel, the laptop.
 
-  POST /ask {"text"} -> {"reply"}         GET /status -> HUD data (bingx, market, exams, tasks)
+  POST /ask {"text", "via"?} -> {"reply"}  (via "pc": spoken on the laptop; WhatsApp sends none)         GET /status -> HUD data (bingx, market, exams, tasks)
   + every route a skill registers (/tts, /transcribe, /set_voice, /doc ...)
 """
 import json
@@ -51,7 +51,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return self._send(400, {"error": "bad JSON"})
         if self.path == "/ask":
-            return self._send(200, {"reply": brain.ask(req.get("text", ""))})
+            return self._send(200, {"reply": brain.ask(req.get("text", ""), via=req.get("via"))})
         fn = registry.ROUTES.get("POST " + self.path)
         if fn is None:
             return self._send(404, {"error": "unknown route"})

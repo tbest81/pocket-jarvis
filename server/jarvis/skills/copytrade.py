@@ -989,7 +989,8 @@ TOOLS = [virtual_trades]
 RULE = ("VIRTUAL COPY TRADES: Jarvis itself reads the traders' Telegram topic and follows every new trade on paper "
         "(no real money). These are NOT his BingX account: for them call virtual_trades, for his real account "
         "bingx_trade_status; when he just says positions or trades and it is unclear, call both and keep them apart. "
-        "Never say you cannot read Telegram. Saving, closing or deleting them is done by his commands "
+        "Never say you cannot read Telegram. A new trade is announced to him on WhatsApp the moment it is posted (not on "
+        "the laptop screen). Saving, closing or deleting them is done by his commands "
         "(\"trade yardım\" lists them), not by you.")
 _T = r"(?:trades?|[iİıI][sşSŞ]lem(?:ler)?)"         # "İ" listed by hand: re.I does not fold it
 CAPTION = re.compile(r"^\W*(?:%s|hiro\w*|(?:trader[_ ]?)?f777)\b" % _T, re.I)     # caption of a photo

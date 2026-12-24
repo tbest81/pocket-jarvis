@@ -35,11 +35,12 @@ LOW_SHARE = 0.10
 CACHE_DIR = config.data_path("tts_cache")
 NONSPEECH = re.compile(r"^\W*(?:[<\[(][^>\])]*[>\])]|noise|silence|inaudible|unintelligible|music|no speech)?\W*$", re.I)
 TRANSCRIBE_PROMPT = (
-    "Transcribe this voice message exactly as spoken, in its original language. The speaker usually talks to his "
-    "assistant in ENGLISH (with a Turkish accent); he uses Turkish only for names, song or video titles, or when a "
-    "whole sentence is clearly Turkish, so prefer an English reading when the audio is ambiguous. The assistant is "
-    "named Jarvis, so a name at the start that sounds like Jarvis (e.g. Servis, Carvis) is 'Jarvis'. Output only "
-    "the transcript. If it is silent or unintelligible, output nothing.")
+    "Transcribe this voice message exactly as spoken, in its original language. The speaker talks to his assistant "
+    "in Turkish or in English (with a Turkish accent), sometimes mixing both; write each part in the language it "
+    "was spoken. The assistant is named Jarvis, so a name at the start that sounds like Jarvis (e.g. Servis, "
+    "Carvis) is 'Jarvis'. Music, a video or other voices may play in the background: transcribe only his speech, "
+    "and every part of it you can make out, never just the first word. Output only the transcript. If he says "
+    "nothing intelligible, output nothing.")
 
 
 # ---------------------------------------------------------------- transcription
