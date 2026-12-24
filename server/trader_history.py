@@ -124,7 +124,7 @@ def read(limit=READ_MAX, pause=READ_PAUSE, model=None):
     done = {r["id"] for r in reads}
     texts = {p["id"]: p["text"] for p in posts}
     todo, n, misses = [p for p in posts if p["id"] not in done], 0, 0
-    model = model or config.FAST_MODELS[:1]           # the model that reads the live posts, so this measures it too
+    model = model or config.FAST_MODELS[:1]           # 500 a day; the live posts are read by the stronger ones
     queue = todo[:limit]
     while queue:
         p = queue.pop(0)
@@ -192,7 +192,8 @@ def positions(reads, resolve):
                 p = {"trader": it["trader"], "symbol": sym, "side": it["side"], "t": r["t"], "entry": it["their_entry"],
                      "size": it.get("size"), "stop": it["stop"],
                      "plans": {r["t"]: (it["stop"], it["their_entry"])}, "late": it.get("new") is False,
-                     "events": [(r["t"], "open", it.get("size"))], "closed": None, "exit": None, "peak": it.get("size")}
+                     "events": [(r["t"], "open", it.get("size"))], "closed": None, "exit": None, "peak": it.get("size"),
+                     "stop_from": r["t"], "targets": {r["t"]: it.get("target")}}
                 live[key] = p
                 out.append(p)
                 continue
@@ -211,6 +212,7 @@ def positions(reads, resolve):
                 p["events"].append((r["t"], "again", it.get("size")))
                 p["entry"], p["size"] = it["their_entry"], it.get("size")
                 p["plans"][r["t"]] = (ct._their_stop(it), it["their_entry"])
+                p["targets"][r["t"]] = it.get("target")
             elif change:
                 p["events"].append((r["t"], "add", it.get("size")))
                 p["entry"], p["size"] = it.get("their_entry") or p["entry"], it.get("size") or p["size"]
@@ -219,7 +221,26 @@ def positions(reads, resolve):
                 p["size"] = p["peak"] = it["size"]
                 p["events"][0] = (p["events"][0][0], "open", it["size"])
             if ct._their_stop(it) and not p["stop"]:
-                p["stop"] = ct._their_stop(it)
+                p["stop"], p["stop_from"] = ct._their_stop(it), r["t"]
+    return out
+
+
+def legs(ps):
+    """Every entry on its own. They often go into a coin again, months later and at three times the price; measured
+    as one trade with the last entry, the first one looked like a misread price and was dropped (24 Dec: Hiro's two
+    worst trades, shorts that went 2.8 and 11 times against him, were missing from the report)."""
+    out = []
+    for p in ps:
+        starts = sorted(p["plans"])
+        for t, following in zip(starts, starts[1:] + [float("inf")]):
+            stop, entry = p["plans"][t]
+            first = t == p["t"]
+            late_stop = first and not stop and p["stop"] and p["stop_from"] < following
+            size = next((v for et, k, v in p["events"] if et == t and k in ("open", "again")), None)
+            out.append(dict(p, t=t, entry=entry, stop=p["stop"] if late_stop else stop, late=p["late"] and first,
+                            stop_from=p["stop_from"] if late_stop else t, again=not first,
+                            events=[(t, "open", size)] + [e for e in p["events"] if t <= e[0] < following and
+                                                          e[1] in ("add", "cut")]))
     return out
 
 
@@ -297,19 +318,26 @@ def measure(p, rows, now):
     if a is None or b is None or b < a:
         return False
     first = p["first"] = rows[a][4]
-    if p["entry"] and not 0.5 < first / p["entry"] < 2 and not p["late"]:
+    entry = p["plans"][p["t"]][1]                             # the entry of THIS post, not of a later one
+    if entry and not 0.5 < first / entry < 2 and not p["late"]:
         p["wrong"] = True                                     # another contract, or a misread price: leave it out
         del p["first"]
         return False
     p["hit"] = None                                           # when the stop they named was reached before the close
     for i in range(a + 1, b + 1):
-        if p["stop"] and s * (first - p["stop"]) > 0 and ((rows[i][2] >= p["stop"]) if s < 0 else (rows[i][3] <= p["stop"])):
+        if p["stop"] and rows[i][0] >= p["stop_from"] and s * (first - p["stop"]) > 0 and ((rows[i][2] >= p["stop"]) if s < 0 else (rows[i][3] <= p["stop"])):
             p["hit"], b = rows[i][0], i
             break
     span = rows[a + 1:b + 1]
     worst = first if not span else max(r[2] for r in span) if s < 0 else min(r[3] for r in span)
     p["against"] = max(0.0, -s * (worst / first - 1))
-    p["result"] = s * ((p["stop"] if p["hit"] else rows[b][4]) / first - 1)
+    left, got = 1.0, 0.0                                      # what they took off on the way counts at its own price
+    for t, k, v in p["events"]:
+        i = _at(rows, t) if k == "cut" else None
+        if i is not None and i <= b and not (p["hit"] and rows[i][0] >= p["hit"]):
+            got += left * v * s * (rows[i][4] / first - 1)
+            left *= 1 - v
+    p["result"] = got + left * s * ((p["stop"] if p["hit"] else rows[b][4]) / first - 1)
     p["hours"] = (rows[b][0] - rows[a][0]) / HOUR
     before = rows[max(0, a - 14 * 24):a]
     days = [before[i:i + 24] for i in range(0, len(before) - 23, 24)]
@@ -346,7 +374,7 @@ def account_needed(ps, data, now):
     first a stopless cross account would have been liquidated, so their account is at least that big."""
     total, held = {}, {}
     for p in ps:
-        if p["events"][0][2] and "first" in p:
+        if any(v for _, k, v in p["events"] if k in ("open", "again")) and "first" in p:
             before = 0.0
             for t, pnl, size in _replay(p, data[p["symbol"]], now):
                 total[t] = total.get(t, 0.0) + pnl - before       # hourly changes, summed up below
@@ -361,9 +389,11 @@ def account_needed(ps, data, now):
 
 
 # ---------------------------------------------------------------- the simulation
-def simulate(ps, data, funds, now, balance, bank, risk, far, start=0, old=False):
+def simulate(ps, data, funds, now, balance, bank, risk, far, start=0, old=False, tp=False, least=None):
     """Copies the positions with one set of settings; returns final balance, deepest fall, worst trade, stops, trades.
     bank None = every trade the same size. far = distance of the stop when they gave none (None = really no stop).
+    least = {symbol: (smallest quantity, smallest USDT)} BingX accepts: a smaller order is not placed.
+    tp = close everything at the first target they named (what the live copier did until 24 Dec).
     old = the settings of 24 Dec: 10% margin x their leverage (200x), stop where one trade costs 30%."""
     ps = [p for p in ps if "first" in p and not p["late"] and p["t"] >= start]
     if not ps:
@@ -398,6 +428,9 @@ def simulate(ps, data, funds, now, balance, bank, risk, far, start=0, old=False)
             usd = 0.0                                            # the live copier's limit for all open copies together
         if not old and sum(sum(q * x for q, x in o["fills"]) for o in held.values()) + usd > equity * autotrade.OPEN_SIZE:
             usd = 0.0
+        q, u = (least or {}).get(p["symbol"], (0.0, 0.0))
+        if usd < max(q * price, u):
+            usd = 0.0
         if usd > 0:
             h["risk"] += usd * dist
             h["fills"].append((usd / price, price))
@@ -413,9 +446,16 @@ def simulate(ps, data, funds, now, balance, bank, risk, far, start=0, old=False)
         for n in list(held):                                     # stops first: the pessimistic order
             h = held[n]
             bar = bars.get(h["symbol"])
-            if not bar or bar[0] < t or not h["stop"]:
+            if not bar or bar[0] < t:
                 continue
             short = h["side"] == "short"
+            goal = tp and h.get("target")
+            if goal and not (h["stop"] and ((bar[2] >= h["stop"]) if short else (bar[3] <= h["stop"]))) and (
+                    (bar[3] <= goal) if short else (bar[2] >= goal)):
+                out(n, 1.0, goal, t)
+                continue
+            if not h["stop"]:
+                continue
             if (bar[2] >= h["stop"]) if short else (bar[3] <= h["stop"]):
                 out(n, 1.0, max(bar[1], h["stop"]) if short else min(bar[1], h["stop"]), t)
                 stops += 1
@@ -458,6 +498,9 @@ def simulate(ps, data, funds, now, balance, bank, risk, far, start=0, old=False)
                     else:
                         target = min(have + cap / 2, cap)
                 into(n, p, px, target, stop, equity)
+                goal = p["targets"].get(et)
+                if n in held and goal and s * (goal - px) > 0:
+                    held[n]["target"] = goal
         top = max(top, equity)
         fall = max(fall, 1 - equity / top)
     end = cash + sum(value(h, price[h["symbol"]]) for h in held.values() if h["symbol"] in price)
@@ -506,6 +549,12 @@ def coverage(reads, resolve, posts):
             "  açılışını görmediğimiz kapanış: %d" % n["orphan"]]
 
 
+def _market(p, btc, now):
+    """What the same direction in BTC brought from this entry to its end."""
+    a, b = _at(btc, p["t"]), _at(btc, p["hit"] or p["closed"] or now)
+    return None if a is None or b is None else ct._sign(p["side"]) * (btc[b][4] / btc[a][4] - 1)
+
+
 def listing(ps):
     """Every position on one line, to compare with the posts by eye."""
     out = ["", "İşlem listesi (sonuç: gönderi anından kapanışa ya da bugüne fiyat hareketi)"]
@@ -517,8 +566,13 @@ def listing(ps):
             time.strftime("%d.%m", time.localtime(p["t"] / 1000)), p["trader"], ct._short(p["symbol"])[:10], p["side"],
             "%.0fk$" % (p["events"][0][2] / 1000) if p["events"][0][2] else "?",
             _pc(abs(p["stop"] / p["first"] - 1)) if p["stop"] else "yok", "stop" if p["hit"] else "kapandı" if p["closed"] else "açık",
-            _pc(p["result"]), _pc(p["against"]), kinds, " (eski)" if p["late"] else ""))
+            _pc(p["result"]), _pc(p["against"]), kinds, (" (yeniden giriş)" if p["again"] else "") + (" (eski)" if p["late"] else "")))
     return out
+
+
+def _least():
+    return {c.get("symbol"): (bingx._num(c.get("tradeMinQuantity")), bingx._num(c.get("tradeMinUSDT")))
+            for c in ct._contract_rows()}
 
 
 def _pc(x):
@@ -535,7 +589,12 @@ def _usd(x):
 
 
 def describe(who, ps, data, now):
-    out = ["", "=" * 60, "%s: %d pozisyon" % (who, len(ps))]
+    """ps: whole positions; what is counted is every entry on its own (legs), measured by report()."""
+    out = ["", "=" * 60]
+    ps, whole = [x for x in legs(ps)], ps
+    for p in ps:
+        measure(p, data[p["symbol"]], now)
+    out.append("%s: %d giriş (%d pozisyon)" % (who, len(ps), len(whole)))
     ok = [p for p in ps if "first" in p]
     closed = [p for p in ok if p["closed"] or p["hit"]]
     out.append("Yazdığı stopa değen: %d, kapanışını paylaştığı: %d, hâlâ açık: %d%s" % (
@@ -556,6 +615,14 @@ def describe(who, ps, data, now):
             if won:
                 out.append("  stop %s olsaydı kazançlı işlemlerin %s'i erken kapanırdı" % (
                     _pc(d), _pc(sum(1 for x in won if x >= d) / len(won))))
+    if len(ok) > 6:
+        every = sorted(p["result"] for p in ok)
+        out.append("Giriş başına ortalama sonuç (açıklar dahil): %s · en iyi 3'ü olmasa %s · en kötü 3'ü olmasa %s" % (
+            _pc(statistics.fmean(every)), _pc(statistics.fmean(every[:-3])), _pc(statistics.fmean(every[3:]))))
+        btc = data.get("BTC-USDT")
+        same = [x for x in (_market(p, btc, now) for p in ok) if x is not None] if btc else []
+        if same:                                              # was it the choice of coins, or just a falling market?
+            out.append("Aynı saatlerde aynı yönde BTC açsaydın ortalama: %s" % _pc(statistics.fmean(same)))
     still = [p for p in ok if not p["closed"] and not p["hit"]]
     if still:
         out.append("Hâlâ açık olanlar şu an ortalama %s; en kötüsü %s" % (
@@ -581,7 +648,7 @@ def describe(who, ps, data, now):
         out.append("  en büyükleri: " + ", ".join("%s %s" % (ct._short(p["symbol"]), _usd(p["events"][0][2])) for p in big[:5]))
         if len(big) > 5:
             out.append("  en küçükleri: " + ", ".join("%s %s" % (ct._short(p["symbol"]), _usd(p["events"][0][2])) for p in big[-5:]))
-    low, peak = account_needed(ps, data, now)
+    low, peak = account_needed(whole, data, now)
     bank = max(low * 1.5, peak / 2)
     if bank:
         out.append("Aynı anda en büyük toplam pozisyon: %s · paylaştıklarında en derin düşüş: %s" % (_usd(peak), _usd(low)))
@@ -614,6 +681,7 @@ def report(balance=200.0, now=None):
                                             " (%d coinin verisi yok)" % len(missing) if missing else "")]
     if missing:
         out.append("⚠️ RAPOR EKSİK, sonuç çıkarma: verisi olmayanlar " + ", ".join(ct._short(s) for s in sorted(missing)))
+    least = _least()
     out += coverage(_rows(READS), ct._resolve, len(_rows(POSTS)))
     for who in ("Hiro", "F777"):
         mine = [p for p in ps if p["trader"] == who]
@@ -632,19 +700,22 @@ def report(balance=200.0, now=None):
                         "onların oranı" if b else "hep aynı boyut", risk * 100, "%%%g" % (far * 100) if far else "stopsuz"),
                         dict(bank=b, risk=risk, far=far)))
         for name, kw in rows:
-            r = simulate(mine, data, funds, now, balance, **kw)
+            r = simulate(mine, data, funds, now, balance, least=least, **kw)
             if not r:
                 continue
-            a = simulate([p for p in mine if p["t"] < mid], data, funds, now, balance, **kw)
-            b = simulate(mine, data, funds, now, balance, start=mid, **kw)
+            a = simulate([p for p in mine if p["t"] < mid], data, funds, now, balance, least=least, **kw)
+            b = simulate(mine, data, funds, now, balance, start=mid, least=least, **kw)
             out.append("%-42s %9.1f %9s %9.1f %5d   %s / %s" % (
                 name, r["end"], _pc(r["fall"]), r["worst"], r["stops"],
                 "%.0f" % a["end"] if a else "-", "%.0f" % b["end"] if b else "-"))
         n = sum(1 for p in mine if p["closed"] or p.get("hit"))
         if n < MIN_CLOSED:
             out.append("⚠️ Sadece %d kapanmış işlem var: bu tablo şans olabilir." % n)
+    singles = legs(ps)
+    for p in singles:
+        measure(p, data[p["symbol"]], now)
     out += ["", "Not: paylaşmadıkları ve sildikleri işlemler burada yok, gerçek sonuç daha kötü olabilir. İki yarıda da",
-            "artıda olmayan bir ayar güvenilir değildir."] + listing(ps)
+            "artıda olmayan bir ayar güvenilir değildir."] + listing(singles)
     text = "\n".join(out)
     with open(_path(REPORT), "w", encoding="utf-8") as f:
         f.write(text + "\n")

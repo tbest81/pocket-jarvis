@@ -477,6 +477,20 @@ def test_a_telegram_post_hands_the_plan_over_and_says_so(ex, monkeypatch):
     assert name == "_open" and p["stop"] == 21.0 and p["lev"] == 10.0 and p["kind"] == "open"
 
 
+def test_one_traders_posts_do_not_touch_the_copy_of_the_other(ex, monkeypatch):
+    got = []
+    monkeypatch.setattr(at, "_spawn", lambda fn, sym, notify, *a: got.append(fn.__name__))
+    storage.save(at.STATE, {"mode": "live", "held": {"INJ-USDT|short": {"entries": 1, "notional": 50, "trader": "Hiro"}}})
+    at.submit([("close", "INJ-USDT", "short", "F777"), ("reduce", "INJ-USDT", "short", 0.5, "F777")], print)
+    assert got == []
+    at.submit([("reduce", "INJ-USDT", "short", 0.5, "Hiro"), ("close", "INJ-USDT", "short", "Hiro")], print)
+    assert got == ["_reduce", "_close"]
+    ex.pos[("INJ-USDT", "short")] = 2.5
+    for kind in ("open", "add", "again"):
+        assert "Hiro'nun işlemini taşıyorum" in run(dict(plan(kind=kind), trader="F777"))[0]
+    assert ex.entries() == []
+
+
 def test_manual_cards_are_never_traded(ex, monkeypatch):
     got = []
     monkeypatch.setattr(at, "_spawn", lambda *a: got.append(a))

@@ -18,7 +18,7 @@ CONTRACTS = [{"symbol": "UNI-USDT"}, {"symbol": "ZEC-USDT"}, {"symbol": "1000PEP
              {"symbol": "NCSKSNDK2USD-USDT", "displayName": "SNDK-USDT"},
              {"symbol": "PAXG-USDT", "displayName": "PAXG(GOLD)-USDT"}, {"symbol": "龙虾-USDT"},
              {"symbol": "NCCOHEATINGOIL2USD-USDT", "displayName": "HEATING OIL-USDT"},
-             {"symbol": "NCCOWTIOIL2USD-USDT", "displayName": "Oil WTI-USDT"},
+             {"symbol": "NCCOWTIOIL2USD-USDT", "displayName": "Oil WTI-USDT"}, {"symbol": "EVAA-USDT"},
              {"symbol": "NCCOGOLD2USD-USDT", "displayName": "GOLD(XAU)-USDT"},
              {"symbol": "NCSISP5002USD-USDT", "displayName": "SP500-USDT"},
              {"symbol": "NCSKANTUS2USD-USDT", "displayName": "ANTUS(ANTHROPIC)-USDT"}] + \
@@ -102,7 +102,8 @@ def test_a_new_post_copies_their_share_of_their_account(bx):
 
 def test_a_big_share_is_cut_where_the_stop_costs_five_percent(bx):
     brain.ask("trade kasa f777 100.000", store=False)
-    auto(bx, card("SNDK", trader="F777", entry="100", price="99", stop="120", leverage="200", pnl_pct="+200", pnl_usdt="900"))
+    auto(bx, card("SNDK", trader="F777", entry="100", price="99", stop="120", leverage="200", pnl_pct="+200", pnl_usdt="900"),
+         sender="trader_F777")
     assert bx.said[0].startswith("🆕 F777: SNDK SHORT") and "Vadeli → SNDK" in bx.said[0]
     assert "Onların pozisyonu ~90.000 USDT" in bx.said[0]
     assert "Pozisyon: 31.00 USDT, teminat 0.15 (bakiyen 124.00; oranları %90, sınırda kestim)" in bx.said[0]
@@ -210,13 +211,13 @@ def test_a_bigger_or_smaller_card_is_an_addition_or_a_cut(bx, monkeypatch):
     auto(bx, sized("110", "120", "-2727.3"))                                   # 30,000 at a higher average
     assert "eklemiş" in bx.said[1] and acts[1][0] == "add" and acts[1][1]["total"]
     auto(bx, sized("110", "90", "2727.3"))                                     # 15,000 at the same average
-    assert "%50 küçültmüş" in bx.said[2] and acts[2][:3] == ("reduce", "ZEC-USDT", "short")
+    assert "%50 küçültmüş" in bx.said[2] and acts[2][:3] == ("reduce", "ZEC-USDT", "short") and acts[2][4] == "Hiro"
     assert acts[2][3] == pytest.approx(0.5, abs=0.01)
     auto(bx, card("ZECUSDT", closed_pct="50"))                                 # the same cut told in the other topic
     assert "ikinci kez kapatmadım" in bx.said[3] and len(acts) == 3
     monkeypatch.setattr(ct, "SAME_CUT", 0)
     auto(bx, card("ZECUSDT", closed_pct="50"))
-    assert acts[3] == ("reduce", "ZEC-USDT", "short", 0.5)
+    assert acts[3] == ("reduce", "ZEC-USDT", "short", 0.5, "Hiro")
     auto(bx, sized("110", "90", "1363.6"))                                     # the card after that cut: 7,500
     assert len(acts) == 4
 
@@ -240,6 +241,80 @@ def test_whose_trade_it_is():
     assert ct._who("Group Account", "https://x.com/groupaccount/status/1", "trader_F777 Group") == "F777"
     assert ct._who("hirozaki", "", "trader_F777") == "Hiro" and ct._who("AKE", "", "hirozaki_tg") == "Hiro"
     assert ct._who("someone", "SUI short", "someone Group") == "?"
+    assert ct._who("F777", "77$ stoplu HYPE long", "hirozaki_tg") == "Hiro"       # the model had copied an old name
+
+
+def test_only_the_followed_trader_is_copied_the_other_is_reported(bx, monkeypatch):
+    acts = []
+    monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
+    monkeypatch.setattr(ct.autotrade, "note", lambda: "BEN AÇIYORUM")
+    auto(bx, card("ZECUSDT", entry="100", new=True), sender="trader_F777")
+    auto(bx, card("ZECUSDT", entry="100", new=True), sender="hirozaki_tg")
+    assert [a[1]["trader"] for a in acts] == ["Hiro"]
+    assert "F777: ZEC SHORT" in bx.said[0] and "BEN AÇIYORUM" not in bx.said[0] and "BEN AÇIYORUM" in bx.said[1]
+    auto(bx, card("ZECUSDT", entry="104", price="104.1"), sender="trader_F777")              # nor an addition, nor again
+    auto(bx, card("ZECUSDT", entry="102", price="100"), sender="trader_F777")
+    assert len(acts) == 1
+    auto(bx, card("ZECUSDT", status="closed"), sender="trader_F777")
+    assert acts[1] == ("close", "ZEC-USDT", "short", "F777")
+    assert "sadece F777" in brain.ask("trade takip f777", store=False)
+    auto(bx, card("UNIUSDT", entry="4.25", new=True), sender="trader_F777")
+    assert acts[2][1]["trader"] == "F777" and "Kendim açtıklarım: F777" in brain.ask("trade durum", store=False)
+    assert "Hiro ve F777" in brain.ask("trade takip ikisi", store=False) and ct._load()["follow"] == ["Hiro", "F777"]
+
+
+def test_a_thousands_point_is_not_a_decimal_point():
+    (it,) = ct._items(json.dumps({"trades": [card("BTCUSDT", entry="84631.9", price="84.634", stop="87.500", target="81.500",
+                                                  leverage="10", pnl_pct="-0.02")]}))
+    assert (it["seen"], it["stop"], it["target"], it["misread"]) == (84634, 87500, 81500, False)
+    (it,) = ct._items(json.dumps({"trades": [card("SP500", entry="7.643", price="7719.43", pnl_usdt="-10000")]}))
+    assert it["their_entry"] == 7643 and it["size"] == pytest.approx(1e6, rel=1e-3)
+    (it,) = ct._items(json.dumps({"trades": [card("X", entry="1.2", price="0.9", stop="1.5")]}))
+    assert (it["their_entry"], it["seen"], it["stop"]) == (1.2, 0.9, 1.5)
+
+
+def test_a_position_whose_stop_was_reached_is_no_longer_offered(bx, monkeypatch):
+    get, asked = bingx._get, []
+
+    def candles(path, params=None, signed=False):
+        if path.endswith("klines"):
+            asked.append(params["symbol"])
+            return [{"time": params["startTime"] - 1, "high": "999", "low": "1"}, {"time": params["startTime"] + 9, **bar}]
+        return get(path, params, signed)
+    monkeypatch.setattr(bingx, "_get", candles)
+    auto(bx, card("ZECUSDT", entry="100", stop="120", new=True))
+    auto(bx, card("UNIUSDT", entry="4.25", new=True))
+    bar = {"high": "119", "low": "80"}
+    ct._expire()
+    assert not asked                                                                      # both only just opened
+    st = ct._load()
+    for s in st["signals"]:
+        s["t"] -= 7200
+    ct._save(st)
+    ct._expire()
+    assert asked == ["ZEC-USDT"] and all(s["open"] for s in ct._load()["signals"])
+    bar = {"high": "120", "low": "80"}
+    ct._expire()
+    assert [s["open"] for s in ct._load()["signals"]] == [False, True]
+    st = ct._load()
+    st["signals"][0]["open"] = True
+    ct._save(st)
+    bx.reads = []
+    ct.auto([], "günaydın", "hirozaki_tg", bx.said.append)                                # checked before every reading
+    assert [s["open"] for s in ct._load()["signals"]] == [False, True]
+    monkeypatch.setattr(bingx, "_get", lambda *a, **k: 1 / 0)
+    st = ct._load()
+    st["signals"][0]["open"] = True
+    ct._save(st)
+    ct._expire()                                                                          # BingX down: nothing happens
+    assert ct._load()["signals"][0]["open"]
+
+
+def test_the_strong_models_read_first_and_others_look_again(bx):
+    auto(bx, card("ZECUSDT", entry="100", new=True))
+    assert bx.asked[-1][0] == ct.config.STRONG_MODELS[0]
+    auto(bx, card("NOSUCHUSDT", entry="100", new=True))
+    assert bx.asked[-2][0] == ct.config.STRONG_MODELS[0] and ct.config.STRONG_MODELS[0] not in bx.asked[-1]
 
 
 def test_a_members_card_in_the_topic_is_ignored(bx):
@@ -270,7 +345,7 @@ def test_a_close_read_with_the_wrong_direction_still_closes(bx, monkeypatch):
     monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
     auto(bx, card("ZECUSDT", entry="100", new=True))
     auto(bx, card("ZECUSDT", side="long", status="closed"))
-    assert acts[1] == ("close", "ZEC-USDT", "short") and "ZEC SHORT işlemini kapattı" in bx.said[-1]
+    assert acts[1] == ("close", "ZEC-USDT", "short", "Hiro") and "ZEC SHORT işlemini kapattı" in bx.said[-1]
 
 
 def test_going_in_again_and_old_additions(bx, monkeypatch):
@@ -406,6 +481,7 @@ def test_numbers(raw, value):
                                       ("NOPE", None), ("龙虾USDT", "龙虾-USDT"), ("牛USDT", None),
                                       ("Oil WTI", "NCCOWTIOIL2USD-USDT"), ("USOIL", "NCCOWTIOIL2USD-USDT"),
                                       ("GOLD(XAU)", "NCCOGOLD2USD-USDT"), ("XAUUSD", "NCCOGOLD2USD-USDT"),
-                                      ("SP500 Perpetual", "NCSISP5002USD-USDT"), ("USDT", None)])
+                                      ("SP500 Perpetual", "NCSISP5002USD-USDT"), ("USDT", None),
+                                      ("EVAUSDT", "EVAA-USDT"), ("$EVA", "EVAA-USDT"), ("OILWTI", "NCCOWTIOIL2USD-USDT")])
 def test_coin_names(bx, name, sym):
     assert ct._resolve(name) == sym

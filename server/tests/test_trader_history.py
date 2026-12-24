@@ -88,6 +88,40 @@ def test_a_trade_ends_where_the_stop_they_named_was_reached():
     assert p["hit"] == T0 + H and p["result"] == pytest.approx(-0.2) and p["hours"] == 1
 
 
+def test_every_entry_is_measured_from_its_own_price():
+    """24 Dec: Hiro's two worst shorts were compared with their LAST entry and dropped as misread."""
+    rows = candles(100, 300, 600, 500, 400)
+    ps = th.positions(reads((0, item()), (2, item(their_entry=600.0, seen=600.0, stop=700.0, size=50.0)), (4, item(closed=True))), resolve)
+    a, b = built(th.legs(built(ps, rows, T0 + 4 * H)), rows, T0 + 4 * H)
+    assert ps[0]["first"] == 100 and a["result"] == pytest.approx(-3) and a["against"] == pytest.approx(5) and not a["again"]
+    assert b["result"] == pytest.approx(1 / 3) and b["again"] and b["stop"] == 700 and b["events"][0][2] == 50 and a["stop"] is None
+
+
+def test_a_stop_named_later_counts_only_from_then_on():
+    rows = candles(100, 130, 110, 100, 125)
+    rs = reads((0, item()), (3, item(stop=120.0)))
+    (p,) = built(th.legs(th.positions(rs, resolve)), rows, T0 + 4 * H)
+    assert p["hit"] == T0 + 4 * H
+
+
+def test_what_they_took_off_on_the_way_counts_at_its_price():
+    rows = candles(100, 50, 200)
+    (p,) = built(th.positions(reads((0, item()), (1, item(part=0.8)), (2, item(closed=True))), resolve), rows, T0 + 2 * H)
+    assert p["result"] == pytest.approx(0.8 * 0.5 - 0.2 * 1.0)
+
+
+def test_the_market_comparison():
+    p = {"t": T0, "hit": None, "closed": T0 + H, "side": "short"}
+    assert th._market(p, candles(100, 90), T0 + H) == pytest.approx(0.1)
+    assert th._market(p, candles(100, 90, 80, 70), T0 + 3 * H) == pytest.approx(0.1)          # only until it was closed
+
+
+def test_an_addition_belongs_to_the_entry_before_it():
+    rs = reads((0, item()), (1, item(their_entry=600.0, seen=600.0)), (2, item(part=0.5)))
+    a, b = th.legs(th.positions(rs, resolve))
+    assert [k for _, k, _ in a["events"]] == ["open"] and [k for _, k, _ in b["events"]] == ["open", "cut"]
+
+
 def test_a_price_that_does_not_fit_leaves_the_trade_out():
     rows = candles(3, 3)
     (p,) = th.positions(reads((0, item())), resolve)
@@ -177,6 +211,20 @@ def test_funding_is_paid_to_a_short_when_positive():
     rs, rows = reads((0, item(stop=120.0)), (2, item(closed=True))), candles(100, 100, 100)
     a, b = sim(rs, rows), sim(rs, rows, funds=[[T0 + H, 0.01]])
     assert b["end"] - a["end"] == pytest.approx(0.25)
+
+
+def test_the_first_target_can_close_everything_and_the_stop_comes_first():
+    rs = reads((0, item(stop=120.0, target=90.0)), (3, item(closed=True)))
+    rows = [[T0 + i * H, c, c, c, c] for i, c in enumerate((100, 90, 60, 50))]
+    assert sim(rs, rows, tp=True)["end"] == pytest.approx(202.5, abs=0.1) and sim(rs, rows)["end"] > 212
+    rows[1] = [T0 + H, 100, 121, 89, 100]
+    assert sim(rs, rows, tp=True)["stops"] == 1
+
+
+def test_an_order_below_bingx_minimum_is_not_placed():
+    rs, rows = reads((0, item(stop=120.0)), (2, item(closed=True))), candles(100, 95, 80)       # 25 USDT, 0.25 coins
+    assert sim(rs, rows, least={"A-USDT": (0.0, 26.0)}) is None and sim(rs, rows, least={"A-USDT": (0.26, 2.0)}) is None
+    assert sim(rs, rows, least={"A-USDT": (0.24, 24.0)})["n"] == 1
 
 
 def test_all_open_copies_stay_under_the_common_limit():
@@ -293,6 +341,7 @@ def test_the_whole_report_runs(monkeypatch, capsys):
     start = T0 - 15 * th.DAY
     rows = [{"time": start + k * H, "open": 100, "high": 103, "low": 97, "close": 100 - 0.01 * (k % 50)} for k in range(500)]
     monkeypatch.setattr(ct, "_resolve", resolve)
+    monkeypatch.setattr(ct, "_contract_rows", lambda: [])
     th._memo.clear()
 
     def bingx(path, params=None):
@@ -301,7 +350,7 @@ def test_the_whole_report_runs(monkeypatch, capsys):
         return [{"fundingTime": T0, "fundingRate": "0.0001"}]
     monkeypatch.setattr(th.bingx, "_get", bingx)
     text = th.report(200.0, now)
-    assert "Hiro: 12 pozisyon" in text and "kapanışını paylaştığı: 9" in text and "Stop yazdığı: 12/12" in text
+    assert "Hiro: 12 giriş (12 pozisyon)" in text and "kapanışını paylaştığı: 9" in text and "Stop yazdığı: 12/12" in text
     assert "eski ayar" in text and "onların oranı, işlem başı %5, stop yoksa %100" in text and "şans olabilir" in text
     assert "RAPOR EKSİK" not in text and "İşlem listesi" in text and text.count("kapandı") >= 9
     assert "sakin coinler" in text and "Kasa tahmini" in text

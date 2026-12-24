@@ -212,6 +212,8 @@ def _gate(p, st, eq, rule):
         return "stop yok ya da fiyat onların stopunu geçmiş"
     if not rule or str(rule.get("apiStateOpen", "true")).lower() == "false" or str(rule.get("status", 1)) == "0":
         return "BingX bu kontratta API ile pozisyon açtırmıyor"
+    if held and p.get("trader") and held.get("trader") not in (p["trader"], None, "?"):
+        return "bu coinde %s'nun işlemini taşıyorum" % held["trader"]
     if p["kind"] == "open" and held:
         return "bu işlemi zaten açtım"
     if p["kind"] == "add":
@@ -581,10 +583,14 @@ def _spawn(fn, sym, notify, *a):
 
 
 def submit(actions, notify):
-    """actions from copytrade: ("open"|"add"|"again", plan), ("close", symbol, side) or ("reduce", symbol, side, share)."""
+    """actions from copytrade: ("open"|"add"|"again", plan), ("close", symbol, side, trader) or
+    ("reduce", symbol, side, share, trader)."""
     if mode() == "off" or not _creds()[0]:
         return
     for a in actions:
+        who = a[-1] if a[0] in ("close", "reduce") else None       # F777 closing his UNI must not close Hiro's copy
+        if who and _load()["held"].get("%s|%s" % (a[1], a[2]), {}).get("trader", who) not in (who, "?"):
+            continue
         if a[0] == "reduce":
             _spawn(_reduce, a[1], notify, a[1], a[2], a[3], notify)
         elif a[0] == "close":
@@ -629,8 +635,9 @@ def _cmd_mode(text, m):
         return "🧪 Deneme modu: işlemleri hesaplayıp BingX'e test emri gönderirim, gerçek emir yok."
     _set("live")
     from . import copytrade
-    return ("🤖 Otomatik işlem AÇIK: Hiro/F777'nin yeni işlemlerini onların oranı ve kaldıracıyla açarım; bir işlem "
-            "stopta en fazla bakiyenin %%%g'i. Durdurmak için 'trade dur'." % (copytrade._load()["risk"] * 100))
+    return ("🤖 Otomatik işlem AÇIK: %s işlemlerini onların oranı ve kaldıracıyla açarım; bir işlem "
+            "stopta en fazla bakiyenin %%%g'i. Durdurmak için 'trade dur'." % (
+                " ve ".join(copytrade._load()["follow"]), copytrade._load()["risk"] * 100))
 
 
 def _cmd_close(text, m):

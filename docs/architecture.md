@@ -41,7 +41,10 @@ own trading key (`secrets/bingx_trade.json`). copytrade computes the plan (contr
 and the weight: their position (profit / percentage x leverage on the card) as a share of their account (`trade kasa`),
 capped where the stop costs `trade pay` percent of the balance (5) for the coin, additions included; an unknown size
 takes half of the cap. A trade counts only when it is Hiro's or F777's (the card, else the X link in the text, else who
-wrote the post). The model is told which positions are open, so "stop oldu" without a coin closes the right one; a
+wrote the post; a post by Hiro himself is always his). Orders are opened only for the followed trader (`trade takip`,
+default Hiro: copying F777's last six months lost money at 2% and 5% per trade), the other one is reported; a post by one
+never closes or changes the copy of the other. The strong models read a post first, others look again at a card that does
+not add up. A position whose stop the price has reached is taken off the open list. The model is told which positions are open, so "stop oldu" without a coin closes the right one; a
 different entry at the current price is a new entry ("again"), an average the price has left is an old addition and is
 not copied. A card that shows a smaller position is a cut only after a second reading confirms it.
 autotrade turns the weight into coins from the live balance, rounded down, keeps all open copies together under 40% of
@@ -52,7 +55,9 @@ position back: an oversized fill is cut, a missing stop is placed again or the p
 them closes the same share of his (rounded down; 95% or more closes it all), a full close closes it.
 
 `server/trader_history.py` (run by hand: `fetch`, `read`, `report`) measures the traders from their old posts with the
-same reading and matching code as the live copier and simulates copying them; files in `jarvis-data/history`.
+same reading and matching code as the live copier and simulates copying them; files in `jarvis-data/history`. Every entry (`legs`) is measured from the price of its own post,
+partial closes count at their own price, the same direction in BTC shows how much was only the market, and orders below
+BingX's minimum are left out.
 
 ### One question, step by step
 
