@@ -22,6 +22,7 @@ H = th.HOUR
 @pytest.fixture(autouse=True)
 def clean(monkeypatch):
     shutil.rmtree(th.DIR, ignore_errors=True)
+    th._memo.clear()
     monkeypatch.setattr(th.time, "sleep", lambda s: None)
     yield
     shutil.rmtree(th.DIR, ignore_errors=True)
@@ -54,7 +55,7 @@ def built(ps, rows, now):
 
 # ---------------------------------------------------------------- positions
 def test_posts_become_positions_with_additions_cuts_and_closes():
-    ps = th.positions(reads((0, item(size=1000.0)), (1, item(size=1010.0)), (2, item(their_entry=110.0, size=3000.0)),
+    ps = th.positions(reads((0, item(size=1000.0)), (1, item(size=1010.0)), (2, item(their_entry=110.0, size=3000.0, seen=120.0)),
                             (3, item(their_entry=110.0, size=1500.0)), (3, item(part=0.5)),
                             (4, item(closed=True)), (5, item(closed=True)), (6, item(size=500.0))), resolve)
     assert [k for _, k, _ in ps[0]["events"]] == ["open", "add", "cut", "close"]          # the cut told twice counts once
@@ -66,7 +67,33 @@ def test_misread_cards_other_traders_and_unknown_coins_are_left_out():
     assert th.positions(reads((0, item())), lambda n: None) == []
 
 
+def test_a_close_read_the_wrong_way_round_and_a_second_entry():
+    ps = th.positions(reads((0, item(seen=100.1)), (5, item(their_entry=130.0, seen=130.1, stop=150.0)),
+                            (6, item(their_entry=160.0, seen=90.0)), (9, item(side="long", closed=True))), resolve)
+    assert len(ps) == 1 and [k for _, k, _ in ps[0]["events"]] == ["open", "again", "close"] and ps[0]["plans"][T0 + 5 * H] == (150, 130)
+
+
+def test_the_reader_is_told_what_is_open(monkeypatch):
+    monkeypatch.setattr(th, "_resolve", resolve)
+    rs = reads((0, item()), (1, item("BUSDT")), (2, item("BUSDT", closed=True)))
+    text = th._open_now(rs, T0 + 9 * H)
+    assert "- Hiro: A short, entry 100.00" in text and ": B " not in text and th._open_now(rs, T0) == ""
+
+
 # ---------------------------------------------------------------- measurements
+def test_a_trade_ends_where_the_stop_they_named_was_reached():
+    """24 Dec: a long they had stopped out in July was counted as still open and 80% down."""
+    rows = candles(100, 110, 100, 300, high={1: 125})
+    (p,) = built(th.positions(reads((0, item(stop=120.0))), resolve), rows, T0 + 3 * H)
+    assert p["hit"] == T0 + H and p["result"] == pytest.approx(-0.2) and p["hours"] == 1
+
+
+def test_a_price_that_does_not_fit_leaves_the_trade_out():
+    rows = candles(3, 3)
+    (p,) = th.positions(reads((0, item())), resolve)
+    assert not th.measure(p, rows, T0 + H) and "first" not in p
+
+
 def test_result_and_worst_move_against_a_short():
     rows = candles(100, 110, 150, 90, high={2: 160})
     (p,) = built(th.positions(reads((0, item()), (3, item(closed=True))), resolve), rows, T0 + 3 * H)
@@ -88,7 +115,7 @@ def test_the_account_must_have_survived_the_deepest_fall():
 
 def test_an_addition_is_bought_at_its_own_price():
     rows = candles(100, 200, 200, 150)
-    ps = built(th.positions(reads((0, item(size=1000.0)), (1, item(their_entry=150.0, size=3000.0)),
+    ps = built(th.positions(reads((0, item(size=1000.0)), (1, item(their_entry=150.0, size=3000.0, seen=200.0)),
                                   (3, item(closed=True))), resolve), rows, T0 + 3 * H)
     path = list(th._replay(ps[0], rows, T0 + 3 * H))                                       # 10 coins at 100, 10 at 200
     assert path[2][1] == pytest.approx(-1000) and path[3][1] == pytest.approx(0) and path[3][2] == 0
@@ -113,6 +140,16 @@ def test_their_share_of_their_account_is_copied_up_to_the_limit():
     assert small["end"] == pytest.approx(200 + 2, abs=0.05)                                # 5% of 200 = 10 USDT
     big = sim(reads((0, item(stop=120.0, size=90000.0)), (1, item(closed=True))), candles(100, 80), bank=100000.0)
     assert big["end"] == pytest.approx(200 + 10, abs=0.2)                                  # 25% of 200, not 90%
+
+
+def test_after_a_stop_a_second_entry_is_copied_again():
+    rs = reads((0, item(stop=120.0, size=90.0)), (3, item(their_entry=80.0, seen=80.0, stop=96.0, size=90.0)), (4, item(closed=True)))
+    r = sim(rs, candles(100, 110, 90, 80, 72, high={1: 125}), bank=100.0)
+    assert r["stops"] == 1 and r["n"] == 2 and r["end"] == pytest.approx(190 + 190 * 0.25 * 0.1, abs=0.5)
+
+
+def test_an_entry_the_price_has_left_is_not_copied():
+    assert sim(reads((0, item(their_entry=110.0)), (1, item(closed=True))), candles(100, 50)) is None
 
 
 def test_a_stop_costs_the_risk_and_a_jump_costs_more():
@@ -212,20 +249,38 @@ def test_reading_is_saved_as_it_goes_and_stops_when_the_quota_is_used_up(monkeyp
                            "parent": "0" if i == 1 else None})
     seen = []
 
-    def model(parts, text, models):
+    def model(parts, text, models, known):
         seen.append((text, tuple(models)))
         if len(seen) == 2:
             raise ValueError("not json")
         if len(seen) > 3:
             raise llm.LLMUnavailable("429")
-        return [item(trader="?")]
+        return [item(trader="Group Account")]
     monkeypatch.setattr(ct, "_read", model)
+    monkeypatch.setattr(ct, "_resolve", resolve)
     assert th.read(100) == 5
     rows = th._rows(th.READS)
     assert [r["id"] for r in rows] == ["0", "1", "2"] and rows[0]["items"][0]["trader"] == "F777" and rows[1]["items"] == []
     assert "earlier post: p0" in seen[1][0] and len(seen) == 7 and len(seen[0][1]) == 1
     monkeypatch.setattr(ct, "_read", lambda *a, **k: [])
     assert th.read(2) == 3 and th.read(100) == 0
+
+
+def test_a_busy_model_is_asked_again_at_the_end_and_knows_the_open_positions(monkeypatch):
+    for i in range(3):
+        th._add(th.POSTS, {"id": str(i), "t": T0 + i * H, "text": "p%d" % i, "files": [], "mime": [], "sender": "hirozaki",
+                           "parent": None})
+    seen = []
+
+    def model(parts, text, models, known):
+        seen.append((text, known))
+        if len(seen) == 2:
+            raise llm.LLMUnavailable("busy")
+        return [item("C%sUSDT" % text[1])]
+    monkeypatch.setattr(ct, "_read", model)
+    monkeypatch.setattr(ct, "_resolve", resolve)
+    assert th.read(100) == 0 and [t for t, _ in seen] == ["p0", "p1", "p2", "p1"]
+    assert "C0 short" in seen[2][1] and "C2" not in seen[3][1]                 # only what was open before that post
 
 
 def test_the_whole_report_runs(monkeypatch, capsys):
@@ -238,6 +293,7 @@ def test_the_whole_report_runs(monkeypatch, capsys):
     start = T0 - 15 * th.DAY
     rows = [{"time": start + k * H, "open": 100, "high": 103, "low": 97, "close": 100 - 0.01 * (k % 50)} for k in range(500)]
     monkeypatch.setattr(ct, "_resolve", resolve)
+    th._memo.clear()
 
     def bingx(path, params=None):
         if path.endswith("klines"):
@@ -245,7 +301,7 @@ def test_the_whole_report_runs(monkeypatch, capsys):
         return [{"fundingTime": T0, "fundingRate": "0.0001"}]
     monkeypatch.setattr(th.bingx, "_get", bingx)
     text = th.report(200.0, now)
-    assert "Hiro: 12 pozisyon" in text and "Kapanışını paylaştığı: 9" in text and "Stop yazdığı: 12/12" in text
+    assert "Hiro: 12 pozisyon" in text and "kapanışını paylaştığı: 9" in text and "Stop yazdığı: 12/12" in text
     assert "eski ayar" in text and "onların oranı, işlem başı %5, stop yoksa %100" in text and "şans olabilir" in text
     assert "RAPOR EKSİK" not in text and "İşlem listesi" in text and text.count("kapandı") >= 9
     assert "sakin coinler" in text and "Kasa tahmini" in text

@@ -40,7 +40,10 @@ command (`trade deneme` = BingX test endpoint, `trade canlı` = real orders, `tr
 own trading key (`secrets/bingx_trade.json`). copytrade computes the plan (contract, side, leverage, stop, target)
 and the weight: their position (profit / percentage x leverage on the card) as a share of their account (`trade kasa`),
 capped where the stop costs `trade pay` percent of the balance (5) for the coin, additions included; an unknown size
-takes half of the cap. A card that shows a smaller position is a cut only after a second reading confirms it.
+takes half of the cap. A trade counts only when it is Hiro's or F777's (the card, else the X link in the text, else who
+wrote the post). The model is told which positions are open, so "stop oldu" without a coin closes the right one; a
+different entry at the current price is a new entry ("again"), an average the price has left is an old addition and is
+not copied. A card that shows a smaller position is a cut only after a second reading confirms it.
 autotrade turns the weight into coins from the live balance, rounded down, keeps all open copies together under 40% of
 the balance at their stops and all positions in the account under 3x the balance, refuses anything above the planned size,
 sends a post-only limit entry with the stop attached (one clientOrderId per post, so a re-read post or a lost reply

@@ -374,6 +374,8 @@ def _open(p, notify):
     hedge = _hedge()
     ps = side.upper() if hedge else "BOTH"
     amount, _ = _position(sym, side, hedge)
+    if p["kind"] == "again":                      # they went in anew: an addition for him only if he is still in
+        p = dict(p, kind="add" if st["held"].get(key) and amount else "open")
     if st["held"].get(key) and not amount:        # the stop or the target closed it: forget it
         with storage.lock(STATE):
             st = _load()
@@ -579,7 +581,7 @@ def _spawn(fn, sym, notify, *a):
 
 
 def submit(actions, notify):
-    """actions from copytrade: ("open"|"add", plan), ("close", symbol, side) or ("reduce", symbol, side, share)."""
+    """actions from copytrade: ("open"|"add"|"again", plan), ("close", symbol, side) or ("reduce", symbol, side, share)."""
     if mode() == "off" or not _creds()[0]:
         return
     for a in actions:

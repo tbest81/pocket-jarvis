@@ -400,6 +400,15 @@ def test_a_partial_close_lowers_the_open_risk(ex):
 
 
 # ---------------------------------------------------------------- additions and closing
+def test_going_in_again_opens_anew_after_a_stop_and_adds_while_he_is_still_in(ex):
+    run(plan())
+    assert "(2/3. giriş)" in run(plan(kind="again", entry=20.5, price=20.5, post="b"))[-1]
+    ex.pos[("INJ-USDT", "short")] = 0                            # stopped out; the traders open the coin once more
+    said = run(plan(kind="again", entry=20.0, post="c"))
+    assert "(1/3. giriş)" in said[-1] and len(ex.entries()) == 3
+    assert "uzaklaşmış" in run(plan("ETH-USDT", kind="again", entry=3300, price=3000, stop=3600, post="d"))[0]
+
+
 def test_additions_up_to_three_entries(ex):
     run(plan(post="a1"))
     for n in (2, 3):
@@ -456,7 +465,7 @@ def test_a_close_of_a_trade_jarvis_did_not_open_does_nothing(ex):
 def test_a_telegram_post_hands_the_plan_over_and_says_so(ex, monkeypatch):
     got = []
     monkeypatch.setattr(at, "_spawn", lambda fn, sym, notify, *a: got.append((fn.__name__, a)))
-    monkeypatch.setattr(copytrade, "_read", lambda parts, text, hint="", models=None: [dict(
+    monkeypatch.setattr(copytrade, "_read", lambda parts, text, hint="", models=None, known="": [dict(
         name="INJUSDT", side="short", closed=False, trader="Hiro", their_entry=20.0, seen=20.0, stop=21.0,
         stop_pct=None, target=None, leverage=10.0, reason="", new=True, pnl=None, misread=False)])
     monkeypatch.setattr(copytrade, "_resolve", lambda name: "INJ-USDT")

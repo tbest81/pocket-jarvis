@@ -5,6 +5,7 @@ different settings would have done to a small account. Research only: it places 
 
     python trader_history.py fetch [days]     download the posts and cards (Jarvis must be stopped: one login)
     python trader_history.py read [max]       read the cards with Gemini, saved as it goes; run again to continue
+    python trader_history.py reread [max]     forget the readings and start over (after the reading rules changed)
     python trader_history.py report [balance] the measurements and the simulation
 
 Run as the jarvis user in /home/jarvis/app. Everything is kept in jarvis-data/history.
@@ -102,13 +103,31 @@ def fetch(days, client=None, login=None):
 
 
 # ---------------------------------------------------------------- 2. read
-def read(limit=READ_MAX, pause=READ_PAUSE):
+_memo = {}
+
+
+def _resolve(name):
+    if name not in _memo:
+        _memo[name] = ct._resolve(name)
+    return _memo[name]
+
+
+def _open_now(reads, before):
+    """The positions still open before this moment, for copytrade._known()."""
+    ps = positions([r for r in reads if r["t"] < before], _resolve)
+    return ct._known([(p["trader"], ct._short(p["symbol"]), p["side"], p["entry"]) for p in ps if not p["closed"]])
+
+
+def read(limit=READ_MAX, pause=READ_PAUSE, model=None):
     posts = sorted(_rows(POSTS), key=lambda p: p["t"])
-    done = {r["id"] for r in _rows(READS)}
+    reads = _rows(READS)
+    done = {r["id"] for r in reads}
     texts = {p["id"]: p["text"] for p in posts}
     todo, n, misses = [p for p in posts if p["id"] not in done], 0, 0
-    model = config.FAST_MODELS[1:2]                   # not the model Jarvis answers him with
-    for p in todo[:limit]:
+    model = model or config.FAST_MODELS[:1]           # the model that reads the live posts, so this measures it too
+    queue = todo[:limit]
+    while queue:
+        p = queue.pop(0)
         parts = []
         for name, mime in zip(p["files"], p["mime"]):
             with open(_path(name), "rb") as f:
@@ -117,7 +136,7 @@ def read(limit=READ_MAX, pause=READ_PAUSE):
         if texts.get(p["parent"]):
             text += "\n(This is a reply to an earlier post: %s)" % texts[p["parent"]][:500]
         try:
-            items = ct._read(parts, text, models=model)
+            items = ct._read(parts, text, models=model, known=_open_now(reads, p["t"]))
             misses = 0
         except llm.LLMUnavailable as e:
             misses += 1
@@ -126,19 +145,20 @@ def read(limit=READ_MAX, pause=READ_PAUSE):
                 print("Günlük kota dolmuş olabilir. Kaldığı yerden devam için aynı komutu yarın çalıştır.")
                 break
             time.sleep(pause * 6)
+            queue.append(p)                                   # tried again at the end; the report sorts by time
             continue
         except (ValueError, llm.LLMBadRequest) as e:      # an answer that is not JSON: this post is given up
             items = []
             print("Okunamadı:", p["id"], str(e)[:80], flush=True)
         for it in items:
-            if it["trader"] == "?":
-                it["trader"] = ct._trader(p["sender"])
-        _add(READS, {"id": p["id"], "t": p["t"], "items": items})
+            it["trader"] = ct._who(it["trader"], text, p["sender"])
+        reads.append({"id": p["id"], "t": p["t"], "items": items})
+        _add(READS, reads[-1])
         n += 1
         if n % 25 == 0:
             print("%d / %d gönderi okundu" % (n, len(todo)), flush=True)
         time.sleep(pause)
-    left = len(todo) - n
+    left = len({p["id"] for p in posts} - {r["id"] for r in reads})
     print("Okunan: %d, kalan: %d." % (n, left))
     return left
 
@@ -155,6 +175,9 @@ def positions(reads, resolve):
                 continue
             key = (it["trader"], sym, it["side"])
             p = live.get(key)
+            if it["closed"] and not p:                          # the direction of a closing card is easily misread
+                key = (it["trader"], sym, "long" if it["side"] == "short" else "short")
+                p = live.get(key)
             if it["closed"]:
                 if p:
                     p["events"].append((r["t"], "close", None))
@@ -164,8 +187,11 @@ def positions(reads, resolve):
             if not p:
                 if it.get("part"):
                     continue
+                it = dict(it, stop=ct._their_stop(it))
+                # plans: the stop and the entry every entry post named, {time: (stop, entry)}
                 p = {"trader": it["trader"], "symbol": sym, "side": it["side"], "t": r["t"], "entry": it["their_entry"],
-                     "size": it.get("size"), "stop": ct._their_stop(it), "late": it.get("new") is False,
+                     "size": it.get("size"), "stop": it["stop"],
+                     "plans": {r["t"]: (it["stop"], it["their_entry"])}, "late": it.get("new") is False,
                      "events": [(r["t"], "open", it.get("size"))], "closed": None, "exit": None, "peak": it.get("size")}
                 live[key] = p
                 out.append(p)
@@ -179,6 +205,12 @@ def positions(reads, resolve):
                 cuts[key] = (r["t"], change[1])
                 p["events"].append((r["t"], "cut", change[1]))
                 p["size"] = it.get("size") or (p["size"] * (1 - change[1]) if p["size"] else None)
+            elif change and change[0] == "late":
+                p["entry"] = it["their_entry"]
+            elif change and change[0] == "again":
+                p["events"].append((r["t"], "again", it.get("size")))
+                p["entry"], p["size"] = it["their_entry"], it.get("size")
+                p["plans"][r["t"]] = (ct._their_stop(it), it["their_entry"])
             elif change:
                 p["events"].append((r["t"], "add", it.get("size")))
                 p["entry"], p["size"] = it.get("their_entry") or p["entry"], it.get("size") or p["size"]
@@ -265,10 +297,19 @@ def measure(p, rows, now):
     if a is None or b is None or b < a:
         return False
     first = p["first"] = rows[a][4]
+    if p["entry"] and not 0.5 < first / p["entry"] < 2 and not p["late"]:
+        p["wrong"] = True                                     # another contract, or a misread price: leave it out
+        del p["first"]
+        return False
+    p["hit"] = None                                           # when the stop they named was reached before the close
+    for i in range(a + 1, b + 1):
+        if p["stop"] and s * (first - p["stop"]) > 0 and ((rows[i][2] >= p["stop"]) if s < 0 else (rows[i][3] <= p["stop"])):
+            p["hit"], b = rows[i][0], i
+            break
     span = rows[a + 1:b + 1]
     worst = first if not span else max(r[2] for r in span) if s < 0 else min(r[3] for r in span)
     p["against"] = max(0.0, -s * (worst / first - 1))
-    p["result"] = s * (rows[b][4] / first - 1)
+    p["result"] = s * ((p["stop"] if p["hit"] else rows[b][4]) / first - 1)
     p["hours"] = (rows[b][0] - rows[a][0]) / HOUR
     before = rows[max(0, a - 14 * 24):a]
     days = [before[i:i + 24] for i in range(0, len(before) - 23, 24)]
@@ -288,8 +329,8 @@ def _replay(p, rows, now):
         while events and events[0][0] < t + HOUR:
             _, k, v = events.pop(0)
             coins = sum(q for q, _ in fills)
-            if k in ("open", "add") and v:
-                new = v / (p["entry"] or px) - coins if k == "add" else v / px
+            if k in ("open", "add", "again") and v:
+                new = v / (p["entry"] or px) - coins if k == "add" else v / px     # "again" comes on top
                 if new > 0:
                     fills.append((new, px))
             elif k in ("cut", "close"):
@@ -388,26 +429,34 @@ def simulate(ps, data, funds, now, balance, bank, risk, far, start=0, old=False)
         if equity <= balance * 0.01:                             # cross margin: everything goes at once
             return {"end": 0.0, "fall": 1.0, "worst": min(results + [-balance]), "stops": stops, "n": len(results) + len(held)}
         while e < len(events) and events[e][0] < t + HOUR:
-            _, n, kind, v = events[e]
+            et, n, kind, v = events[e]
             e += 1
             p = ps[n]
             px = price.get(p["symbol"])
-            if not px or (kind != "open" and n not in held):
+            if not px or (kind not in ("open", "again") and n not in held):
                 continue                                         # already stopped out: later posts do not matter
+            their_stop, their = p["plans"].get(et, (held[n]["stop"] if n in held else None, None))
+            if their and n not in held:
+                bar = bars[p["symbol"]]                          # the live copier does not chase a price that ran
+                if not bar[3] * (1 - autotrade.SLIPPAGE) <= their <= bar[2] * (1 + autotrade.SLIPPAGE):
+                    continue
             s = ct._sign(p["side"])
             if kind == "close":
                 out(n, 1.0, px, t)
             elif kind == "cut":
                 out(n, min(1.0, v), px, t)
             else:
-                stop = p["stop"] if p["stop"] and s * (px - p["stop"]) > 0 else px * (1 - s * far) if far else None
+                stop = their_stop if their_stop and s * (px - their_stop) > 0 else px * (1 - s * far) if far else None
                 if old:
                     stop, target = px * (1 - s * 0.015), equity * 20 * (1 + len(held.get(n, {"fills": []})["fills"]))
                 else:
                     dist = abs(px - stop) / px if stop else 1.0
                     cap = min(risk / dist, 1.0) * equity
                     have = sum(q for q, _ in held[n]["fills"]) * px if n in held else 0.0
-                    target = min(equity * v / bank, cap) if bank and v else min(have + cap / 2, cap)
+                    if bank and v:
+                        target = min(equity * v / bank + (have if kind == "again" else 0.0), cap)
+                    else:
+                        target = min(have + cap / 2, cap)
                 into(n, p, px, target, stop, equity)
         top = max(top, equity)
         fall = max(fall, 1 - equity / top)
@@ -437,7 +486,7 @@ def coverage(reads, resolve, posts):
                 n["unknown"] += 1
                 names[it["name"]] = names.get(it["name"], 0) + 1
             else:
-                key = (it["trader"], sym, it["side"])
+                key = (it["trader"], sym)
                 if not it["closed"]:
                     if not it.get("part"):
                         live.add(key)
@@ -463,11 +512,11 @@ def listing(ps):
     for p in sorted(ps, key=lambda p: p["t"]):
         if "first" not in p:
             continue
-        kinds = "".join({"add": "+", "cut": "-"}.get(k, "") for _, k, _ in p["events"])
+        kinds = "".join({"add": "+", "cut": "-", "again": "*"}.get(k, "") for _, k, _ in p["events"])
         out.append("%s %-5s %-10s %-5s %8s  stop %-6s %-7s %7s  terse %6s %s%s" % (
             time.strftime("%d.%m", time.localtime(p["t"] / 1000)), p["trader"], ct._short(p["symbol"])[:10], p["side"],
             "%.0fk$" % (p["events"][0][2] / 1000) if p["events"][0][2] else "?",
-            _pc(abs(p["stop"] / p["first"] - 1)) if p["stop"] else "yok", "kapandı" if p["closed"] else "açık",
+            _pc(abs(p["stop"] / p["first"] - 1)) if p["stop"] else "yok", "stop" if p["hit"] else "kapandı" if p["closed"] else "açık",
             _pc(p["result"]), _pc(p["against"]), kinds, " (eski)" if p["late"] else ""))
     return out
 
@@ -488,8 +537,10 @@ def _usd(x):
 def describe(who, ps, data, now):
     out = ["", "=" * 60, "%s: %d pozisyon" % (who, len(ps))]
     ok = [p for p in ps if "first" in p]
-    closed = [p for p in ok if p["closed"]]
-    out.append("Kapanışını paylaştığı: %d, paylaşmadığı ya da hâlâ açık: %d" % (len(closed), len(ok) - len(closed)))
+    closed = [p for p in ok if p["closed"] or p["hit"]]
+    out.append("Yazdığı stopa değen: %d, kapanışını paylaştığı: %d, hâlâ açık: %d%s" % (
+        sum(1 for p in ok if p["hit"]), sum(1 for p in ok if p["closed"] and not p["hit"]), len(ok) - len(closed),
+        "" if len(ok) == len(ps) else ", fiyatı uymadığı için çıkarılan: %d" % (len(ps) - len(ok))))
     if closed:
         wins = [p["result"] for p in closed if p["result"] > 0]
         losses = [p["result"] for p in closed if p["result"] <= 0]
@@ -505,9 +556,9 @@ def describe(who, ps, data, now):
             if won:
                 out.append("  stop %s olsaydı kazançlı işlemlerin %s'i erken kapanırdı" % (
                     _pc(d), _pc(sum(1 for x in won if x >= d) / len(won))))
-    still = [p for p in ok if not p["closed"]]
+    still = [p for p in ok if not p["closed"] and not p["hit"]]
     if still:
-        out.append("Kapanışı görünmeyenler şu an ortalama %s; en kötüsü %s" % (
+        out.append("Hâlâ açık olanlar şu an ortalama %s; en kötüsü %s" % (
             _pc(statistics.fmean(p["result"] for p in still)), _pc(min(p["result"] for p in still))))
     given = [abs(p["stop"] / p["first"] - 1) for p in ok if p["stop"]]
     out.append("Stop yazdığı: %d/%d%s" % (len(given), len(ok), ", ortanca uzaklık " + _pc(statistics.median(given)) if given else ""))
@@ -589,7 +640,7 @@ def report(balance=200.0, now=None):
             out.append("%-42s %9.1f %9s %9.1f %5d   %s / %s" % (
                 name, r["end"], _pc(r["fall"]), r["worst"], r["stops"],
                 "%.0f" % a["end"] if a else "-", "%.0f" % b["end"] if b else "-"))
-        n = sum(1 for p in mine if p["closed"])
+        n = sum(1 for p in mine if p["closed"] or p.get("hit"))
         if n < MIN_CLOSED:
             out.append("⚠️ Sadece %d kapanmış işlem var: bu tablo şans olabilir." % n)
     out += ["", "Not: paylaşmadıkları ve sildikleri işlemler burada yok, gerçek sonuç daha kötü olabilir. İki yarıda da",
@@ -606,6 +657,10 @@ def main(argv):
     if what == "fetch":
         fetch(int(argv[1]) if len(argv) > 1 else 180)
     elif what == "read":
+        read(int(argv[1]) if len(argv) > 1 else READ_MAX)
+    elif what == "reread":
+        if os.path.exists(_path(READS)):
+            os.replace(_path(READS), _path("reads_old.jsonl"))
         read(int(argv[1]) if len(argv) > 1 else READ_MAX)
     elif what == "report":
         report(float(argv[1]) if len(argv) > 1 else 200.0)

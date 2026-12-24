@@ -16,6 +16,11 @@ from jarvis.skills import bingx, copytrade as ct, docs, quiz  # noqa: E402
 CONTRACTS = [{"symbol": "UNI-USDT"}, {"symbol": "ZEC-USDT"}, {"symbol": "1000PEPE-USDT"},
              {"symbol": "INIT-USDT", "tradeMinUSDT": "5"}, {"symbol": "CLO-USDT"},
              {"symbol": "NCSKSNDK2USD-USDT", "displayName": "SNDK-USDT"},
+             {"symbol": "PAXG-USDT", "displayName": "PAXG(GOLD)-USDT"}, {"symbol": "龙虾-USDT"},
+             {"symbol": "NCCOHEATINGOIL2USD-USDT", "displayName": "HEATING OIL-USDT"},
+             {"symbol": "NCCOWTIOIL2USD-USDT", "displayName": "Oil WTI-USDT"},
+             {"symbol": "NCCOGOLD2USD-USDT", "displayName": "GOLD(XAU)-USDT"},
+             {"symbol": "NCSISP5002USD-USDT", "displayName": "SP500-USDT"},
              {"symbol": "NCSKANTUS2USD-USDT", "displayName": "ANTUS(ANTHROPIC)-USDT"}] + \
             [{"symbol": "C%d-USDT" % i} for i in range(8)]
 
@@ -185,6 +190,7 @@ def test_close_and_addition_are_passed_on_and_repeats_are_quiet(bx):
     auto(bx, card(entry="0.24182", stop="0.31", leverage="10", new=True))
     auto(bx, card(entry="0.24182", stop="0.31", leverage="10"))                # the same card again
     assert len(bx.said) == 1
+    bx.price["INIT-USDT"] = 0.26
     auto(bx, card(entry="0.2500", leverage="10"))                              # they added: average moved
     assert bx.said[1] == "ℹ️ Hiro INIT SHORT'a eklemiş: ortalama girişi 0.25 (önce 0.24182)"
     auto(bx, card(status="closed", entry="0.2500", pnl_pct="+12.40", leverage="10"))
@@ -200,7 +206,8 @@ def test_a_bigger_or_smaller_card_is_an_addition_or_a_cut(bx, monkeypatch):
     auto(bx, sized("100", "90", "1000"))                                       # 10,000
     auto(bx, sized("100", "80", "2050"))                                       # 10,250: rounding, nothing happened
     assert len(bx.said) == 1 and acts[0][1]["weight"] == pytest.approx(0.05)    # 10%, cut at the far stop's 5%
-    auto(bx, sized("110", "90", "5454.5"))                                     # 30,000 at a higher average
+    bx.price["ZEC-USDT"] = 120.0
+    auto(bx, sized("110", "120", "-2727.3"))                                   # 30,000 at a higher average
     assert "eklemiş" in bx.said[1] and acts[1][0] == "add" and acts[1][1]["total"]
     auto(bx, sized("110", "90", "2727.3"))                                     # 15,000 at the same average
     assert "%50 küçültmüş" in bx.said[2] and acts[2][:3] == ("reduce", "ZEC-USDT", "short")
@@ -217,12 +224,78 @@ def test_a_bigger_or_smaller_card_is_an_addition_or_a_cut(bx, monkeypatch):
 def test_what_counts_as_a_change():
     old = {"entry": 100.0, "size": 1000.0}
 
-    def change(entry, size, misread=False):
-        return ct._change(old, {"their_entry": entry, "size": size, "misread": misread})
+    def change(entry, size, misread=False, seen=110.0, new=None):
+        return ct._change(old, {"their_entry": entry, "size": size, "misread": misread, "seen": seen, "new": new})
     assert change(100.0, 500.0) == ("cut", 0.5) and change(100.0, 950.0) is None and change(100.0, None) is None
     assert change(100.0, 500.0, misread=True) is None
     assert change(100.5, 500.0) is None                          # a cut never moves the average entry
     assert change(100.5, 1500.0) == ("add", None) and change(102.0, None) == ("add", None)
+    assert change(105.0, None, seen=80.0) == ("late", None)      # averaged up long ago, the price is gone
+    assert change(105.0, None, seen=None) == ("late", None)
+    assert change(130.0, None, seen=130.2) == ("again", None) and change(130.0, None, seen=None, new=True) == ("again", None)
+
+
+def test_whose_trade_it_is():
+    assert ct._who("GroupAccount", "x https://x.com/hirozaki2020/status/1", "trader_F777 trader_F777 Group") == "Hiro"
+    assert ct._who("Group Account", "https://x.com/groupaccount/status/1", "trader_F777 Group") == "F777"
+    assert ct._who("hirozaki", "", "trader_F777") == "Hiro" and ct._who("AKE", "", "hirozaki_tg") == "Hiro"
+    assert ct._who("someone", "SUI short", "someone Group") == "?"
+
+
+def test_a_members_card_in_the_topic_is_ignored(bx):
+    assert auto(bx, card("ZECUSDT", trader="ali", entry="100", new=True), sender="ali veli Group") == 0
+    assert bx.said == [] and ct._load()["signals"] == []
+
+
+def test_a_close_without_a_coin_is_understood_from_the_open_positions(bx, monkeypatch):
+    prompts = []
+
+    def model(contents, **kw):
+        prompts.append(contents[-1])
+        return pytypes.SimpleNamespace(text=json.dumps({"trades": bx.reads}), candidates=[])
+    monkeypatch.setattr(llm, "call", model)
+    auto(bx, card("ZECUSDT", entry="100", new=True), sender="trader_F777")
+    assert "known to be open" not in prompts[0]
+    bx.reads = [card("ZEC", status="closed")]
+    ct.auto([], "Stop oldu, yeniden giriş için takipteyiz.", "trader_F777", bx.said.append)
+    assert "- F777: ZEC short, entry 100.00" in prompts[1] and "newest" in prompts[1]
+    assert "işlemini kapattı" in bx.said[-1] and not ct._load()["signals"][0]["open"]
+    bx.reads = []
+    ct.auto([], "Stop oldu.", "trader_F777", bx.said.append)
+    assert "known to be open" not in prompts[-1]                               # a closed one is not offered again
+
+
+def test_a_close_read_with_the_wrong_direction_still_closes(bx, monkeypatch):
+    acts = []
+    monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
+    auto(bx, card("ZECUSDT", entry="100", new=True))
+    auto(bx, card("ZECUSDT", side="long", status="closed"))
+    assert acts[1] == ("close", "ZEC-USDT", "short") and "ZEC SHORT işlemini kapattı" in bx.said[-1]
+
+
+def test_going_in_again_and_old_additions(bx, monkeypatch):
+    acts = []
+    monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
+    auto(bx, card("ZECUSDT", entry="80", price="80.1", new=True, leverage="10"))
+    auto(bx, card("ZECUSDT", entry="100", price="100.2", leverage="10"))
+    assert acts[1][0] == "again" and "yeniden girmiş" in bx.said[1]
+    bx.price["ZEC-USDT"] = 70.0
+    auto(bx, card("ZECUSDT", entry="110", price="70"))
+    assert len(acts) == 2 and "Ekleme eski" in bx.said[2]
+    auto(bx, card("ZECUSDT", entry="110", price="69"))
+    assert len(bx.said) == 3
+
+
+def test_a_card_whose_price_does_not_fit_the_contract_is_not_traded(bx, monkeypatch):
+    acts = []
+    monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
+    auto(bx, card("ZECUSDT", entry="9", price="9.1", new=True))
+    assert not acts and "uymuyor, işlem yapmadım" in bx.said[0] and not ct._load()["signals"]
+
+
+def test_a_typo_in_the_stop_is_not_a_stop(bx):
+    auto(bx, card("ZECUSDT", entry="100", stop="1000", leverage="10"))
+    assert "Stop: 200.00 (vermediler" in bx.said[0]
 
 
 def test_a_smaller_card_closes_nothing_until_a_second_reading_confirms_it(bx, monkeypatch):
@@ -232,7 +305,7 @@ def test_a_smaller_card_closes_nothing_until_a_second_reading_confirms_it(bx, mo
     def show(usd):
         return ct._items(json.dumps({"trades": [card("ZECUSDT", trader="hiro", entry="100", price="90", leverage="10",
                                                      pnl_usdt=usd)]}))
-    monkeypatch.setattr(ct, "_read", lambda parts, text, hint="", models=None: reads.pop(0))
+    monkeypatch.setattr(ct, "_read", lambda parts, text, hint="", models=None, known="": reads.pop(0))
     reads[:] = [show("1000")]
     ct.auto([], "", "hiro", bx.said.append)
     reads[:] = [show("100"), show("1000")]                       # one digit lost, the strong model sees it
@@ -323,13 +396,16 @@ def test_percentages_of_his_real_cards(side, entry, price, lev, pct, bad):
 
 
 @pytest.mark.parametrize("raw,value", [("99$", 99), ("0,0038", 0.0038), ("45,025.1", 45025.1), ("1.234,5", 1234.5),
-                                       (4.296, 4.296), (None, None), ("null", None), (0, None), (True, None)])
+                                       (4.296, 4.296), ("185-190$", 185), ("45 025.1", 45025.1), ("0.4$.", 0.4), (None, None), ("null", None), (0, None), (True, None)])
 def test_numbers(raw, value):
     assert ct._number(raw) == (pytest.approx(value) if value else None)
 
 
 @pytest.mark.parametrize("name,sym", [("UNIUSDT", "UNI-USDT"), ("$PEPE", "1000PEPE-USDT"),
                                       ("SNDK", "NCSKSNDK2USD-USDT"), ("ANTUS(ANTHROPIC)", "NCSKANTUS2USD-USDT"),
-                                      ("NOPE", None)])
+                                      ("NOPE", None), ("龙虾USDT", "龙虾-USDT"), ("牛USDT", None),
+                                      ("Oil WTI", "NCCOWTIOIL2USD-USDT"), ("USOIL", "NCCOWTIOIL2USD-USDT"),
+                                      ("GOLD(XAU)", "NCCOGOLD2USD-USDT"), ("XAUUSD", "NCCOGOLD2USD-USDT"),
+                                      ("SP500 Perpetual", "NCSISP5002USD-USDT"), ("USDT", None)])
 def test_coin_names(bx, name, sym):
     assert ct._resolve(name) == sym
