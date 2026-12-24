@@ -5,4 +5,5 @@ import tempfile
 
 os.environ["JARVIS_DATA"] = tempfile.mkdtemp(prefix="jarvis-test-data-")
 os.environ["JARVIS_SECRETS"] = tempfile.mkdtemp(prefix="jarvis-test-secrets-")
+os.environ["JARVIS_TRADERS"] = "Alfa=alfa;Beta=beta"
 os.environ.pop("GEMINI_API_KEY", None)

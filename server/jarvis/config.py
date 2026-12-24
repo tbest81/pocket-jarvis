@@ -1,5 +1,6 @@
 """Paths, settings and secrets locations. Everything configurable lives here."""
 import os
+import re
 from zoneinfo import ZoneInfo
 
 HOME = os.environ.get("JARVIS_HOME", "/home/jarvis")
@@ -32,6 +33,17 @@ CITY = os.environ.get("JARVIS_CITY", "London")
 BILL_DAY = int(os.environ.get("JARVIS_BILL_DAY", "0") or 0)
 BILL_NOTE = os.environ.get("JARVIS_BILL_NOTE", "the server invoice is due soon.")
 
+
+def _traders(text):
+    """"Name=word;Name=word" -> {"Name": "word"}: whose trades are copied, and the word their names and accounts contain."""
+    pairs = [p.split("=", 1) for p in str(text or "").split(";") if "=" in p]
+    return {n.strip()[:20]: w.strip().lower() for n, w in pairs if n.strip() and re.fullmatch(r"[\w.-]{3,30}", w.strip())}
+
+
+# JARVIS_TRADERS=Alfa=alfa;Beta=beta  - the first one is copied, the others are only reported. Real names stay out of the code
+TRADERS = _traders(os.environ.get("JARVIS_TRADERS"))
+TRADERS_SET = bool(TRADERS)
+TRADERS = TRADERS or {"Alfa": "alfa", "Beta": "beta"}
 
 URGENT = "\U0001F6A8 "   # leads every message that needs him now: money moved, a position hit stop/liquidation,
                           # a price alert; quiet news, reminders and digests never carry it

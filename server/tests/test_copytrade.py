@@ -180,6 +180,16 @@ def test_nothing_is_opened_until_its_side_is_sure(bx, monkeypatch):
     assert post("$C7 short", card("C7USDT", entry="1", stop="0.9", new=True)) == (True, True)         # a stop on the wrong side
 
 
+def test_the_names_come_from_the_settings(bx, monkeypatch):
+    t = ct.config._traders
+    assert t("Ada = ada_l ;Bob=bob99") == {"Ada": "ada_l", "Bob": "bob99"} and list(t("B=bbb;A=aaa")) == ["B", "A"]
+    assert t("") == t(None) == t("x") == t("Ada=") == t("Ada=a;=bob") == {}                    # one letter would fit everybody
+    monkeypatch.setattr(ct.config, "TRADERS_SET", False)
+    assert "Trader adları ayarlı değil" in brain.ask("trade durum", store=False)
+    monkeypatch.setattr(ct.config, "TRADERS_SET", True)
+    assert "ayarlı değil (JARVIS" not in brain.ask("trade durum", store=False)
+
+
 def test_his_own_size_rule_is_the_default(bx, monkeypatch):
     """Alfa, 25 Dec: never mind my account, open them so that the liquidation price is 10x away."""
     acts = []
@@ -360,7 +370,7 @@ def test_what_counts_as_a_change():
 
 
 def test_whose_trade_it_is():
-    assert ct._who("GroupAccount", "x https://x.com/alfa2026/status/1", "trader_Beta trader_Beta Group") == "Alfa"
+    assert ct._who("GroupAccount", "x https://x.com/alfa2020/status/1", "trader_Beta trader_Beta Group") == "Alfa"
     assert ct._who("Group Account", "https://x.com/groupaccount/status/1", "trader_Beta Group") == "Beta"
     assert ct._who("alfa", "", "trader_Beta") == "Alfa" and ct._who("AKE", "", "alfa_tg") == "Alfa"
     assert ct._who("someone", "SUI short", "someone Group") == "?"
