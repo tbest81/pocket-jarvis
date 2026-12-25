@@ -5,6 +5,7 @@ import hmac
 import json
 import os
 import sys
+import types
 import urllib.error
 import urllib.parse
 
@@ -12,7 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from jarvis import storage  # noqa: E402
+from jarvis import llm, storage  # noqa: E402
 from jarvis.skills import autotrade as at, bingx, copytrade  # noqa: E402
 
 INJ = {"symbol": "INJ-USDT", "quantityPrecision": 1, "pricePrecision": 3, "tradeMinQuantity": 0.1, "tradeMinUSDT": 2}
@@ -670,3 +671,106 @@ def test_closing_orders_get_different_ids_even_in_the_same_millisecond(monkeypat
     monkeypatch.setattr(at.time, "time", lambda: 1000.0)
     a, b = at._closing("INJ-USDT", "short", False, "1"), at._closing("INJ-USDT", "short", False, "1")
     assert a["clientOrderId"] != b["clientOrderId"] and len(a["clientOrderId"]) <= 40
+
+
+# ---------------------------------------------------------------- "trade kontrol": the whole chain once, for real
+DOGE = {"symbol": "DOGE-USDT", "quantityPrecision": 0, "pricePrecision": 5, "tradeMinQuantity": 1, "tradeMinUSDT": 2}
+
+
+@pytest.fixture
+def check(ex, monkeypatch):
+    ex.prices["DOGE-USDT"] = 0.1
+    ex.equity = 223.18
+    monkeypatch.setattr(copytrade, "_contract_rows", lambda: [INJ, CHEAP, ETH, DOGE])
+    monkeypatch.setattr(copytrade, "_prices", lambda: dict(ex.prices))
+    monkeypatch.setattr(copytrade, "_equity", lambda: ex.equity)
+    monkeypatch.setattr(copytrade, "_expire", lambda: None)
+    monkeypatch.setattr(copytrade, "CHECK_WAIT", 0)
+    monkeypatch.setattr(copytrade, "CHECK_CLOSE", 0)
+    monkeypatch.setattr(at, "_spawn", lambda fn, sym, notify, *a: at._run(fn, sym, notify, *a))
+    monkeypatch.setattr(copytrade.threading, "Thread", lambda target, args, daemon: types.SimpleNamespace(start=lambda: target(*args)))
+    storage.save(copytrade.STATE, {"signals": []})
+    said = []
+    monkeypatch.setattr(at, "_notify_later", [said.append])
+    ex.read = lambda text: {"symbol": "DOGE", "side": "short", "status": "closed" if "kapattım" in text else "open",
+                            "entry": "0.1", "leverage": "10", "new": True}
+
+    def model(contents, **kw):
+        text = json.dumps(contents, default=str, ensure_ascii=False)
+        one = ex.read(text[text.rindex("$DOGE"):])
+        return types.SimpleNamespace(text=json.dumps({"trades": [one] if one else []}), candidates=[])
+    monkeypatch.setattr(llm, "call", model)
+    ex.said = said
+    return ex
+
+
+def go():
+    return copytrade._cmd_check("trade kontrol", None)
+
+
+def test_the_check_opens_and_closes_a_real_trade(check, monkeypatch):
+    assert "DOGE" in go()
+    entry = check.entries()[0]
+    assert entry["symbol"] == "DOGE-USDT" and entry["side"] == "SELL" and check.margin == "CROSSED"
+    assert float(entry["quantity"]) * 0.1 == pytest.approx(24.8, abs=0.6)                    # the size of any other trade
+    assert check.said[-1].startswith("🟢 *KONTROL TAMAM*") and check.said[-1].count("✅") == 4
+    assert not check.pos.get(("DOGE-USDT", "short")) and not at._load()["held"] and not copytrade._load()["signals"]
+    assert all("kontrol işlemi" in t for t in check.said[:-1])
+    monkeypatch.setattr(copytrade.time, "strftime", lambda *a: "later")
+    go()
+    assert check.said[-1].startswith("🟢") and len(check.entries()) == 2                       # it can be repeated
+
+
+def test_the_check_never_leaves_anything_open(check):
+    check.read = lambda text: None if "kapattım" in text else {"symbol": "DOGE", "side": "short", "status": "open", "entry": "0.1"}
+    go()                                                                                    # the closing post is not understood
+    assert check.said[-1].startswith("🚨 *KONTROLDE SORUN*") and "❌ Kapatma" in check.said[-1]
+    assert "✅ Geride pozisyon kalmadı" in check.said[-1] and not check.pos.get(("DOGE-USDT", "short"))
+    check.read = lambda text: None
+    go()
+    assert "❌ Gönderiyi okudu" in check.said[-1] and not copytrade._checking.locked()
+    check.read = lambda text: 1 / 0
+    go()
+    assert "❌ Hata" in check.said[-1] and not copytrade._checking.locked()
+
+
+def test_the_check_says_so_when_bingx_does_not_close(check, monkeypatch):
+    real = at._place
+    monkeypatch.setattr(at, "_place", lambda o: real(o) if o.get("type") == "LIMIT" or o.get("stopPrice") else (None, "BingX kapalı"))
+    go()
+    assert check.pos[("DOGE-USDT", "short")] and "❌ Geride pozisyon kalmadı" in check.said[-1]
+    assert check.said[-1].startswith("🚨") and "kendin bak" in check.said[-1]
+
+
+def test_the_check_waits_for_an_entry_still_on_its_way(check, monkeypatch):
+    late = []
+    monkeypatch.setattr(at, "_spawn", lambda fn, sym, notify, *a: late.append((fn, sym, notify) + a))
+
+    class Lock:
+        """The entry's job ends only while the check waits for its lock."""
+        def __enter__(self):
+            if late:
+                fn, sym, notify, *a = late.pop()
+                monkeypatch.setattr(at, "_lock", real)
+                at._run(fn, sym, notify, *a)
+
+        def __exit__(self, *a):
+            pass
+    real = at._lock
+    monkeypatch.setattr(at, "_lock", lambda sym: Lock())
+    go()
+    assert len(check.entries()) == 1 and not check.pos.get(("DOGE-USDT", "short")) and "✅ Geride" in check.said[-1]
+
+
+def test_the_check_wants_live_mode_and_a_free_coin(check, monkeypatch):
+    at._set("dry")
+    assert "trade canlı" in go() and not check.said
+    at._set("live")
+    check.pos[("DOGE-USDT", "long")] = 5
+    assert "boş coin" in go()
+    del check.pos[("DOGE-USDT", "long")]
+    copytrade._checking.acquire()
+    assert "sürüyor" in go()
+    copytrade._checking.release()
+    hits = [h.__name__ for rx, h in copytrade.COMMANDS + at.COMMANDS if rx.search("trade kontrol")]
+    assert hits == ["_cmd_check"] and not check.entries()

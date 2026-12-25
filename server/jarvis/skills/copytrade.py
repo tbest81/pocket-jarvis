@@ -10,6 +10,7 @@ The model only READS the post. Every number in the message is computed here in c
 Messages to him are in Turkish: these are numbers he must not misread."""
 import json
 import re
+import threading
 import time
 
 from .. import config, llm, storage
@@ -825,6 +826,81 @@ def _cmd_exact(text, m):
         "" if st["bank"] else " Bunun için kasası lazım, örnek: trade kasa %s 2m" % MAIN.lower())
 
 
+CHECK_COINS = ("DOGE-USDT", "XRP-USDT", "ADA-USDT", "LTC-USDT")     # calm, always tradable, small steps
+CHECK_WAIT, CHECK_HOLD, CHECK_CLOSE = 200, 10, 60
+_checking = threading.Lock()
+
+
+def _check_run(sym, price, notify):
+    """The whole chain with real money, without waiting for the trader (he asked, 25 Dec): a made-up post is read,
+    opened like any other, and closed again by a second made-up post. Whatever fails, nothing of it is left open."""
+    who, name, key = _load()["follow"][0], _short(sym), sym + "|short"
+    sender, steps = config.TRADERS.get(who, who), []
+
+    def say(t):
+        notify(t + "\n🔧 kontrol işlemi, %s atmadı" % who)
+
+    def held():
+        return key in autotrade._load()["held"]
+
+    def wait(until, seconds):
+        end = time.time() + seconds
+        while time.time() < end and not until():
+            time.sleep(2)
+        return until()
+    try:
+        stamp = time.strftime("%H:%M:%S")
+        n = auto([], "$%s short açtım. Giriş %s, kaldıraç 10x. (%s)" % (name, bingx._p(price), stamp), sender, say)
+        steps.append(("Gönderiyi okudu", bool(n)))
+        if n:
+            steps.append(("Short, Cross, 10x açtı ve stopu koydu", wait(held, CHECK_WAIT)))
+        if held():
+            time.sleep(CHECK_HOLD)
+            auto([], "$%s shortu kapattım. (%s)" % (name, stamp), sender, say)
+            steps.append(("Kapatma gönderisini anlayıp kapattı", wait(lambda: not held(), CHECK_CLOSE)))
+    except Exception as e:
+        log("copytrade", "check failed:", repr(e)[:200])
+        steps.append(("Hata: " + str(e)[:100], False))
+    finally:
+        left = None
+        try:
+            with autotrade._lock(sym):                        # an entry still on its way finishes first
+                pass
+            if held():
+                autotrade._run(autotrade._close, sym, say, sym, "short", say, "Kontrol bitti")
+            left = held() or bool(autotrade._position(sym, "short", autotrade._hedge())[0])
+        except Exception as e:
+            log("copytrade", "check cleanup:", repr(e)[:200])
+        with storage.lock(STATE):
+            st = _load()
+            st["signals"] = [s for s in st["signals"] if s["symbol"] != sym]       # not one of his trades
+            _save(st)
+        steps.append(("Geride pozisyon kalmadı", left is False))
+        good = all(ok for _, ok in steps) and len(steps) == 4
+        notify(("🟢 *KONTROL TAMAM*\n" if good else "🚨 *KONTROLDE SORUN*\n") + "\n".join(
+            ("✅ " if ok else "❌ ") + t for t, ok in steps) + ("" if left is False else "\nBingX'i aç, %s pozisyonuna kendin bak." % name))
+        _checking.release()
+
+
+def _cmd_check(text, m):
+    if autotrade.mode() != "live" or not autotrade._creds()[0]:
+        return "Kontrol gerçek emirle olur, önce: trade canlı"
+    try:
+        busy = {p.get("symbol") for p in bingx._positions() if bingx._num(p.get("positionAmt"))}
+        prices = _prices()
+    except Exception as e:
+        return "BingX'e ulaşamadım, biraz sonra tekrar dene. (%s)" % str(e)[:80]
+    busy |= {s["symbol"] for s in _load()["signals"] if s["open"]} | {k.split("|")[0] for k in autotrade._load()["held"]}
+    sym = next((c for c in CHECK_COINS if c not in busy and prices.get(c)), None)
+    if not sym:
+        return "Kontrol için boş coin bulamadım."
+    if not _checking.acquire(blocking=False):
+        return "Kontrol zaten sürüyor."
+    threading.Thread(target=_check_run, args=(sym, prices[sym], autotrade._notify_later[0]), daemon=True).start()
+    return ("🔧 *Kontrol başladı*\n%s'de gerçek bir short açıp hemen kapatacağım. En fazla 4-5 dakika sürer, sonucu yazarım."
+            % _short(sym))
+
+
 def _cmd_liq(text, m):
     x = _number(m.group("x"))
     if not x or not 3 <= x <= 50:
@@ -850,6 +926,7 @@ def _cmd_help(text, m):
             "  trade UNI short giriş 4.296 stop 5.155 hedef 3.6 kaldıraç 10\n"
             "*Otomatik işlem* (Telegram'daki işlemleri kendim açarım)\n"
             "• trade deneme: hesaplar, BingX'e test emri yollarım, gerçek emir yok\n"
+            "• trade kontrol: küçük bir gerçek işlem açıp hemen kapatırım, zincir çalışıyor mu görürsün\n"
             "• trade canlı: gerçek emir · trade dur: durdur · trade kapat: açtıklarımı kapat")
 
 
@@ -912,6 +989,7 @@ CAPTION = re.compile(r"^\W*(?:%s|%s)\b" % (_T, _WHO), re.I)     # caption of a p
 COMMANDS = [
     (re.compile(r"^\W*%s\W+(?:yard[ıi]m|help)\W*$" % _T, re.I), _cmd_help),
     (re.compile(r"^\W*%s\W+(?:durum\w*|status|rapor\w*)\W*$" % _T, re.I), _cmd_status),
+    (re.compile(r"^\W*%s\W+(?:kontrol|check)\W*$" % _T, re.I), _cmd_check),
     (re.compile(r"^\W*%s\W+liq\W+(?P<x>\d+(?:[.,]\d+)?)\s*x?\W*$" % _T, re.I), _cmd_liq),
     (re.compile(r"^\W*%s\W+bire\s?bir\W*$" % _T, re.I), _cmd_exact),
     (re.compile(r"^\W*%s\W+(?:pay|oran|share)\W+%%?\s*(?P<pct>\d+(?:[.,]\d+)?)\s*%%?\W*$" % _T, re.I), _cmd_share),
