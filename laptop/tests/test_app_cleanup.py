@@ -45,7 +45,7 @@ def _fake_module(name):
 
 def _fake_env():
     for name in ("PySide6", "PySide6.QtCore", "PySide6.QtGui", "PySide6.QtWidgets", "sounddevice", "winsound",
-                 "jarvis_orb", "pc_remote"):
+                 "jarvis_orb", "pc_remote", "onnxruntime"):
         sys.modules[name] = _fake_module(name)
     sys.path.insert(0, APP)
 
@@ -227,6 +227,26 @@ def test_start_up_logs_each_step_and_skips_download_when_model_is_there(tmp_path
     steps = [l for l in logged if l.startswith("start-up steps:")]
     assert steps and "tunnel" in steps[0] and "wake model" in steps[0] and "microphone" in steps[0], logged
     assert downloads == [] and "wake download" not in steps[0]        # model on disk: no online check
+
+
+def test_the_wake_word_loads_without_the_training_libraries(tmp_path, monkeypatch):
+    """25 Dec: after a reboot "hey jarvis" was ready only after 38 s, mostly scikit-learn and scipy that it never uses."""
+    pkg = tmp_path / "openwakeword"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("from openwakeword.model import Model\n"
+                                     "from openwakeword.custom_verifier_model import train_custom_verifier\n")
+    (pkg / "model.py").write_text("class Model:\n    pass\n")
+    (pkg / "custom_verifier_model.py").write_text("raise RuntimeError('scikit-learn was loaded')\n")
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_wake")
+    assert m.STATE["ui"] == "starting"                 # not "thinking": nobody asked anything yet
+    for name in [n for n in sys.modules if n.startswith("openwakeword")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        assert m.audio_mod.wake_model_class().__module__ == "openwakeword.model"
+    finally:
+        for name in [n for n in sys.modules if n.startswith("openwakeword")]:
+            del sys.modules[name]
 
 
 def test_two_threads_never_start_two_tunnels():

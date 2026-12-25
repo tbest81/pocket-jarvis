@@ -25,7 +25,7 @@ def _setting(name, default=""):
 
 SERVER = _setting("JARVIS_SERVER")          # e.g. root@203.0.113.10 (the server Jarvis runs on)
 
-STATE = {"ui": "thinking", "level": 0.0, "listening": True, "follow": False, "follow_min": 3, "busy": False, "follow_until": 0.0}
+STATE = {"ui": "starting", "level": 0.0, "listening": True, "follow": False, "follow_min": 3, "busy": False, "follow_until": 0.0}
 
 
 def log(*a):
