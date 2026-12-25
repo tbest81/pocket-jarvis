@@ -99,7 +99,7 @@ while WhatsApp is disconnected, text messages are queued.
 | file | what it does |
 |---|---|
 | `jarvis_app.py` | the main loop: wait for "hey jarvis", record, run a local command or ask the server, speak; starts the window |
-| `audio.py` | microphone stream, recording a command, the openWakeWord "hey jarvis" detector, playing answers |
+| `audio.py` | microphone stream, recording a command, the openWakeWord "hey jarvis" detector (loaded without its training libraries, which made start-up slow), playing answers |
 | `server_link.py` | SSH tunnel to the server, `/ask`, cloud speech-to-text and text-to-speech |
 | `speech_text.py` | text rules: misheard words, command patterns, cleaning an answer for speech |
 | `common.py` | settings from `laptop.env`, the log, the shared `STATE` the HUD draws |

@@ -1,8 +1,10 @@
 """Microphone and speaker: recording a command, the "hey jarvis" wake word, and playing answers."""
 import os
 import queue
+import sys
 import threading
 import time
+import types
 from collections import deque
 
 import numpy as np
@@ -180,6 +182,21 @@ def wait_for_wake():
             if best >= 0.05 or peak >= 0.05:
                 log("wake check: best score %.2f, mic peak %.3f (gain %.0f)" % (best, peak, gain))
             best, best_t, peak = 0.0, time.time(), 0.0
+
+
+def wake_model_class():
+    """openwakeword's Model without its training part. The package also loads scikit-learn and scipy, only to train
+    new voices, which Jarvis never does: after a reboot that made "hey jarvis" ready only after 38 s (25 Dec)."""
+    name = "openwakeword.custom_verifier_model"
+    if name not in sys.modules:
+        stub = types.ModuleType(name)
+        stub.train_custom_verifier = None
+        sys.modules[name] = stub
+    t0 = time.time()
+    import onnxruntime  # noqa: F401  (openwakeword needs it anyway; here only to see its share in voice.log)
+    log("onnxruntime loaded in %.1fs" % (time.time() - t0))
+    from openwakeword.model import Model
+    return Model
 
 
 def wake_model_present():

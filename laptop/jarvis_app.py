@@ -71,7 +71,7 @@ def voice_loop():
     try:
         ensure_tunnel()
         step("tunnel")
-        from openwakeword.model import Model
+        Model = audio_mod.wake_model_class()
         step("wake import")
         if not audio_mod.wake_model_present():
             try:
