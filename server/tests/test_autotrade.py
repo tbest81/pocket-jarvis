@@ -398,6 +398,18 @@ def test_a_voucher_takes_no_room_from_the_copies(ex, monkeypatch):
         assert at._open_size(at._load()) == pytest.approx(size)
 
 
+def test_the_model_sees_whose_position_it_is(ex, monkeypatch):
+    """25 Dec: "I have an open ANTHROPIC short", said Jarvis about a position he had opened by hand."""
+    monkeypatch.setattr(bingx, "_creds", lambda: ("k", "s"))
+    monkeypatch.setattr(bingx, "_balance", lambda: {"equity": "124"})
+    monkeypatch.setattr(bingx, "_tpsl", lambda sym: (0, 0))
+    ex.pos[("INIT-USDT", "short")] = 5
+    run(plan())
+    said = bingx.bingx_trade_status()
+    assert "INJ-USDT short (opened by you as a copy)" in said
+    assert "INIT-USDT short (opened by him by hand, NOT by you)" in said
+
+
 def test_an_empty_answer_from_bingx_does_not_hide_the_open_risk(ex, monkeypatch):
     run(plan(stop=26.0))
     monkeypatch.setattr(bingx, "_positions", lambda: [])

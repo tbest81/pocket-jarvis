@@ -216,6 +216,8 @@ def bingx_trade_status() -> str:
     except Exception as e:
         return "BingX account data is not available right now: " + str(e)[:150]
     lines = []
+    from . import autotrade                           # it imports this module
+    mine = autotrade.held()
     for p in pos:
         sym = p.get("symbol", "?")
         amt = _num(p.get("positionAmt"))
@@ -246,8 +248,9 @@ def bingx_trade_status() -> str:
         else:
             tps = ", take profit %s, stop loss %s" % (_p(tpsl[0]) if tpsl[0] else "not set", _p(tpsl[1]) if tpsl[1] else "not set")
         lines.append(
-            "%s %s: entry %s, now %s (%+.2f%% price move), unrealized %+.2f USDT (%+.1f%% on margin), leverage %gx %s, liquidation %s%s."
-            % (sym, side.lower(), _p(entry), _p(mark), move, upnl, roe, lev,
+            "%s %s (%s): entry %s, now %s (%+.2f%% price move), unrealized %+.2f USDT (%+.1f%% on margin), leverage %gx %s, liquidation %s%s."
+            % (sym, side.lower(), "opened by you as a copy" if "%s|%s" % (sym, side.lower()) in mine else
+               "opened by him by hand, NOT by you", _p(entry), _p(mark), move, upnl, roe, lev,
                "isolated" if str(p.get("isolated", "")).lower() == "true" else "cross", liq_txt, tps))
     if not lines:
         lines.append("No open positions.")

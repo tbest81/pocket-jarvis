@@ -604,6 +604,9 @@ def test_the_model_knows_how_it_trades_from_the_real_settings(bx, monkeypatch):
     assert "LIVE: you place real orders by yourself" in how and "only Alfa's NEW trades; Beta you only report" in how
     assert "worth 11% of the balance (13.78 USDT now)" in how and "at most 22% of the balance (27.56 USDT now)" in how
     assert "at most 65%" in how and "2 minutes" in how and "3% away" in how and "3 entries" in how and "3 times" in how
+    assert "that YOU opened: NONE" in how
+    monkeypatch.setattr(ct.autotrade, "held", lambda: {"SOL-USDT|short"})
+    assert "that YOU opened: SOL short." in ct.copy_trades()
     monkeypatch.setattr(ct.autotrade, "WAIT", 300)
     brain.ask("trade liq 5", store=False)
     monkeypatch.setattr(ct.autotrade, "mode", lambda: "off")
