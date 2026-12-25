@@ -268,12 +268,14 @@ def _open_risk(st):
 
 
 def _open_size(st):
-    """USDT value of every open position in the account; for an empty answer, what Jarvis remembers having opened."""
+    """USDT value of every open cross position in the account; for an empty answer, what Jarvis remembers having opened.
+    An isolated one (BingX's position vouchers are isolated too) can lose only its own margin, never the balance the
+    copies stand on, so it takes none of their room (he asked, 25 Dec)."""
     ps = bingx._positions()
     if not ps:
         return sum(h.get("notional", 0.0) for h in st["held"].values())
     return sum(abs(bingx._num(p.get("positionAmt"))) * (bingx._num(p.get("markPrice")) or bingx._num(p.get("avgPrice")))
-               for p in ps)
+               for p in ps if str(p.get("isolated", "")).lower() != "true")
 
 
 def _sized(notional, rule, price):

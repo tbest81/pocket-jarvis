@@ -1,7 +1,14 @@
 """Long-term memory: one fact per line in jarvis-data/memory.txt (the user can list and delete them)."""
+import re
+
 from . import storage
 
 FILE = "memory.txt"
+ASKED = re.compile(r"\b(?:remember|memor\w*|keep in mind|don'?t forget|note (?:that|this|down)|save|"
+                   r"hat[ıi]rla\w*|unutma\w*|akl[ıi]nda|kaydet\w*|haf[ıi]za\w*|not (?:al|et)\w*)\b", re.I)
+# true for a moment only: 25 Dec the list held "He is talking by voice on his laptop right now" and a long closed days before
+PASSING = re.compile(r"\bright now\b|\bat the moment\b|\bby voice\b|\bUSDT\b|\bleverage\b|\b(?:stop[- ]loss|take[- ]profit)\b|"
+                     r"\b(?:opened|holds?|closed)\b.*\b(?:long|short|position)\b", re.I)
 
 
 def lines():
@@ -35,6 +42,9 @@ def clear():
 def save_memory(fact: str) -> str:
     """Save a lasting fact about the user or a lasting preference to long-term memory. Call this only when
     the user explicitly asks you to remember something. fact: one short clear sentence."""
+    from . import brain
+    if not ASKED.search(brain.CURRENT.get("text", "") or ""):
+        return "NOT SAVED: he did not ask for it in this message. If it matters, he can write: remember: <the fact>"
     add(fact)
     return "Saved."
 

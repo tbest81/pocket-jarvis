@@ -2,6 +2,7 @@
 import datetime
 import json
 import os
+import re
 import threading
 import time
 
@@ -36,17 +37,20 @@ def _learn_once(ctx):
     done_n = int(storage.read_text("learn_offset.txt", "0").strip() or 0)
     rows = [json.loads(l) for l in storage.read_text("archive.jsonl").splitlines() if l.strip()]
     done_n = min(done_n, len(rows))        # a shorter archive (e.g. restored) must not stop learning for good
-    new = rows[done_n:][-150:]
+    # the memory list he asked to see is not news: a line he deleted since then would be learned again
+    new = [r for r in rows[done_n:] if not re.match(r"\W*(?:memory|haf[ıi]za|forget)\b", r["u"], re.I)][-150:]
     if new:
         convo = "\n".join("User: %s\nJarvis: %s" % (r["u"], r["a"]) for r in new)[:30000]
         ask = ("You maintain the long-term memory about the user (%s) for a personal assistant. Current memory:\n%s\n\n"
                "New conversations:\n%s\n\nList NEW lasting facts worth remembering: preferences, plans, courses and "
                "deadlines, goals, habits, projects, and people he mentions with their role. Skip small talk, one-off "
-               "questions, test messages and anything already in memory. Never store passwords, ID numbers, banking, "
+               "questions, test messages and anything already in memory. Skip what is true only for now: trades, open "
+               "positions, leverage, prices, balances, moods, and where or how he is talking to you. Never store passwords, ID numbers, banking, "
                "card or health details. One short line per fact starting with '- ' (maximum 10). If nothing is new, "
                "answer exactly NONE." % (config.OWNER_NAME, "\n".join(memory.lines()) or "(empty)", convo))
         out = llm.text_of(llm.call(ask, models=config.FAST_MODELS + config.STRONG_MODELS, deadline_s=90))
         facts = [l.strip()[2:].strip() for l in out.splitlines() if l.strip().startswith("- ")][:10]
+        facts = [f for f in facts if not memory.PASSING.search(f)]
         for f in facts:
             memory.add(f)
         if facts:
