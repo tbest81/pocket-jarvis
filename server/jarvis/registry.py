@@ -49,12 +49,12 @@ TOOLS, RULES, COMMANDS, CLAIMS, LIVE, ROUTES, STATUS = [], [], [], [], [], {}, {
 
 def load(names=None):
     """(Re)load the skills; safe to call again (everything is rebuilt from scratch)."""
-    from . import brain, memory
+    from . import brain, memory, notify
     del skills[:], TOOLS[:], RULES[:], COMMANDS[:], CLAIMS[:], LIVE[:]
     ROUTES.clear()
     STATUS.clear()
     COMMANDS.extend(brain.CORE_COMMANDS)
-    TOOLS.extend(memory.TOOLS)
+    TOOLS.extend(memory.TOOLS + notify.TOOLS)
     for name in (names or ORDER):
         try:
             mod = importlib.import_module("jarvis.skills." + name)

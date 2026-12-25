@@ -389,6 +389,15 @@ def test_the_whole_account_stays_far_from_liquidation(ex, monkeypatch):
     assert at._open_size(at._load()) == pytest.approx(124)                     # an empty answer is not believed
 
 
+def test_a_voucher_takes_no_room_from_the_copies(ex, monkeypatch):
+    """25 Dec: a BingX position voucher (isolated, 98 USDT) counted against the limit of the whole account."""
+    real = bingx._positions
+    voucher = {"symbol": "ANTUS-USDT", "positionAmt": "2", "positionSide": "LONG", "markPrice": "157"}
+    for isolated, size in ((True, 0), ("true", 0), (False, 314), (None, 314)):
+        monkeypatch.setattr(bingx, "_positions", lambda: real() + [dict(voucher, isolated=isolated)])
+        assert at._open_size(at._load()) == pytest.approx(size)
+
+
 def test_an_empty_answer_from_bingx_does_not_hide_the_open_risk(ex, monkeypatch):
     run(plan(stop=26.0))
     monkeypatch.setattr(bingx, "_positions", lambda: [])

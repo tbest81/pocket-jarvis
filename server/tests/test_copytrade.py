@@ -597,6 +597,20 @@ def test_the_model_can_see_the_copy_trades_and_the_telegram_reader(bx):
     assert "Never say you cannot read Telegram" in ct.RULE and "without adding risk warnings" in ct.RULE
 
 
+def test_the_model_knows_how_it_trades_from_the_real_settings(bx, monkeypatch):
+    brain.ask("trade liq 10", store=False)
+    monkeypatch.setattr(ct.autotrade, "mode", lambda: "live")
+    how = ct.copy_trades()
+    assert "LIVE: you place real orders by yourself" in how and "only Alfa's NEW trades; Beta you only report" in how
+    assert "worth 11% of the balance (13.78 USDT now)" in how and "at most 22% of the balance (27.56 USDT now)" in how
+    assert "at most 65%" in how and "2 minutes" in how and "3% away" in how and "3 entries" in how and "3 times" in how
+    monkeypatch.setattr(ct.autotrade, "WAIT", 300)
+    brain.ask("trade liq 5", store=False)
+    monkeypatch.setattr(ct.autotrade, "mode", lambda: "off")
+    how = ct.copy_trades()
+    assert "OFF: you only tell him" in how and "25% of the balance" in how and "5 minutes" in how
+
+
 def test_old_paper_trading_state_is_dropped(bx):
     storage.save(ct.STATE, {"next_id": 9, "trades": [{"id": 1}], "busts": 2})
     st = ct._load()

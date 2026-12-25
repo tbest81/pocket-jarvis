@@ -246,8 +246,9 @@ def bingx_trade_status() -> str:
         else:
             tps = ", take profit %s, stop loss %s" % (_p(tpsl[0]) if tpsl[0] else "not set", _p(tpsl[1]) if tpsl[1] else "not set")
         lines.append(
-            "%s %s: entry %s, now %s (%+.2f%% price move), unrealized %+.2f USDT (%+.1f%% on margin), leverage %gx, liquidation %s%s."
-            % (sym, side.lower(), _p(entry), _p(mark), move, upnl, roe, lev, liq_txt, tps))
+            "%s %s: entry %s, now %s (%+.2f%% price move), unrealized %+.2f USDT (%+.1f%% on margin), leverage %gx %s, liquidation %s%s."
+            % (sym, side.lower(), _p(entry), _p(mark), move, upnl, roe, lev,
+               "isolated" if str(p.get("isolated", "")).lower() == "true" else "cross", liq_txt, tps))
     if not lines:
         lines.append("No open positions.")
     if bal:
@@ -535,7 +536,7 @@ def status():
 
 TOOLS = [bingx_market, bingx_trade_status, bingx_risk]
 STATUS = {"bingx": status}
-RULE = ("BINGX: the key is read-only; you can report and analyse, never trade. For his account, positions, profit "
+RULE = ("BINGX: these tools only read; copied trades are opened by your own code (see COPY TRADES). For his account, positions, profit "
         "or balance call bingx_trade_status; for sizing or liquidation maths call bingx_risk instead of calculating. "
         "Never state his stop loss, take profit, entry or leverage from the conversation or a plan you proposed: what "
         "he actually did is only what bingx_trade_status shows now. If it shows no stop loss, say so plainly first. "
@@ -543,5 +544,5 @@ RULE = ("BINGX: the key is read-only; you can report and analyse, never trade. F
         "(set_price_alert) at a level he picks instead.")
 # 19 Dec: the model told him "you opened it with a stop loss at 45,000, as we discussed" while the position had none
 CLAIMS = [claim(r"stop[- ]?loss|take[- ]?profit|SL|TP|positions?|longs?|shorts?|liquidation|margin|leverage|entry",
-                {"bingx_trade_status", "copy_trades"})]
+                {"bingx_trade_status", "copy_trades", "recent_alerts"})]
 LIVE = live(r"\b(?:balance|positions?|my trades?|pnl|profit|bakiye|pozisyon\w*|equity)\b")

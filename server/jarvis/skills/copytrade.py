@@ -967,22 +967,62 @@ def _cmd_status(text, m):
 
 
 # ---------------------------------------------------------------- registration
+def _how(st):
+    """What this code does, in words for the model, made from the real settings: so he gets the same true answer on
+    WhatsApp and on the laptop, and it cannot go out of date."""
+    mode, eq = autotrade.mode(), _equity()
+    who, others = " and ".join(st["follow"]), [t for t in TRADERS if t not in st["follow"]]
+    state = {"live": "LIVE: you place real orders by yourself, day and night, also when his laptop is off. He does not have to do anything.",
+             "dry": "REHEARSAL: you work everything out and send BingX test orders only; nothing real is opened.",
+             "off": "OFF: you only tell him about the trades, you open nothing ('trade canlı' switches it on)."}[mode]
+
+    def money(x):
+        return "%.0f%% of the balance%s" % (x * 100, "" if eq is None else " (%.2f USDT now)" % (eq * x))
+    if st["liq"]:
+        w = min(1.0 / (st["liq"] - 1), EXACT_MAX)
+        size = ("every trade is worth %s, not the margin but the whole position, so that alone it is liquidated only at %gx the price "
+                "(the trader's own advice); with additions one coin gets at most %s. If the trader writes his own share, "
+                "that share counts instead, at most %s" % (money(w), st["liq"], money(min(2 * w, EXACT_MAX)), money(EXACT_MAX)))
+    else:
+        size = _size_rule(st)
+    return "\n".join([
+        "HOW YOU COPY TRADES (your own code, this is what really happens)",
+        "- State: " + state,
+        "- You read the traders' Telegram topics yourself, text and pictures, within seconds. You open only %s's NEW trades%s." % (
+            who, "; %s you only report" % " and ".join(others) if others else ""),
+        "- Size: " + size + ".",
+        "- Leverage: the trader's; it changes only the margin that is locked, not the size. Margin mode: Cross.",
+        "- Entry: a limit order first (cheaper fee); not filled in %d minutes: a market order. Not opened when the price is more than "
+        "%g%% away from his entry, or when you are not sure whether it is a long or a short." % (autotrade.WAIT // 60, autotrade.SLIPPAGE * 100),
+        "- Stop: the trader's. If he gives none: at twice the price for a short, at half the price for a long. His target too, if he gives one.",
+        "- Afterwards: he adds, you add (at most %d entries per coin); he closes a part, you close the same part; he closes, you close. "
+        "A stop he moves later is not followed." % autotrade.MAX_ENTRIES,
+        "- All cross positions together stay under %g times the balance; isolated ones and vouchers are not counted." % autotrade.OPEN_SIZE,
+        "- Positions he opened by hand are his: you never close or change them. The ones you opened are in the list above (Açık).",
+        "- Every step is sent to him on WhatsApp and to the laptop screen; recent_alerts shows those messages.",
+        "- He controls it by writing: trade durum, trade kontrol (opens and closes one small real trade as a test), trade dur "
+        "(no new trades, open ones stay), trade kapat (closes what you opened), trade canlı, trade deneme."])
+
+
 def copy_trades() -> str:
-    """The followed traders' recent trades that Jarvis read from the Telegram topic and passed on, whether each is
-    still open, his BingX balance used for the sizes, the settings, and whether the Telegram reader is running.
-    Use when he asks about copy trades, one of the traders by name, the Telegram group or "any new positions"."""
-    return _cmd_status("", None)
+    """Your copy trading: the traders' recent trades you read on Telegram and whether each is still open, the ones you
+    opened, his BingX balance, whether the Telegram reader is running, and exactly how you do it (size, leverage, stop,
+    entry, additions, closing). Use when he asks about copy trades, one of the traders by name, the Telegram group,
+    "any new positions", or what you do with trades and how."""
+    return _cmd_status("", None) + "\n\n" + _how(_load())
 
 
 TOOLS = [copy_trades]
 # 24 Dec: asked "look at the Telegram, any more positions?", the model said it could not read Telegram at all
-RULE = ("COPY TRADES: Jarvis itself reads the traders' (" + ", ".join(TRADERS) + ") Telegram topic and, the moment they post a trade, "
-        "sends him on WhatsApp what to do on BingX, sized from his real balance. For those trades call copy_trades; "
-        "for his own open positions on BingX call bingx_trade_status; when he just says positions or trades and it is "
-        "unclear, call both and keep them apart. Never say you cannot read Telegram. You never place, change or close "
-        "orders yourself: when he has switched it on, the code opens the copied trades by itself; he controls it with "
-        "the commands 'trade deneme', 'trade canlı', 'trade dur', 'trade kapat' (tell him these if he asks). Give the "
-        "numbers as they are, without adding risk warnings or advice he did not ask for.")
+# 25 Dec: he wants Jarvis to know what it does and how, the same on the laptop and on WhatsApp
+RULE = ("COPY TRADES: you read the traders' (" + ", ".join(TRADERS) + ") Telegram topics yourself and copy trades on his BingX "
+        "account; it is your own work, done by your code, so talk about it as yours (\"I opened\", \"I skipped it because\"). "
+        "How it works, its settings and whether it is on: call copy_trades and explain from its answer, never from memory. "
+        "What you did lately and why, or why you did not open something: call recent_alerts. For his open positions on "
+        "BingX call bingx_trade_status; when he just says positions or trades and it is unclear, call both copy_trades and "
+        "bingx_trade_status and keep yours and his own apart. Never say you cannot read Telegram. In this chat you cannot "
+        "place, change or close orders, only that code can; he controls it with commands such as 'trade durum', 'trade dur', "
+        "'trade kapat'. Give the numbers as they are, without adding risk warnings or advice he did not ask for.")
 _T = r"(?:trades?|[iİıI][sşSŞ]lem(?:ler)?)"         # "İ" listed by hand: re.I does not fold it
 _WHO = "|".join(r"(?:trader[_ ]?)?%s\w*" % re.escape(w) for w in config.TRADERS.values())
 CAPTION = re.compile(r"^\W*(?:%s|%s)\b" % (_T, _WHO), re.I)     # caption of a photo

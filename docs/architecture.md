@@ -11,10 +11,11 @@ jarvis/llm.py        Gemini: racing several models, skipping models whose quota 
 jarvis/prompt.py     the single system prompt, built in a fixed order from the persona, rules, skills and memory
 jarvis/claims.py     detects "I did X" sentences and live-data questions that need a tool behind them
 jarvis/registry.py   loads skills in a fixed order; tool names must be unique or startup stops
-jarvis/memory.py     facts he asked Jarvis to remember
+jarvis/memory.py     facts he asked Jarvis to remember; save_memory refuses when his message did not ask for it
 jarvis/events.py     problems noticed at runtime, for the self-check
 jarvis/storage.py    small JSON files, written atomically, with per-file locks
-jarvis/notify.py     sending him a WhatsApp message through the bridge
+jarvis/notify.py     sending him a WhatsApp message through the bridge; the last 40 it sent by itself are kept, so the
+                     model can say what it did and why (recent_alerts)
 jarvis/skills/       one file per area (below)
 ```
 
@@ -51,11 +52,11 @@ not add up. Nothing is opened until its side is sure: the word in the text, the 
 profit and the side of the stop must agree with it, otherwise a different model has to read the same side again; if it
 does not, the trade is only reported. `trade kontrol` runs the whole chain once with
 real money from a made-up post and a made-up close; whatever fails, its position is closed. While autotrade is on, a trade is
-announced as a short card without the steps for doing it by hand, and a close says roughly what it brought. A position whose stop the price has reached is taken off the open list. The model is told which positions are open, so "stop oldu" without a coin closes the right one; a
+announced as a short card (copy_trades also explains to the model how all this works, built from the live settings) without the steps for doing it by hand, and a close says roughly what it brought. A position whose stop the price has reached is taken off the open list. The model is told which positions are open, so "stop oldu" without a coin closes the right one; a
 different entry at the current price is a new entry ("again"), an average the price has left is an old addition and is
 not copied. A card that shows a smaller position is a cut only after a second reading confirms it.
 autotrade turns the weight into coins from the live balance, rounded down, keeps all open copies together under 40% of
-the balance at their stops (only with `trade pay`) and all positions in the account under 3x the balance, refuses anything above the planned size,
+the balance at their stops (only with `trade pay`) and all cross positions in the account under 3x the balance (isolated ones and vouchers cannot touch it and do not count), refuses anything above the planned size,
 sends a post-only limit entry with the stop attached (one clientOrderId per post, so a re-read post or a lost reply
 never opens twice), falls back to a market order only while the price is within 3% of their entry, then reads the
 position back: an oversized fill is cut, a missing stop is placed again or the position is closed. A partial close by
