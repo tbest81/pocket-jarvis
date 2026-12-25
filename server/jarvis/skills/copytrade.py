@@ -988,6 +988,8 @@ def _how(st):
     return "\n".join([
         "HOW YOU COPY TRADES (your own code, this is what really happens)",
         "- State: " + state,
+        "- Open right now that YOU opened: %s. Any other position in his account he opened by hand: never call it yours." % (
+            ", ".join(k.replace("-USDT|", " ") for k in sorted(autotrade.held())) or "NONE"),
         "- You read the traders' Telegram topics yourself, text and pictures, within seconds. You open only %s's NEW trades%s." % (
             who, "; %s you only report" % " and ".join(others) if others else ""),
         "- Size: " + size + ".",
@@ -998,7 +1000,7 @@ def _how(st):
         "- Afterwards: he adds, you add (at most %d entries per coin); he closes a part, you close the same part; he closes, you close. "
         "A stop he moves later is not followed." % autotrade.MAX_ENTRIES,
         "- All cross positions together stay under %g times the balance; isolated ones and vouchers are not counted." % autotrade.OPEN_SIZE,
-        "- Positions he opened by hand are his: you never close or change them. The ones you opened are in the list above (Açık).",
+        "- Positions he opened by hand are his: you never close or change them.",
         "- Every step is sent to him on WhatsApp and to the laptop screen; recent_alerts shows those messages.",
         "- He controls it by writing: trade durum, trade kontrol (opens and closes one small real trade as a test), trade dur "
         "(no new trades, open ones stay), trade kapat (closes what you opened), trade canlı, trade deneme."])

@@ -707,6 +707,11 @@ def note():
     return "🧪 Prova yapıyorum, gerçek emir yok" if m == "dry" else "⚡ Giriyorum…"
 
 
+def held():
+    """{"SOL-USDT|short", ...}: the open positions this code opened; every other one in the account is his own."""
+    return set(_load()["held"])
+
+
 def status_line():
     st = _load()
     if not _creds()[0]:
