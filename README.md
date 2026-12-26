@@ -53,7 +53,7 @@ More detail in [docs/architecture.md](docs/architecture.md). The parts I find mo
 
 ## Tests
 
-About 265 offline tests, run on every push by GitHub Actions (badge above). They use a fake Gemini, fake voices and
+More than 400 offline tests and a lint check (ruff), run on every push by GitHub Actions (badge above). They use a fake Gemini, fake voices and
 a fake WhatsApp, so they need no keys and touch no real data:
 
 - the brain: tool loop, racing, busy and slow models, honesty checks, commands

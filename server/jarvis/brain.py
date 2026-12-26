@@ -106,7 +106,7 @@ def _violation(question, reply, called):
 def _generate(contents, deep):
     """llm.Result for these contents. Deep questions race the strong models first, with the fast models
     joining later as backups; if a fast model ends up answering, the strong ones rest for a while."""
-    system = prompt.build(registry.RULES)
+    system = prompt.build(registry.rules())
     if deep and time.time() >= _strong_rest_until[0]:
         # two strong models first, then the fast ones join: a stalled strong chain costs at most ~8 s
         fast = [m for m in config.FAST_MODELS if m not in config.STRONG_MODELS]

@@ -359,7 +359,8 @@ def test_the_whole_report_runs(monkeypatch, capsys):
     monkeypatch.setattr(th.bingx, "_get", bingx)
     text = th.report(200.0, now)
     assert "Alfa: 12 giriş (12 pozisyon)" in text and "kapanışını paylaştığı: 9" in text and "Stop yazdığı: 12/12" in text
-    assert "eski ayar" in text and "her işlem %11 (likidasyon 10x)" in text and "onların oranı, işlem başı %5, stop yoksa %100" in text and "şans olabilir" in text
+    assert "eski ayar" in text and "her işlem %11 (likidasyon 10x)" in text
+    assert "onların oranı, işlem başı %5, stop yoksa %100" in text and "şans olabilir" in text
     assert "RAPOR EKSİK" not in text and "İşlem listesi" in text and text.count("kapandı") >= 9
     assert "sakin coinler" in text and "Kasa tahmini" in text
     assert json.load(open(th._path("k1h_C0-USDT.json")))["rows"]

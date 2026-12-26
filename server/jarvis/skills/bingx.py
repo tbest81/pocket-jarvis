@@ -183,7 +183,9 @@ def _tpsl(sym):
 
 
 def bingx_market(symbol: str) -> str:
-    """Live data for one BingX perpetual futures contract: last and mark price, 24h change, 24h range, volume and funding rate. Use when the user asks about a BingX price or market, or before discussing a trade. Coin names look like BTC, ETH, SOL."""
+    """Live data for one BingX perpetual futures contract: last and mark price, 24h change, 24h range, volume
+    and funding rate. Use when the user asks about a BingX price or market, or before discussing a trade. Coin
+    names look like BTC, ETH, SOL."""
     sym = _sym(symbol)
     try:
         t = _first(_get("/openApi/swap/v2/quote/ticker", {"symbol": sym}))
@@ -206,7 +208,10 @@ def bingx_market(symbol: str) -> str:
 
 
 def bingx_trade_status() -> str:
-    """Status of the user's own BingX perpetual futures account: open positions with profit or loss in dollars and percent, the exchange's own liquidation price, take profit and stop loss levels, and the balance in USDT. Also lists positions that closed in the last 24 hours. Use it first in the morning briefing and whenever he asks about his BingX trades, positions, profit or balance."""
+    """Status of the user's own BingX perpetual futures account: open positions with profit or loss in dollars
+    and percent, the exchange's own liquidation price, take profit and stop loss levels, and the balance in
+    USDT. Also lists positions that closed in the last 24 hours. Use it first in the morning briefing and
+    whenever he asks about his BingX trades, positions, profit or balance."""
     k, _ = _creds()
     if not k:
         return "No BingX API key is saved on the server yet."
@@ -248,7 +253,8 @@ def bingx_trade_status() -> str:
         else:
             tps = ", take profit %s, stop loss %s" % (_p(tpsl[0]) if tpsl[0] else "not set", _p(tpsl[1]) if tpsl[1] else "not set")
         lines.append(
-            "%s %s (%s): entry %s, now %s (%+.2f%% price move), unrealized %+.2f USDT (%+.1f%% on margin), leverage %gx %s, liquidation %s%s."
+            "%s %s (%s): entry %s, now %s (%+.2f%% price move), unrealized %+.2f USDT "
+            "(%+.1f%% on margin), leverage %gx %s, liquidation %s%s."
             % (sym, side.lower(), "opened by you as a copy" if "%s|%s" % (sym, side.lower()) in mine else
                "opened by him by hand, NOT by you", _p(entry), _p(mark), move, upnl, roe, lev,
                "isolated" if str(p.get("isolated", "")).lower() == "true" else "cross", liq_txt, tps))
@@ -271,8 +277,13 @@ def bingx_trade_status() -> str:
     return "\n".join(lines)
 
 
-def bingx_risk(balance: float, entry: float, stop: float, leverage: float = 3, risk_percent: float = 2, take_profit: float = 0, fee_percent: float = 0.05, maintenance_percent: float = 1.0) -> str:
-    """Position sizing and risk math for a leveraged BingX perpetual trade, with fees included. It is a long if the stop is below the entry and a short if above. Use it for any position size, margin, fee, liquidation or reward to risk number instead of calculating yourself. Say that the liquidation price is an estimate (the exchange shows the real one) and that this is not financial advice. Use only when the user asks about sizing or risk."""
+def bingx_risk(balance: float, entry: float, stop: float, leverage: float = 3, risk_percent: float = 2,
+               take_profit: float = 0, fee_percent: float = 0.05, maintenance_percent: float = 1.0) -> str:
+    """Position sizing and risk math for a leveraged BingX perpetual trade, with fees included. It is a long if
+    the stop is below the entry and a short if above. Use it for any position size, margin, fee, liquidation or
+    reward to risk number instead of calculating yourself. Say that the liquidation price is an estimate (the
+    exchange shows the real one) and that this is not financial advice. Use only when the user asks about sizing
+    or risk."""
     try:
         balance, entry, stop = float(balance), float(entry), float(stop)
         lev, rp = float(leverage), float(risk_percent)
@@ -300,11 +311,14 @@ def bingx_risk(balance: float, entry: float, stop: float, leverage: float = 3, r
     liq_dist = abs(liq - entry) / entry
     warn = ""
     if liq_dist <= dist:
-        warn = " WARNING: the estimated liquidation price is at or beyond your stop, so liquidation would come before the stop. Lower the leverage."
+        warn = (" WARNING: the estimated liquidation price is at or beyond your stop, "
+                "so liquidation would come before the stop. Lower the leverage.")
     elif liq_dist < dist * 1.5:
-        warn = " Warning: liquidation is only %.1f%% from entry versus a stop %.1f%% away, which is too tight with slippage. Consider lower leverage." % (liq_dist * 100, dist * 100)
+        warn = (" Warning: liquidation is only %.1f%% from entry versus a stop %.1f%% away, which is too tight with "
+                "slippage. Consider lower leverage." % (liq_dist * 100, dist * 100))
     out = ("%s: entry %s, stop %s (%.2f%% away). Position about %.2f USDT (%s units), margin about %.2f USDT at %.1fx, "
-           "fees about %.2f USDT for entry and exit at %.3f%% each. Loss at the stop including fees: about %.2f USDT (%.1f%% of your balance). "
+           "fees about %.2f USDT for entry and exit at %.3f%% each. "
+           "Loss at the stop including fees: about %.2f USDT (%.1f%% of your balance). "
            "Estimated liquidation %s (%.1f%% from entry, assuming %.2f%% maintenance margin).%s%s"
            % ("Long" if is_long else "Short", _p(entry), _p(stop), dist * 100, notional, "%.6g" % (notional / entry),
               margin, lev, fees, fee * 100, loss, loss / balance * 100, _p(liq), liq_dist * 100, mm * 100, note, warn))
@@ -316,8 +330,9 @@ def bingx_risk(balance: float, entry: float, stop: float, leverage: float = 3, r
             if gain <= 0:
                 out += " The take profit does not even cover the fees."
             else:
-                out += " At the take profit %s: net gain about %.2f USDT after fees, reward to risk %.2f, and you must win at least %.0f%% of such trades to break even." % (
-                    _p(tp), gain, gain / loss, loss / (gain + loss) * 100)
+                out += (" At the take profit %s: net gain about %.2f USDT after fees, reward to risk %.2f, "
+                        "and you must win at least %.0f%% of such trades to break even." % (
+                    _p(tp), gain, gain / loss, loss / (gain + loss) * 100))
     return out + " Funding is not included. Not financial advice."
 
 

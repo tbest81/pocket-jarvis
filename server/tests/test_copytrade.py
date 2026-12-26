@@ -299,7 +299,8 @@ def test_his_limit_and_their_account_can_be_changed(bx):
 
 
 @pytest.mark.parametrize("r,size", [
-    (dict(pnl_usdt="+135.8411", pnl_pct="+30.18%", leverage="200"), 90021), (dict(pnl_usdt="+2,291.36", pnl_pct="+11.84", leverage="31"), 599950),
+    (dict(pnl_usdt="+135.8411", pnl_pct="+30.18%", leverage="200"), 90021),
+    (dict(pnl_usdt="+2,291.36", pnl_pct="+11.84", leverage="31"), 599950),
     (dict(pnl_usdt="-10,068.93", pnl_pct="-1007.40", leverage="10"), 9995),
     (dict(pnl_usdt="-7,832.98", entry="0.09733", price="0.11", leverage="10"), 60172),
     (dict(pnl_usdt="+18,819.28", entry="755.08", price="700.41", leverage="31"), 259923),
@@ -634,7 +635,8 @@ def test_percentages_of_his_real_cards(side, entry, price, lev, pct, bad):
 
 
 @pytest.mark.parametrize("raw,value", [("99$", 99), ("0,0038", 0.0038), ("45,025.1", 45025.1), ("1.234,5", 1234.5),
-                                       (4.296, 4.296), ("185-190$", 185), ("45 025.1", 45025.1), ("0.4$.", 0.4), (None, None), ("null", None), (0, None), (True, None)])
+                                       (4.296, 4.296), ("185-190$", 185), ("45 025.1", 45025.1), ("0.4$.", 0.4),
+                                       (None, None), ("null", None), (0, None), (True, None)])
 def test_numbers(raw, value):
     assert ct._number(raw) == (pytest.approx(value) if value else None)
 

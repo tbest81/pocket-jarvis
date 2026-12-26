@@ -43,7 +43,9 @@ SITES = {
 APPS = {"spotify": "spotify:", "calculator": "calc", "notepad": "notepad", "code": "code"}
 # What "wake up" opens.
 WAKE_UP = ["tradingview", "bingx"]
-FIXMAP = {"peace": "pause", "paws": "pause", "pores": "pause", "pose": "pause", "pours": "pause", "presume": "resume", "next one": "next", "pass": "pause", "pausch": "pause", "paus": "pause", "pas": "pause", "pawns": "pause", "passed": "pause"}
+FIXMAP = {"peace": "pause", "paws": "pause", "pores": "pause", "pose": "pause",
+          "pours": "pause", "presume": "resume", "next one": "next", "pass": "pause",
+          "pausch": "pause", "paus": "pause", "pas": "pause", "pawns": "pause", "passed": "pause"}
 
 
 def _cfg(name):
@@ -130,7 +132,8 @@ class _Callback(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
-        self.wfile.write(b"<html><body style='font-family:sans-serif'>Jarvis is connected to Spotify. You can close this tab.</body></html>")
+        self.wfile.write(b"<html><body style='font-family:sans-serif'>Jarvis is connected to Spotify. "
+                         b"You can close this tab.</body></html>")
 
     def log_message(self, *args):
         pass
@@ -303,7 +306,8 @@ def _control(action, value=None):
             time.sleep(1)
             return _control_raw(action, value)
         if "Spotify 403" in msg:               # e.g. pausing something already paused
-            return "Already paused, sir." if action == "pause" else ("Already playing, sir." if action == "resume" else "Spotify refused that, sir.")
+            return ("Already paused, sir." if action == "pause" else
+                    "Already playing, sir." if action == "resume" else "Spotify refused that, sir.")
         raise
 
 
@@ -427,7 +431,9 @@ def _turkish(s):
     m = re.fullmatch(r"ses(?:i|ini)? (?:yüzde |%)?(\d{1,3})(?: yap| olsun)?", low)
     if m:
         return "volume " + m.group(1)
-    m = re.fullmatch(r"(.+?)(?:['’]?(?:y?[ıiuü]|n[ıiuü]))? (?:çal|çalar mısın|çalır mısın|çalar misin|çalabilir misin|çalsana|aç bakalım çal|çal bakalım|çal lütfen|dinlet|dinletir misin)", t, re.I)
+    m = re.fullmatch(r"(.+?)(?:['’]?(?:y?[ıiuü]|n[ıiuü]))? (?:çal|çalar mısın|çalır mısın|çalar misin|"
+                     r"çalabilir misin|çalsana|aç bakalım çal|çal bakalım|çal lütfen|"
+                     r"dinlet|dinletir misin)", t, re.I)
     if m:
         return "play " + m.group(1)
     m = re.fullmatch(r"(?:şunu |bana )?çal[:,]? (.+)", t, re.I)

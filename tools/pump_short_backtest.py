@@ -123,23 +123,21 @@ def candles(sym, refresh):
 
 def funding(sym, since_ms, refresh):
     """[(time_ms, rate)] oldest first, back to since_ms. A positive rate is paid by longs to shorts.
-    BingX answers nothing when only endTime is given, so every page asks for a startTime-endTime window; a
-    window returns its newest 1000 payments, so the next page ends just before the oldest one received."""
+    Asked in windows of 30 days (at most 720 payments, under the limit of 1000), the way server/trader_history.py
+    does: one window over years came back empty for 12 of 15 coins. An empty window is skipped, not taken as the end;
+    a coin without any payment is an error, so an empty answer is never cached."""
     def fetch():
-        out, end = [], int(time.time() * 1000)
-        while end > since_ms:
-            page = _get("/openApi/swap/v2/quote/fundingRate", symbol=sym, startTime=since_ms, endTime=end,
+        out, t, now = [], since_ms, int(time.time() * 1000)
+        while t < now:
+            page = _get("/openApi/swap/v2/quote/fundingRate", symbol=sym, startTime=t, endTime=min(now, t + 30 * DAY),
                         limit=1000)
-            if not page:
-                break
             out += [(int(p["fundingTime"]), float(p["fundingRate"])) for p in page]
-            oldest = min(int(p["fundingTime"]) for p in page)
-            if len(page) < 1000 or oldest >= end:
-                break
-            end = oldest - 1
+            t += 30 * DAY
+        if not out:
+            raise RuntimeError("BingX sent no funding for " + sym)
         return out
-    # "f2_": the first version cached empty lists (it sent endTime alone), so those files are not reused
-    return sorted(set(map(tuple, _cached("f2_" + sym, fetch, refresh))))
+    # "f3_": files of the earlier versions may hold empty or cut lists, so they are not reused
+    return sorted(set(map(tuple, _cached("f3_" + sym, fetch, refresh))))
 
 
 # ------------------------------------------------------------------ strategy

@@ -10,7 +10,9 @@ ARTISTS = (
     "Ceza Sagopa Kajmer Sanisher Ezhel Hidra Sehinsah Tepki Reynmen Mode XL "
     "Server Uraz Young Bego No Microphone Patron Allame Mertcan Bahar Da Poet"
 )
-HALLUC = {"thank you", "thanks for watching", "thank you for watching", "thanks for listening", "please subscribe", "subscribe", "see you next time", "see you in the next video", "thanks", "you", "bye", "okay", "so", "yeah", "hmm", "uh", "oh", "um"}
+HALLUC = {"thank you", "thanks for watching", "thank you for watching", "thanks for listening", "please subscribe",
+          "subscribe", "see you next time", "see you in the next video", "thanks",
+          "you", "bye", "okay", "so", "yeah", "hmm", "uh", "oh", "um"}
 
 
 YES_NO_RE = re.compile(r"(?:yes|yeah|yep|sure|do it|go ahead|confirm|no|nope|cancel|evet|tamam|olur|yap|hayır|hayir|iptal)"

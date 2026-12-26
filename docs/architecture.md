@@ -10,7 +10,8 @@ jarvis/brain.py      one question -> one answer: direct commands, prompt, model 
 jarvis/llm.py        Gemini: racing several models, skipping models whose quota ran out, our own tool loop
 jarvis/prompt.py     the single system prompt, built in a fixed order from the persona, rules, skills and memory
 jarvis/claims.py     detects "I did X" sentences and live-data questions that need a tool behind them
-jarvis/registry.py   loads skills in a fixed order; tool names must be unique or startup stops
+jarvis/registry.py   loads skills in a fixed order; tool names must be unique or startup stops; a skill may add a NOW
+                     line (e.g. "real orders are on") that is asked again for every prompt
 jarvis/memory.py     facts he asked Jarvis to remember; save_memory refuses when his message did not ask for it
 jarvis/events.py     problems noticed at runtime, for the self-check
 jarvis/storage.py    small JSON files, written atomically, with per-file locks

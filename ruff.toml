@@ -1,0 +1,9 @@
+# Checked in GitHub Actions: real mistakes (unused or undefined names, broken syntax) and overlong lines.
+line-length = 140
+
+[lint]
+select = ["E", "F", "W"]
+ignore = ["E731", "E741"]          # short lambdas and "l" for a line are fine here
+
+[lint.per-file-ignores]
+"laptop/jarvis_app.py" = ["E402", "E702"]          # must set itself up before the Qt imports

@@ -25,7 +25,8 @@ def msg(i, text="", photo=False, sender=ADMIN, group=None, age=60, reply=None, t
         id=i, message=text, photo=photo or None, document=None, file=None, grouped_id=group, sender_id=sender,
         chat_id=-100, post_author=None, sender=pytypes.SimpleNamespace(username="trader_Beta", first_name="F"),
         is_reply=reply is not None, reply_to=topic and pytypes.SimpleNamespace(
-            forum_topic=True, reply_to_top_id=topic if reply else None, reply_to_msg_id=99 if reply else topic), date=datetime.datetime.fromtimestamp(time.time() - age, datetime.timezone.utc))
+            forum_topic=True, reply_to_top_id=topic if reply else None, reply_to_msg_id=99 if reply else topic),
+        date=datetime.datetime.fromtimestamp(time.time() - age, datetime.timezone.utc))
 
     async def parent():
         return reply
