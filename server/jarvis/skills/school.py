@@ -37,7 +37,9 @@ def _fmt(d):
 
 
 def add_date(title: str, date_iso: str, note: str = "") -> str:
-    """Save or update an exam, deadline or appointment. date_iso is YYYY-MM-DD in the user's local calendar; work out the year from the current local time. Use only when the user asks to add, save or change such a date. Put a time or place in note if the user gave one."""
+    """Save or update an exam, deadline or appointment. date_iso is YYYY-MM-DD in the user's local calendar;
+    work out the year from the current local time. Use only when the user asks to add, save or change such a
+    date. Put a time or place in note if the user gave one."""
     try:
         d = date.fromisoformat(date_iso.strip())
     except Exception:
@@ -71,7 +73,8 @@ def remove_date(title: str) -> str:
 
 
 def upcoming_dates(days: int = 180) -> str:
-    """List the user's saved exams, deadlines and appointments with the exact number of days left. Use for any question about exams, deadlines, appointments or countdowns, and in the morning briefing."""
+    """List the user's saved exams, deadlines and appointments with the exact number of days left. Use for any
+    question about exams, deadlines, appointments or countdowns, and in the morning briefing."""
     try:
         days = max(1, min(int(days), 730))
     except Exception:

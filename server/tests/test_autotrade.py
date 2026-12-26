@@ -649,7 +649,8 @@ def test_a_partial_close_closes_the_same_share(ex):
     run(plan())                                                    # 6.2 INJ short
     said = []
     at._reduce("INJ-USDT", "short", 0.5, said.append)
-    assert ex.pos[("INJ-USDT", "short")] == 3.1 and said[-1].startswith("✂️ *INJ SHORT · %50 kapatıldı*\n💵 3.1 adet kapandı, 3.1 adet devam")
+    assert ex.pos[("INJ-USDT", "short")] == 3.1 and said[-1].startswith("✂️ *INJ SHORT · %50 kapatıldı*\n💵 3.1 adet kapandı, "
+        "3.1 adet devam")
     assert storage.load(at.STATE, {})["held"]["INJ-USDT|short"]["entries"] == 1     # still open, still followed
 
 

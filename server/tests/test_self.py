@@ -94,7 +94,8 @@ def test_passing_things_are_not_learned(monkeypatch):
 
     class Reply:
         text = "\n".join("- " + f for f in (
-            "He opened a 5x long on Bitcoin around 45,808", "His stop-loss is 45,000", "He uses up to 5x leverage", "He is on his laptop right now",
+            "He opened a 5x long on Bitcoin around 45,808", "His stop-loss is 45,000", "He uses up to 5x leverage",
+            "He is on his laptop right now",
             "He has a long commute", "He plans to visit Rome in May"))
     monkeypatch.setattr(llm, "call", lambda ask, **k: seen.append(ask) or Reply)
     monkeypatch.setattr(llm, "text_of", lambda r: r.text)
@@ -103,3 +104,21 @@ def test_passing_things_are_not_learned(monkeypatch):
     assert memory.lines() == ["He has a long commute", "He plans to visit Rome in May"]
     assert "1. He has a long commute" in sent[0] and "open positions" in " ".join(seen[0].split())
     assert "hello" in seen[0] and "an old line" not in seen[0]
+
+
+def test_every_prompt_says_whether_real_orders_are_on(monkeypatch):
+    """25 Dec: "my copy trades are currently running in trial mode", said while they were live."""
+    from jarvis.skills import autotrade
+    systems = []
+    monkeypatch.setattr(llm, "run", lambda contents, **kw: systems.append(kw["system"]) or llm.Result("Fine, sir.", [], "m"))
+    for mode, words in (("live", "RIGHT NOW: LIVE: you place real orders"), ("dry", "RIGHT NOW: REHEARSAL"), ("off", "RIGHT NOW: OFF")):
+        monkeypatch.setattr(autotrade, "mode", lambda: mode)
+        monkeypatch.setattr(autotrade, "held", lambda: {"SOL-USDT|short"} if mode == "live" else set())
+        brain.ask("tell me a joke", store=False)
+        assert words in systems[-1] and ("Open copies: SOL short." if mode == "live" else "Open copies: NONE.") in systems[-1]
+        assert systems[-1].count("RIGHT NOW:") == 1
+
+    def broken():
+        raise OSError("bad file")
+    monkeypatch.setattr(autotrade, "mode", broken)
+    assert brain.ask("tell me a joke", store=False) == "Fine, sir." and "RIGHT NOW:" not in systems[-1]

@@ -122,16 +122,27 @@ def test_a_block_is_waited_out_once_and_refusals_are_not_retried(monkeypatch):
         assert len(calls) == 3
 
 
-def test_funding_pages_always_send_a_start_time(monkeypatch):
-    asked = []
-    pages = [[{"fundingTime": 3000 - k, "fundingRate": "0.0001"} for k in range(1000)],
-             [{"fundingTime": 1500, "fundingRate": "-0.0002"}]]
+def test_funding_is_read_in_windows_and_empty_ones_are_skipped(monkeypatch):
+    asked, now = [], 95 * D
+    pay = [(t * D, 0.0001) for t in range(40, 95)]                      # listed late: the first windows are empty
 
-    def fake(path, **params):
-        asked.append(params)
-        return pages.pop(0)
+    def fake(path, **p):
+        asked.append(p)
+        return [{"fundingTime": t, "fundingRate": str(r)} for t, r in pay if p["startTime"] <= t <= p["endTime"]]
     monkeypatch.setattr(bt, "_get", fake)
     monkeypatch.setattr(bt, "_cached", lambda name, fetch, refresh: fetch())
-    got = bt.funding("X-USDT", 1000, False)
-    assert all(p["startTime"] == 1000 for p in asked) and asked[1]["endTime"] == 2000
-    assert got[0] == (1500, -0.0002) and len(got) == 1001
+    monkeypatch.setattr(bt.time, "time", lambda: now / 1000)
+    assert bt.funding("X-USDT", 0, False) == pay
+    assert len(asked) == 4 and all(0 < p["endTime"] - p["startTime"] <= 30 * D for p in asked)
+
+
+def test_no_funding_at_all_is_an_error_and_is_not_cached(monkeypatch, tmp_path):
+    monkeypatch.setattr(bt, "CACHE", str(tmp_path))
+    monkeypatch.setattr(bt, "_get", lambda path, **p: [])
+    monkeypatch.setattr(bt.time, "time", lambda: 10 * D / 1000)
+    try:
+        bt.funding("X-USDT", 0, False)
+        raise AssertionError("an empty answer was accepted")
+    except RuntimeError as e:
+        assert "X-USDT" in str(e) and not list(tmp_path.iterdir())
+

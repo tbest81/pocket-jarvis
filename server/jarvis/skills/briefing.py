@@ -28,7 +28,7 @@ BRIEF = (
 
 def _brief():
     res = llm.run([llm.content("user", BRIEF)], models=config.FAST_MODELS + config.STRONG_MODELS,
-                  deadline_s=BRIEF_DEADLINE, system=prompt.build(registry.RULES), tools=registry.TOOLS,
+                  deadline_s=BRIEF_DEADLINE, system=prompt.build(registry.rules()), tools=registry.TOOLS,
                   max_calls=25)                       # the briefing calls ~13 tools
     return res.text or "Good morning, sir. (The briefing came back empty.)"
 
@@ -45,7 +45,8 @@ def _learn_once(ctx):
                "New conversations:\n%s\n\nList NEW lasting facts worth remembering: preferences, plans, courses and "
                "deadlines, goals, habits, projects, and people he mentions with their role. Skip small talk, one-off "
                "questions, test messages and anything already in memory. Skip what is true only for now: trades, open "
-               "positions, leverage, prices, balances, moods, and where or how he is talking to you. Never store passwords, ID numbers, banking, "
+               "positions, leverage, prices, balances, moods, and where or how he is talking to you. "
+               "Never store passwords, ID numbers, banking, "
                "card or health details. One short line per fact starting with '- ' (maximum 10). If nothing is new, "
                "answer exactly NONE." % (config.OWNER_NAME, "\n".join(memory.lines()) or "(empty)", convo))
         out = llm.text_of(llm.call(ask, models=config.FAST_MODELS + config.STRONG_MODELS, deadline_s=90))

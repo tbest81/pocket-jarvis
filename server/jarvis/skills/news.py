@@ -70,7 +70,9 @@ def _format_news(label, items, turkish, with_links):
 
 
 def get_news(topic: str = "world", max_items: int = 6, with_links: bool = False) -> str:
-    """Get the latest news headlines. topic: one of turkey, turkey_markets (Borsa Istanbul news), us, us_markets, world, crypto. max_items: number of headlines, 1 to 10. with_links: include links only if the user asks for them."""
+    """Get the latest news headlines. topic: one of turkey, turkey_markets (Borsa Istanbul news), us,
+    us_markets, world, crypto. max_items: number of headlines, 1 to 10. with_links: include links only if the
+    user asks for them."""
     key = topic.strip().lower().replace(" ", "_")
     if key not in TOPICS:
         return "Unknown topic. Use one of: " + ", ".join(TOPICS)
@@ -85,7 +87,8 @@ def get_news(topic: str = "world", max_items: int = 6, with_links: bool = False)
 
 
 def search_news(query: str, country: str = "US", max_items: int = 6, with_links: bool = False) -> str:
-    """Search recent news about any subject. query: what to search for. country: US for English results or TR for Turkish results. max_items: 1 to 10. with_links: include links only if the user asks."""
+    """Search recent news about any subject. query: what to search for. country: US for English results or TR
+    for Turkish results. max_items: 1 to 10. with_links: include links only if the user asks."""
     tr = country.strip().upper() == "TR"
     url = _search_url(query + " when:2d", TR_LOC if tr else US_LOC)
     n = max(1, min(int(max_items), 10))

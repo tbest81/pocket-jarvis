@@ -1,6 +1,7 @@
 """The local HTTP API (127.0.0.1:8765) used by the WhatsApp bridge and, through an SSH tunnel, the laptop.
 
-  POST /ask {"text", "via"?} -> {"reply"}  (via "pc": spoken on the laptop; WhatsApp sends none)         GET /status -> HUD data (bingx, market, exams, tasks)
+  POST /ask {"text", "via"?} -> {"reply"}  (via "pc": spoken on the laptop; WhatsApp sends none)
+  GET /status -> HUD data (bingx, market, exams, tasks)
   + every route a skill registers (/tts, /transcribe, /set_voice, /doc ...)
 """
 import json

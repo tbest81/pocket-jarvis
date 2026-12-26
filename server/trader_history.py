@@ -325,7 +325,8 @@ def measure(p, rows, now):
         return False
     p["hit"] = None                                           # when the stop they named was reached before the close
     for i in range(a + 1, b + 1):
-        if p["stop"] and rows[i][0] >= p["stop_from"] and s * (first - p["stop"]) > 0 and ((rows[i][2] >= p["stop"]) if s < 0 else (rows[i][3] <= p["stop"])):
+        if p["stop"] and rows[i][0] >= p["stop_from"] and s * (first - p["stop"]) > 0 and (
+                (rows[i][2] >= p["stop"]) if s < 0 else (rows[i][3] <= p["stop"])):
             p["hit"], b = rows[i][0], i
             break
     span = rows[a + 1:b + 1]
@@ -635,7 +636,8 @@ def describe(who, ps, data, now):
     out.append("Stop yazdığı: %d/%d%s" % (len(given), len(ok), ", ortanca uzaklık " + _pc(statistics.median(given)) if given else ""))
     adds = [x for p in ok for x in p["add_at"]]
     cuts = sum(1 for p in ok for _, k, _ in p["events"] if k == "cut")
-    out.append("Ekleme: %d%s · parça kapanış: %d" % (len(adds), ", ortanca %s terste iken" % _pc(statistics.median(adds)) if adds else "", cuts))
+    out.append("Ekleme: %d%s · parça kapanış: %d" % (
+        len(adds), ", ortanca %s terste iken" % _pc(statistics.median(adds)) if adds else "", cuts))
     sized = [p for p in ok if p["events"][0][2]]
     if sized:
         xs = [p["events"][0][2] for p in sized]

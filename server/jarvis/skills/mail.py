@@ -34,7 +34,8 @@ WITHDRAWAL = re.compile(r"PRELIEVO\s+SMART\s+DEL\s+(?P<date>\d{2}/\d{2}/\d{4})\s
                         r"(?P<place>.+?)(?:\s+Cordiali|\s*$)", re.I | re.S)
 CACHE = {"token": None, "exp": 0.0}
 SENSITIVE = re.compile(
-    r"(verification|verify your|security code|security alert|one[- ]time|\botp\b|passcode|password|sign[- ]in|log[- ]in|login|2-step|two-step|authenticat|confirm your|reset your|your code|code is"
+    r"(verification|verify your|security code|security alert|one[- ]time|\botp\b|passcode|password|sign[- ]in|log[- ]in|"
+    r"login|2-step|two-step|authenticat|confirm your|reset your|your code|code is"
     # Turkish
     r"|g[üu]venlik|do[ğg]rulama|[şs]ifre|parola|tek kullan[ıi]ml[ıi]k|giri[şs] (?:kodu|yap)|oturum a[çc]"
     # Italian
@@ -151,7 +152,8 @@ def _format(items):
 
 
 def check_mail(max_items: int = 8) -> str:
-    """List the user's recent unread important emails from the Gmail primary inbox (sender, subject, short preview). Use only when the user asks about new or unread mail. Never read out message ids."""
+    """List the user's recent unread important emails from the Gmail primary inbox (sender, subject, short
+    preview). Use only when the user asks about new or unread mail. Never read out message ids."""
     try:
         items = _list(MAIL_QUERY, max_items)
     except AuthExpired:
@@ -164,7 +166,8 @@ def check_mail(max_items: int = 8) -> str:
 
 
 def search_mail(query: str, max_items: int = 8) -> str:
-    """Search the user's Gmail with Gmail search syntax, for example: from:name, subject:word, newer_than:7d, has:attachment. Use only when the user asks to find emails. Never read out message ids."""
+    """Search the user's Gmail with Gmail search syntax, for example: from:name, subject:word, newer_than:7d,
+    has:attachment. Use only when the user asks to find emails. Never read out message ids."""
     try:
         items = _list(query, max_items)
     except AuthExpired:
@@ -193,7 +196,8 @@ def _body_text(payload):
 
 
 def read_mail(message_id: str) -> str:
-    """Read the text of one email by the id shown in check_mail or search_mail results. Use only when the user asks to read a specific email. Never read out message ids."""
+    """Read the text of one email by the id shown in check_mail or search_mail results. Use only when the user
+    asks to read a specific email. Never read out message ids."""
     if not re.fullmatch(r"[0-9a-f]{8,32}", message_id.strip()):
         return "That is not a valid message id."
     try:
@@ -307,7 +311,8 @@ def _cmd_show(text, m):
 
 
 def calendar_events(days: int = 1) -> str:
-    """Get the user's Google Calendar events starting from today. days=1 means today only, days=3 means today and the next two days. Use only when the user asks about their schedule."""
+    """Get the user's Google Calendar events starting from today. days=1 means today only, days=3 means today
+    and the next two days. Use only when the user asks about their schedule."""
     try:
         start = datetime.datetime.now(TZ).replace(hour=0, minute=0, second=0, microsecond=0)
         end = start + datetime.timedelta(days=max(1, min(int(days), 14)))

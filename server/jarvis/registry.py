@@ -2,6 +2,7 @@
 
     TOOLS     functions Gemini may call (docstring = description, type hints = parameters)
     RULE      one paragraph added to the system prompt
+    NOW       fn() -> str: one line on the present state, asked again for every prompt
     COMMANDS  [(compiled regex, handler(text, match) -> reply)]   answered directly, no model involved
     CLAIMS    [(compiled regex, {tool names})]  "the reply says X happened" -> one of these tools must have run
     LIVE      compiled regex: questions that must be answered with a fresh tool call
@@ -44,13 +45,14 @@ ORDER = ["reminders", "school", "weather", "market", "bingx", "news", "web", "ma
          "copytrade", "autotrade", "telegram_watch", "usage", "health", "briefing"]
 
 skills = []
+NOWS = []
 TOOLS, RULES, COMMANDS, CLAIMS, LIVE, ROUTES, STATUS = [], [], [], [], [], {}, {}
 
 
 def load(names=None):
     """(Re)load the skills; safe to call again (everything is rebuilt from scratch)."""
     from . import brain, memory, notify
-    del skills[:], TOOLS[:], RULES[:], COMMANDS[:], CLAIMS[:], LIVE[:]
+    del skills[:], NOWS[:], TOOLS[:], RULES[:], COMMANDS[:], CLAIMS[:], LIVE[:]
     ROUTES.clear()
     STATUS.clear()
     COMMANDS.extend(brain.CORE_COMMANDS)
@@ -65,6 +67,8 @@ def load(names=None):
         TOOLS.extend(getattr(mod, "TOOLS", []))
         if getattr(mod, "RULE", ""):
             RULES.append(mod.RULE)
+        if getattr(mod, "NOW", None):
+            NOWS.append(mod.NOW)
         COMMANDS.extend(getattr(mod, "COMMANDS", []))
         CLAIMS.extend(getattr(mod, "CLAIMS", []))
         if getattr(mod, "LIVE", None) is not None:
@@ -75,6 +79,17 @@ def load(names=None):
     check_unique(TOOLS)
     TOOLS[:] = [_timed(fn) for fn in TOOLS]
     return skills
+
+
+def rules():
+    """The skills' paragraphs for the system prompt, with their present state last."""
+    out = list(RULES)
+    for fn in NOWS:
+        try:
+            out.append(fn())
+        except Exception as e:                      # a broken state file must not stop him from getting an answer
+            log("skills", "no state from", fn.__module__, str(e)[:100])
+    return out
 
 
 def check_unique(tools):

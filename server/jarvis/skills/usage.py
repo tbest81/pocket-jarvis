@@ -122,7 +122,8 @@ def _check(ctx):
     try:
         u, l, r = eleven()
         if l and u >= WARN_SHARE * l:
-            once("eleven", month, "ElevenLabs voice credits are %.0f%% used (resets %s). At 90%% I switch to the free voice." % (_pct(u, l), r))
+            once("eleven", month, "ElevenLabs voice credits are %.0f%% used (resets %s). "
+                 "At 90%% I switch to the free voice." % (_pct(u, l), r))
     except Exception:
         pass
     try:
