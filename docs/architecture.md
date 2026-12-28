@@ -102,7 +102,17 @@ BingX's minimum are left out.
 
 market (prices every 1 s, alerts every 5 s), bingx (positions every 2 s; a close counts only after 3 missing
 snapshots), reminders, school countdowns, mail alerts, usage warnings, telegram_watch (chosen groups, at
-once; each new trade becomes a copytrade instruction sized from his BingX balance, and an order when autotrade is on), health (every 5 min), briefing (morning brief and nightly learning). Messages that cannot be delivered because WhatsApp is down are retried.
+once; each new trade becomes a copytrade instruction sized from his BingX balance, and an order when autotrade is on), health (every 5 min), heartbeat (every 2 min, below), briefing (morning brief and nightly learning). Messages that cannot be delivered because WhatsApp is down are retried.
+
+### When the server itself is down
+
+Everything above reaches him through this server, so a dead server would be silent. `health` therefore sends a signal to
+`JARVIS_HEARTBEAT_URL` (a healthchecks.io check, period 5 min, grace 5 min) every 2 minutes; when it stops for 10 minutes that
+service mails him. The first signal waits 2 minutes, so a Jarvis that crashes at every start does not look alive. The
+signal is `/fail` with one fixed sentence when WhatsApp has been cut off for 10 minutes (the bridge answers an empty `/media`
+with 503 then) or the self-check has been stuck for 20; it never carries personal data. If the watcher does not take the
+signal for 30 minutes he is told on WhatsApp, and `health?` always shows the last one. A restart or an update is too short
+to raise an alarm. While the server is down the stops on BingX stay, but closes of the traders are only seen when it is back.
 
 ## WhatsApp bridge (`bridge/`)
 
@@ -134,7 +144,7 @@ and are always reached through it (`audio.stream`, `server_link.tunnel`); a test
 
 | where | what |
 |---|---|
-| server `jarvis-data/.env` | Gemini key, owner name, city, time zone, bill reminder |
+| server `jarvis-data/.env` | Gemini key, owner name, city, time zone, bill reminder, address of the outside watcher |
 | server `secrets/` | BingX (read-only), ElevenLabs, Tavily keys, the PC token |
 | server `secrets/telegram.json` | Telegram login and the chosen groups, made by `telegram_login.py` |
 | server `wa/config.env` | owner and bot numbers |

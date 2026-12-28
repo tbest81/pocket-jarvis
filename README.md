@@ -23,7 +23,7 @@ Gemini tier). It is published to show how it works, not as a ready-to-install ap
 | **Measuring the traders** | `server/trader_history.py` reads the old posts of the chosen topics and measures how they really trade (sizes, stops, additions, how far trades went against them) and what copying them would have done to a small account with different settings, every entry measured from its own price and compared with the same trade in BTC; research only, it cannot place orders |
 | **Memory** | Remembers a fact only when I ask it to ("remind me" or "do you remember" is not asking); with `JARVIS_AUTO_MEMORY=1` it also learns lasting facts from the day's chats once a night |
 | **Self-knowledge** | Knows what it did by itself and why (`recent_alerts`) and how its copy trading works, from the live settings; the same Jarvis on the laptop and on WhatsApp |
-| **Looks after itself** | Tracks every quota (Gemini, voice credits, web searches, Gmail permission), checks its own health every 5 minutes and tells me when something breaks — and when it is fixed |
+| **Looks after itself** | Tracks every quota (Gemini, voice credits, web searches, Gmail permission), checks its own health every 5 minutes and tells me when something breaks — and when it is fixed. A free outside watcher (healthchecks.io) gets a signal every 2 minutes and mails me when it stops, so I also hear about it when the whole server or WhatsApp is down |
 
 ## How it works
 

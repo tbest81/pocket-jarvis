@@ -31,6 +31,8 @@ TZ = ZoneInfo(os.environ.get("JARVIS_TZ", "UTC"))
 OWNER_NAME = os.environ.get("JARVIS_OWNER_NAME", "the user")
 CITY = os.environ.get("JARVIS_CITY", "London")
 BILL_DAY = int(os.environ.get("JARVIS_BILL_DAY", "0") or 0)
+# the address an outside watcher (healthchecks.io) gave us; it mails him when our signal stops. Empty = off
+HEARTBEAT_URL = os.environ.get("JARVIS_HEARTBEAT_URL", "").strip().rstrip("/")
 BILL_NOTE = os.environ.get("JARVIS_BILL_NOTE", "the server invoice is due soon.")
 
 

@@ -187,3 +187,147 @@ def test_a_dead_telegram_reader_is_reported(clean, monkeypatch):
     tw._info["seen"], health._started = 0.0, time.time() - 60     # just started
     assert "telegram" not in health.problems()
     assert {"telegram", "autotrade"} <= set(health.JOBS_SAVED)
+
+
+# ---------------------------------------------------------------- the signal to the outside watcher
+@pytest.fixture
+def watcher(clean, monkeypatch):
+    """A local server plays both the watcher (/ping...) and the WhatsApp bridge (/media)."""
+    import http.server
+    import types
+    w = types.SimpleNamespace(got=[], wa=400, code=200, body="OK")
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            data = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+            media = self.path == "/media"
+            if not media:
+                w.got.append((self.path, data))
+            self.send_response(w.wa if media else w.code)
+            self.end_headers()
+            self.wfile.write(b"" if media else w.body.encode())
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = "http://127.0.0.1:%d" % srv.server_port
+    real = health.urllib.request.Request
+    monkeypatch.setattr(config, "WHATSAPP_PUSH", base)
+    monkeypatch.setattr(config, "HEARTBEAT_URL", "https://watch.test/ping")
+    monkeypatch.setattr(health.urllib.request, "Request",
+                        lambda url, **k: real(url.replace("https://watch.test", base), **k))
+    monkeypatch.setattr(health, "_watch", {"checked": NOON, "wa": NOON, "ok": 0.0, "error": ""})
+    yield w
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_signal_while_all_is_well(watcher):
+    health._beat(NOON)
+    assert watcher.got == [("/ping", "")] and health._watch["ok"] == NOON and health._watch["error"] == ""
+
+
+def test_whatsapp_cut_off_is_a_fail_only_after_ten_minutes(watcher):
+    watcher.wa = 503
+    health._beat(NOON + 590)
+    assert watcher.got[-1] == ("/ping", "")
+    health._beat(NOON + 610)
+    assert watcher.got[-1][0] == "/ping/fail" and "WhatsApp is not connected" in watcher.got[-1][1]
+    watcher.wa = 400
+    health._beat(NOON + 730)
+    assert watcher.got[-1] == ("/ping", "")
+
+
+def test_a_bridge_that_does_not_run_counts_as_cut_off(watcher, monkeypatch):
+    assert health._whatsapp_up()
+    monkeypatch.setattr(config, "WHATSAPP_PUSH", "http://127.0.0.1:1")
+    assert not health._whatsapp_up()
+
+
+def test_a_stuck_self_check_is_a_fail(watcher):
+    health._beat(NOON + 1100)
+    assert watcher.got[-1] == ("/ping", "")
+    health._beat(NOON + 1210)
+    assert watcher.got[-1][0] == "/ping/fail" and "self-check is stuck" in watcher.got[-1][1]
+
+
+def test_a_signal_that_is_not_taken_is_told_after_half_an_hour(watcher):
+    now = time.time()
+    health._watch.update(ok=now - 600)
+    for code, body, word in ((200, "OK (not found)", "does not know the address"), (500, "", "HTTP 500")):
+        watcher.code, watcher.body = code, body
+        health._beat(now)
+        assert word in health._watch["error"] and health._watch["ok"] == now - 600
+        assert "watch" not in health.problems()
+        assert word in health.report()                             # "health?" shows it at once
+    health._watch["ok"] = now - 1900
+    assert "although I am not" in health.problems()["watch"]
+    watcher.code, watcher.body = 200, "OK"
+    health._beat(time.time())
+    assert "watch" not in health.problems() and "on, last signal 0 min ago" in health.report()
+
+
+def test_the_address_is_never_logged_and_must_be_https(watcher, monkeypatch, capsys):
+    monkeypatch.setattr(config, "HEARTBEAT_URL", "https://127.0.0.1:1/secret-address")
+    health._beat(NOON)
+    assert health._watch["error"] and "secret-address" not in capsys.readouterr().out + health._watch["error"]
+    monkeypatch.setattr(config, "HEARTBEAT_URL", "http://watch.test/ping")
+    health._beat(NOON)
+    assert "https" in health._watch["error"] and watcher.got == []
+
+
+def test_heartbeat_runs_only_with_an_address_and_not_right_at_the_start(clean, monkeypatch):
+    names, slept = [], []
+
+    class T:
+        def __init__(self, target, name, **k):
+            names.append(name)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(health.threading, "Thread", T)
+    monkeypatch.setattr(health, "_watch", dict(health._watch))
+    health.start(Ctx())
+    assert names == ["health"] and "not set up" in health.report()
+    monkeypatch.setattr(config, "HEARTBEAT_URL", "https://watch.test/ping")
+    health.start(Ctx())
+    assert "heartbeat" in names and "2 min after the start" in health.report()
+    assert time.time() - health._watch["wa"] < 5 and time.time() - health._watch["checked"] < 5
+
+    class Stop(BaseException):
+        pass
+
+    def sleep(s):
+        slept.append(s)
+        if len(slept) == 2:
+            raise Stop
+
+    beats = []
+    monkeypatch.setattr(health.time, "sleep", sleep)
+    monkeypatch.setattr(health, "_beat", lambda now: beats.append(len(slept)))
+    with pytest.raises(Stop):
+        health._beat_loop()
+    assert slept == [120, 120] and beats == [1]                    # waited first, then one signal
+
+
+def test_every_round_of_the_self_check_is_noted(clean, monkeypatch):
+    """Also a round that failed: the loop itself still runs."""
+    class Stop(BaseException):
+        pass
+
+    n = []
+
+    def sleep(s):
+        n.append(s)
+        if len(n) == 2:
+            raise Stop
+
+    monkeypatch.setattr(health, "_watch", dict(health._watch, checked=0.0))
+    monkeypatch.setattr(health.time, "sleep", sleep)
+    monkeypatch.setattr(health, "_step", lambda *a: 1 / 0)
+    with pytest.raises(Stop):
+        health._loop(Ctx())
+    assert time.time() - health._watch["checked"] < 5

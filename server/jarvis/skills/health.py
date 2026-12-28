@@ -3,8 +3,11 @@ when it is fixed. Silent while everything works. "health?" gives the full report
 
 Checked: background jobs still running, live prices updating, BingX account readable, Gemini answering,
 rejected requests (a bug in our set-up), disk, memory and a pending reboot. In the evening, if tools crashed
-during the day, one short summary. (If the WhatsApp bridge itself is down nothing can reach him; systemd
-restarts it, and the problem shows up in "health?" afterwards.)"""
+during the day, one short summary.
+
+What he cannot tell himself is told by a watcher outside this server: every 2 minutes a signal goes to the address in
+JARVIS_HEARTBEAT_URL (a healthchecks.io check). When it stops (server or Jarvis down) or says "fail" (WhatsApp cut off
+for 10 minutes, or these checks stuck), that service mails him. The signal carries no data about him or his trades."""
 import collections
 import datetime
 import os
@@ -12,6 +15,8 @@ import re
 import shutil
 import threading
 import time
+import urllib.error
+import urllib.request
 
 from .. import config, events
 from ..log import log
@@ -19,9 +24,15 @@ from ..log import log
 EVERY = 300                    # seconds between checks
 REPEAT = 6 * 3600              # a problem that stays is mentioned again after this long
 DIGEST_AT = (21, 30)           # evening summary of tool errors (only if there were any)
+BEAT_EVERY = 120               # seconds between two signals to the outside watcher (it allows at most 5 a minute)
+FIRST_BEAT = 120               # not at once: a Jarvis that keeps crashing at the start must not look alive
+WA_DOWN = 600                  # WhatsApp reconnects by itself all the time; only a longer cut is a problem
+STUCK = 1200                   # the checks above run every 5 minutes; this long without one means they hang
+NOT_HEARD = 1800               # the watcher did not take our signal for this long: he is told
 JOBS = ("market", "bingx", "reminders", "school", "mail", "usage", "briefing", "telegram", "autotrade")
 _started = time.time()
 _expected_jobs = set()
+_watch = {"checked": 0.0, "wa": 0.0, "ok": 0.0, "error": ""}       # last self-check, WhatsApp seen, signal taken, why not
 
 
 def _meminfo():
@@ -114,7 +125,14 @@ def _check_server():
     return out
 
 
-CHECKS = [_check_jobs, _check_prices, _check_bingx, _check_telegram, _check_model, _check_bugs, _check_server]
+def _check_watch():
+    if config.HEARTBEAT_URL and _watch["error"] and time.time() - max(_watch["ok"], _started) > NOT_HEARD:
+        return {"watch": "the outside watcher does not get my signal (%s), so it may mail you that I am down although I am not"
+                % _watch["error"]}
+    return {}
+
+
+CHECKS = [_check_jobs, _check_prices, _check_bingx, _check_telegram, _check_model, _check_bugs, _check_server, _check_watch]
 
 
 def problems():
@@ -125,6 +143,70 @@ def problems():
         except Exception as e:
             out["check:" + check.__name__] = "health check %s failed: %s" % (check.__name__[7:], str(e)[:80])
     return out
+
+
+# ---------------------------------------------------------------- the signal to the outside watcher
+def _whatsapp_up():
+    """The bridge answers an empty /media with 400 while WhatsApp is connected and 503 while it is not; nothing is sent."""
+    req = urllib.request.Request(config.WHATSAPP_PUSH + "/media", data=b"{}", headers={"Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=10).read()
+    except urllib.error.HTTPError as e:
+        return e.code == 400
+    except Exception:
+        return False
+    return True
+
+
+def _signal(why):
+    """One signal: all well, or /fail with the reason. Returns what went wrong with the sending ("" = taken)."""
+    if not config.HEARTBEAT_URL.startswith("https://"):
+        return "the address must start with https://"
+    try:
+        req = urllib.request.Request(config.HEARTBEAT_URL + ("/fail" if why else ""), data=why.encode("utf-8"), method="POST")
+        with urllib.request.urlopen(req, timeout=15) as r:
+            body = r.read(200).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return "HTTP %d" % e.code
+    except Exception as e:
+        return type(e).__name__                     # never the address itself: whoever has it can send signals for us
+    return "it does not know the address" if "not found" in body else ""       # healthchecks.io says so with a 200
+
+
+def _beat(now):
+    if _whatsapp_up():
+        _watch["wa"] = now
+    why = ""
+    if now - _watch["wa"] > WA_DOWN:
+        why = "Jarvis runs, but WhatsApp is not connected: its messages do not arrive."
+    elif now - _watch["checked"] > STUCK:
+        why = "Jarvis runs, but its self-check is stuck."
+    error = _signal(why)
+    if error and error != _watch["error"]:
+        log("health", "outside watcher:", error)
+    _watch["error"] = error
+    if not error:
+        _watch["ok"] = now
+
+
+def _beat_loop():
+    time.sleep(FIRST_BEAT)
+    while True:
+        try:
+            _beat(time.time())
+        except Exception as e:
+            log("health", "signal error:", str(e)[:150])
+        time.sleep(BEAT_EVERY)
+
+
+def _watch_line():
+    if not config.HEARTBEAT_URL:
+        return "not set up, nobody tells you when the whole server is down."
+    if _watch["error"]:
+        return "my signal does not get through (%s)." % _watch["error"]
+    if not _watch["ok"]:
+        return "on, the first signal goes out 2 min after the start."
+    return "on, last signal %d min ago." % ((time.time() - _watch["ok"]) // 60)
 
 
 # ---------------------------------------------------------------- telling him
@@ -165,6 +247,7 @@ def report():
     lines.append("- Last 24 h: %d tool error%s, %d time%s no model answered." % (
         len(crashes), "" if len(crashes) == 1 else "s", len(model), "" if len(model) == 1 else "s"))
     lines.append("- Server: " + server_status())
+    lines.append("- Outside watch: " + _watch_line())
     return "\n".join(lines)
 
 
@@ -182,10 +265,14 @@ def _loop(ctx):
             _step(ctx, st, time.time())
         except Exception as e:
             log("health", "check error:", str(e)[:150])
+        _watch["checked"] = time.time()
         time.sleep(EVERY)
 
 
 def start(ctx):
+    _watch["checked"] = _watch["wa"] = time.time()
+    if config.HEARTBEAT_URL:
+        threading.Thread(target=_beat_loop, daemon=True, name="heartbeat").start()
     threading.Thread(target=_loop, args=(ctx,), daemon=True, name="health").start()
 
 

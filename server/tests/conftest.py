@@ -7,6 +7,7 @@ os.environ["JARVIS_DATA"] = tempfile.mkdtemp(prefix="jarvis-test-data-")
 os.environ["JARVIS_SECRETS"] = tempfile.mkdtemp(prefix="jarvis-test-secrets-")
 os.environ["JARVIS_TRADERS"] = "Alfa=alfa;Beta=beta"
 os.environ.pop("GEMINI_API_KEY", None)
+os.environ["JARVIS_HEARTBEAT_URL"] = ""          # a test run must never look like the real server's sign of life
 
 import pytest  # noqa: E402
 

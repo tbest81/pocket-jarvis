@@ -173,7 +173,11 @@ r = await push('/send', { text: 'queued while offline' })
 check('push while disconnected: queued', r.code === 202 && r.body === 'queued' && sent.length === before, r.code + ' ' + r.body)
 r = await push('/say', { text: 'x' })
 check('push /say while disconnected: 503', r.code === 503, r.code + ' ' + r.body)
+r = await push('/media', {})
+check('push /media while disconnected: 503 (the health check asks this way)', r.code === 503, r.code + ' ' + r.body)
 await B.onOpen()
+r = await push('/media', {})
+check('push /media while connected, empty: 400 (the health check asks this way)', r.code === 400, r.code + ' ' + r.body)
 check('reconnect: queued message is delivered', sent.at(-1)?.text === 'queued while offline' && B.outbox.length === 0, show(sent.slice(-1)))
 
 // a connection that drops while the queue is being sent keeps the rest for the next one, in order
