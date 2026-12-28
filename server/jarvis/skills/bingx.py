@@ -379,11 +379,16 @@ def _snapshot():
     return out
 
 
-def _income(sym, start_ms):
+AGAIN = (60, 300, 1800)          # seconds after a close at which its result is read again
+_wait = {}                       # ts of a close -> not asked again before this time
+OFF = 0.02                       # USDT: a smaller difference is not worth a message
+
+
+def _income(sym, start_ms, end_ms=None):
     try:
         d = _get("/openApi/swap/v2/user/income", {
             "symbol": sym, "startTime": int(start_ms),
-            "endTime": int(time.time() * 1000) + 60000, "limit": 100}, signed=True)
+            "endTime": int(end_ms or time.time() * 1000 + 60000), "limit": 100}, signed=True)
     except Exception:
         return None
     rows = d if isinstance(d, list) else (d.get("data", []) if isinstance(d, dict) else [])
@@ -419,8 +424,9 @@ def _close_record(prev, inc):
     if inc and inc.get("liq"):
         how = "liquidated"
     else:
-        for name, lvl in (("take profit", prev["tp"]), ("stop loss", prev["sl"])):
-            if lvl and exit_px and abs(exit_px / lvl - 1) < 0.01:
+        for name, lvl, up in (("take profit", prev["tp"], is_long), ("stop loss", prev["sl"], not is_long)):
+            past = (exit_px / lvl - 1) * (1 if up else -1) if lvl and exit_px else -1      # > 0: beyond it. 28 Dec: a stop
+            if past > -0.01:                                      # that slipped 1.3% was called "closed by hand"
                 how = name
         if not how and prev["liq"] and exit_px and abs(exit_px / prev["liq"] - 1) < 0.01:
             how = "liquidated"
@@ -429,7 +435,8 @@ def _close_record(prev, inc):
     roe = net / prev["margin"] * 100 if prev["margin"] else 0.0
     return {"symbol": prev["symbol"], "side": prev["side"].lower(), "entry": entry, "exit": exit_px,
             "move": move, "net": net, "fee": fee, "fund": fund, "roe": roe, "how": how,
-            "known": known, "ts": int(time.time() * 1000)}
+            "known": known, "ts": int(time.time() * 1000), "reads": 0,
+            "prev": {k: prev[k] for k in ("symbol", "side", "entry", "amt", "mark", "margin", "upnl", "tp", "sl", "liq")}}
 
 
 def closed_since(sym, side, t):
@@ -497,7 +504,8 @@ def _cycle(notify):
         ts = now_ms
         for k in closed:
             p = prev[k]
-            rec = _close_record(p, _income(p["symbol"], state.get("ts", now_ms) - 180000))
+            since = state.get("ts", now_ms) - 180000
+            rec = dict(_close_record(p, _income(p["symbol"], since)), since=since)
             try:
                 b = _balance()
                 eq = _num(b.get("equity")) or _num(b.get("balance"))
@@ -515,12 +523,43 @@ def _cycle(notify):
         _write_state({"positions": newpos, "ts": ts, "last_closed": last_closed[-30:], "missing": missing})
 
 
+def _again(notify):
+    """BingX books the closing trade a little later than the position is gone. 28 Dec: FRAX was reported as -2.39 USDT, the
+    last price seen; the stop had slipped and it was -3.58. The result is read again, and he is told when it differs."""
+    now = time.time()
+    for r in _read_state().get("last_closed", []):
+        n = r.get("reads", 0)
+        if n >= len(AGAIN) or now - r["ts"] / 1000 < AGAIN[n] or now < _wait.get(r["ts"], 0):
+            continue
+        since = r.get("since", r["ts"] - 180000)
+        inc = _income(r["symbol"], since, r["ts"] + 5000)
+        if inc is None and now - r["ts"] / 1000 < 86400:
+            _wait[r["ts"]] = now + 60                             # BingX did not answer: asked again in a minute
+            continue
+        new = dict(r, reads=sum(now - r["ts"] / 1000 >= s for s in AGAIN))
+        if inc and inc["n"]:
+            if r.get("prev"):
+                new.update({k: v for k, v in _close_record(r["prev"], inc).items() if k not in ("ts", "reads", "prev")})
+            else:                                                 # stored before this was kept: only the result can be mended
+                new.update(net=inc["pnl"] + inc["fee"] + inc["fund"], fee=inc["fee"], fund=inc["fund"], known=True)
+        with _lock:
+            st = _read_state()
+            st["last_closed"] = [new if (x["symbol"], x["side"], x["ts"]) == (r["symbol"], r["side"], r["ts"]) else x
+                                 for x in st.get("last_closed", [])]
+            _write_state(st)
+        if abs(new["net"] - r["net"]) >= OFF:
+            notify("Sir, the exact result of your %s %s that closed at %s is in: %+.2f USDT after fees and funding, not %+.2f.%s" % (
+                r["symbol"], r["side"], datetime.fromtimestamp(r["ts"] / 1000, TZ).strftime("%H:%M"), new["net"], r["net"],
+                " Reason: %s." % _HOW[new["how"]] if new.get("how") in _HOW else ""))
+
+
 def _loop(ctx):
     time.sleep(10)
     while True:
         try:
             if _creds()[0]:
                 _cycle(getattr(ctx, "sure", ctx.notify))
+                _again(getattr(ctx, "sure", ctx.notify))
         except Exception as e:
             log("bingx", "monitor error:", str(e)[:150])
         time.sleep(POLL)

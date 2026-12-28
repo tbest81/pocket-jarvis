@@ -56,7 +56,8 @@ for 24 hours: `trade gir COIN` (his own message, no model involved) sends it thr
 words only gets that command back. A trade command that is not written exactly ("trade gir ARC LONG") gets a fixed answer that
 nothing was done; it never reaches the model, which once made up a decision of its own. Coin names may be one letter long (H).
 Contracts BingX closes to the API (`apiStateOpen`) are said so on the card, with the quantity for opening it by hand, and are never
-offered. `trade durum` shows a trade that ended by its stop, target or by hand with its result, and everything that closed in the last 7 days with the sum, from the closes `bingx` remembers (the last 30).
+offered. `trade durum` shows a trade that ended by its stop, target or by hand with its result, and everything that closed in the last 7 days with the sum, from the closes `bingx` remembers (the last 30). BingX books a closing
+trade a little later than the position is gone, so each result is read again after 1, 5 and 30 minutes, and he is told when it was off.
 
 One trade told in two chats (a trader's own channel and the group) is one trade: every signal remembers the chat it came from.
 A card that follows words without an entry only fills the entry in; a card with other numbers within half an hour, the same

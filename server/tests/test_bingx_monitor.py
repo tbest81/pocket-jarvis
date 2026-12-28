@@ -76,3 +76,86 @@ def test_an_open_message_that_fails_is_sent_next_time():
     for _ in range(3):
         bingx._cycle(flaky)
     assert len(sent) == 1 and "opened" in sent[0]
+
+
+# ---------------------------------------------------------------- the result is read again (28 Dec: FRAX, -2.39 reported, -3.58 true)
+FRAX = {"FRAX-USDT|SHORT": {"symbol": "FRAX-USDT", "side": "SHORT", "amt": 48.137, "entry": 0.5148, "mark": 0.5644, "margin": 0.5,
+                            "upnl": -2.39, "liq": 5.1353, "tp": 0.0, "sl": 0.5814}}
+TRUE = {"pnl": -3.5621, "fee": -0.0142, "fund": 0.0, "liq": False, "n": 2}
+
+
+def later(monkeypatch, seconds):
+    real = bingx.time.time
+    monkeypatch.setattr(bingx.time, "time", lambda: real() + seconds)
+
+
+def closed_frax():
+    sent = run([dict(FRAX), {}, {}, {}])
+    assert "-2.39 USDT" in sent[0] and "estimate" in sent[0]
+    return bingx._read_state()["last_closed"][0]
+
+
+def test_a_result_that_was_a_guess_is_put_right(monkeypatch):
+    first, asked, sent = closed_frax(), [], []
+    monkeypatch.setattr(bingx, "_income", lambda sym, start, end=None: asked.append((sym, start, end)) or dict(TRUE))
+    bingx._again(sent.append)
+    assert not asked and not sent                                   # not at once: BingX books it a little later
+    later(monkeypatch, 61)
+    bingx._again(sent.append)
+    r = bingx._read_state()["last_closed"][0]
+    assert abs(r["net"] + 3.5763) < 1e-6 and r["known"] and r["how"] == "stop loss" and r["ts"] == first["ts"]
+    assert abs(r["exit"] - 0.5888) < 1e-4
+    assert len(sent) == 1 and "-3.58 USDT" in sent[0] and "not -2.39" in sent[0] and "your stop loss was hit" in sent[0]
+    assert asked == [("FRAX-USDT", first["since"], first["ts"] + 5000)]          # a new trade in the coin is not counted in
+    bingx._again(sent.append)
+    assert len(asked) == 1
+    later(monkeypatch, 301)
+    bingx._again(sent.append)
+    assert len(asked) == 2 and len(sent) == 1                       # read again, the same: no second message
+
+
+def test_it_stops_asking_after_the_last_time_but_not_while_bingx_is_down(monkeypatch):
+    closed_frax()
+    asked, sent = [], []
+    monkeypatch.setattr(bingx, "_income", lambda *a: asked.append(a))
+    later(monkeypatch, 2000)
+    for _ in range(3):
+        bingx._again(sent.append)
+    assert len(asked) == 1                                          # once a minute, not every 2 seconds
+    for _ in range(2):
+        later(monkeypatch, 61)
+        bingx._again(sent.append)
+    assert len(asked) == 3
+    later(monkeypatch, 61)
+    monkeypatch.setattr(bingx, "_income", lambda *a: asked.append(a) or dict(TRUE, n=0))
+    for _ in range(3):
+        bingx._again(sent.append)
+    r = bingx._read_state()["last_closed"][0]
+    assert len(asked) == 4 and not sent and r["net"] == -2.39 and not r["known"]
+
+
+def test_a_close_stored_before_the_update_is_mended_once(monkeypatch):
+    ts = int((bingx.time.time() - 5 * 3600) * 1000)
+    old = {"symbol": "FRAX-USDT", "side": "short", "entry": 0.5148, "exit": 0.5644, "move": -9.6, "net": -2.39, "fee": 0.0, "fund": 0.0,
+           "roe": -478.0, "how": "", "known": False, "ts": ts}
+    other = dict(old, symbol="DOGE-USDT", ts=ts - 3 * 86400000, net=-0.03)
+    third = dict(old, symbol="INJ-USDT", ts=ts - 1000)
+    bingx._write_state({"positions": {}, "last_closed": [other, old, third]})
+    booked = {"FRAX-USDT": TRUE, "INJ-USDT": dict(TRUE, n=0, pnl=0.0)}
+    monkeypatch.setattr(bingx, "_income", lambda sym, *a: booked.get(sym))
+    sent = []
+    bingx._again(sent.append)
+    bingx._again(sent.append)
+    a, b, c = bingx._read_state()["last_closed"]
+    assert c["net"] == -2.39 and not c["known"]                     # nothing booked: the guess stays, not a zero
+    assert len(sent) == 1 and abs(b["net"] + 3.5763) < 1e-6 and b["known"] and a["net"] == -0.03 and a["reads"] == b["reads"] == 3
+
+
+def test_a_stop_that_slipped_is_still_the_stop():
+    def how(side, exit_px, **kw):
+        p = dict(FRAX["FRAX-USDT|SHORT"], side=side, entry=100.0, amt=1.0, **dict({"sl": 0.0, "tp": 0.0, "liq": 0.0}, **kw))
+        pnl = (exit_px - 100) * (1 if side == "LONG" else -1)
+        return bingx._close_record(p, {"pnl": pnl, "fee": 0.0, "fund": 0.0, "liq": False, "n": 1})["how"]
+    assert how("SHORT", 115, sl=110.0) == how("LONG", 85, sl=90.0) == how("SHORT", 109.5, sl=110.0) == "stop loss"
+    assert how("SHORT", 105, sl=110.0) == how("LONG", 95, sl=90.0) == how("SHORT", 105) == ""       # closed by hand on the way
+    assert how("LONG", 121, tp=120.0) == how("SHORT", 79, tp=80.0) == "take profit" and how("LONG", 110, tp=120.0, sl=90.0) == ""

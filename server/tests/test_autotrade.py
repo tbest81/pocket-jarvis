@@ -1633,3 +1633,6 @@ def test_the_status_lists_what_closed_with_the_sum(word):
     assert "9 işlem, toplam *-9.00 USDT*" in status and status.count("❌") == 6 and "(+3 işlem daha)" in status
     storage.save(bingx.STATE, {})
     assert "🏁" not in word.tell("trade durum")
+    storage.save(bingx.STATE, {"last_closed": [dict(row("FRAX", "short", "", -2.39, 0.1), known=False)]})
+    assert "-2.39 USDT tahmini" in word.tell("trade durum")                                    # not booked by BingX yet
+    storage.save(bingx.STATE, {})

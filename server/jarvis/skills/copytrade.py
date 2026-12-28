@@ -1285,12 +1285,12 @@ ENDED = {"stop loss": "stop oldu", "take profit": "hedefe değdi", "liquidated":
 def _ended(s):
     """28 Dec: a trade he had been in was shown as "ben girmedim" once its stop had closed it."""
     r = bingx.closed_since(s["symbol"], s["side"], s["t"])
-    return r and "*içindeydik, %s* (%s, %+.2f USDT)" % _end(r)
+    return r and "*içindeydik, %s* (%s, %s)" % _end(r)
 
 
 def _end(r):
     return (ENDED.get(r.get("how"), "kapandı"), datetime.datetime.fromtimestamp(r["ts"] / 1000, config.TZ).strftime("%d.%m %H:%M"),
-            r["net"])
+            "%+.2f USDT%s" % (r["net"], "" if r.get("known", True) else " tahmini"))
 
 
 def _closed_lines(show=6):
@@ -1300,7 +1300,7 @@ def _closed_lines(show=6):
         return []
     out = ["", "🏁 *Son 7 günde kapananlar*: %d işlem, toplam *%+.2f USDT*" % (len(rows), sum(r["net"] for r in rows))]
     for r in rows[:show]:
-        out.append("%s %s %s · %s · %s · %+.2f USDT" % (("✅" if r["net"] > 0 else "❌", _short(r["symbol"]), r["side"].upper()) + _end(r)))
+        out.append("%s %s %s · %s · %s · %s" % (("✅" if r["net"] > 0 else "❌", _short(r["symbol"]), r["side"].upper()) + _end(r)))
     return out + (["(+%d işlem daha)" % (len(rows) - show)] if len(rows) > show else [])
 
 
