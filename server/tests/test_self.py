@@ -128,7 +128,7 @@ def test_every_prompt_says_whether_real_orders_are_on(monkeypatch):
         monkeypatch.setattr(autotrade, "mode", lambda: mode)
         monkeypatch.setattr(autotrade, "held", lambda: {"SOL-USDT|short"} if mode == "live" else set())
         brain.ask("tell me a joke", store=False)
-        copies = "Open copies: SOL short (stop not looked at yet" if mode == "live" else "Open copies: NONE."
+        copies = "Open copies: SOL short (stop not looked at lately" if mode == "live" else "Open copies: NONE."
         assert words in systems[-1] and copies in systems[-1]
         assert systems[-1].count("RIGHT NOW:") == 1
 

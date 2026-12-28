@@ -18,3 +18,13 @@ def quiet_comments(monkeypatch, request):
     if "comments" not in request.fixturenames:
         from jarvis.skills import copytrade
         monkeypatch.setattr(copytrade, "_talk", lambda fresh, notify: None)
+
+
+@pytest.fixture(autouse=True)
+def fresh_bingx():
+    """What bingx.py remembers between two looks must not travel from one test to the next."""
+    from jarvis.skills import bingx
+    bingx._busy[0], bingx._status_cache["t"], bingx._status_cache["v"] = 0.0, 0.0, None
+    for kept in (bingx._last, bingx._levels, bingx._refused, bingx._asked):
+        kept.clear()
+    yield

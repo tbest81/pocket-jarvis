@@ -379,9 +379,12 @@ def _equity():
     """His BingX futures balance in USDT (read-only key), or None when it cannot be read."""
     try:
         b = bingx._balance()
+        bingx._last["balance"] = (time.time(), b)
     except Exception as e:
         log("copytrade", "balance unreadable:", str(e)[:120])
-        return None
+        t, b = bingx._last.get("balance", (0, None))
+        if not bingx.busy_for() or not b or time.time() - t > 900:      # cut off for some minutes: the balance of just before
+            return None
     return bingx._num(b.get("equity")) or bingx._num(b.get("balance"))
 
 
@@ -1353,7 +1356,9 @@ def _cmd_status(text, m):
            "⚙️ Cross, onun kaldıracı",
            None if st["liq"] else "🏦 Kasaları: " + (", ".join("%s %s USDT" % (k, "{:,.0f}".format(v).replace(",", "."))
                                      for k, v in sorted(st["bank"].items())) or "ayarlı değil (boyut yarım açılır)"),
-           "📡 " + telegram_watch.status_line(), autotrade.status_line()]
+           "📡 " + telegram_watch.status_line(), autotrade.status_line(),
+           "⏳ BingX şu an hesaba cevap vermiyor (çok sık sordum), %s sonra açılıyor. Emirler o zaman gider, stoplar BingX'te duruyor"
+           % bingx.busy_words() if bingx.busy_for() else None]
     account = _account()
     out += [""] + _open_lines(account) + _closed_lines()
     out = [line for line in out if line is not None]          # their account plays no part in the liquidation rule
@@ -1392,14 +1397,24 @@ MODES = {"live": "LIVE: you place real orders by yourself, day and night, also w
 def NOW():
     """The state of the copying in every prompt: 25 Dec the model said "trial mode" while real orders were on, because
     the chat still held an older answer and it had not called copy_trades."""
+    waiting = shut = ""
     try:
-        waiting = ", ".join(["%s %s (%s)" % (_short(s["symbol"]), s["side"], s["trader"]) for s, _ in _offers(_load())
-                            if not autotrade.blocked(s["symbol"]) and not _ended(s)][:4])
-    except Exception:
-        waiting = ""
-    return ("COPY TRADING RIGHT NOW: %s Open copies: %s%s. This line is read from the settings for this message; an earlier "
-            "message in the chat that says something else is out of date." % (MODES[autotrade.mode()], _mine(), "" if not waiting else
-                                                     "; reported, not entered, he can let you in by writing 'trade gir COIN': " + waiting))
+        offers = [s for s, _ in _offers(_load()) if not _ended(s)]
+        for s in offers:
+            word = "%s %s (%s)" % (_short(s["symbol"]), s["side"], s["trader"])
+            if autotrade.blocked(s["symbol"]):
+                shut += (", " if shut else "") + word
+            elif waiting.count("(") < 4:
+                waiting += (", " if waiting else "") + word
+    except Exception as e:
+        log("copytrade", "offers unreadable:", repr(e)[:120])
+    if waiting:
+        waiting = "; reported, not entered, he can let you in by writing 'trade gir COIN': " + waiting
+    if shut:
+        shut = ("; BingX lets no bot trade these, 'trade gir' does nothing for them, only he can open them by hand in the BingX "
+                "app: " + shut)
+    return ("COPY TRADING RIGHT NOW: %s Open copies: %s%s%s. This line is read from the settings for this message; an earlier "
+            "message in the chat that says something else is out of date." % (MODES[autotrade.mode()], _mine(), waiting, shut))
 
 
 def _mine():
@@ -1442,6 +1457,8 @@ def _how(st):
         "- A trade you only reported: you enter it when he writes 'trade gir COIN' (within 24 hours, same size and checks). Then you "
         "follow that trader's closes for it; an addition needs his word again.",
         "- With each new trade you send a card (profit or loss at the target and the stop, ROI on the margin) and a short comment.",
+        "- The traders' chats you read are listed under Telegram above; a trade told in two of them is opened once.",
+        "- A coin BingX closes to bots is said on its card, with the quantity for opening it by hand.",
         "- Positions he opened by hand are his: you never close or change them; when the trader closes that coin you tell him to.",
         "- A close that fails (BingX down, market shut) is tried again by itself until it is done.",
         "- Every step is sent to him on WhatsApp and to the laptop screen; recent_alerts shows those messages.",
@@ -1467,11 +1484,13 @@ RULE = ("COPY TRADES: you read the traders' (" + ", ".join(TRADERS) + ") Telegra
         "What you did lately and why, or why you did not open something: call recent_alerts. For his open positions on "
         "BingX call bingx_trade_status; when he just says positions or trades and it is unclear, call both copy_trades and "
         "bingx_trade_status and keep yours and his own apart. Never say you cannot read Telegram. In this chat you cannot "
-        "place, change or close orders, only that code can; he controls it with commands such as 'trade durum', 'trade dur', "
+        "place, change or close orders, only that code can; he controls it with commands such as 'trade durum' (balance, open "
+        "positions, what closed in the last 7 days with the results, the traders' latest trades), 'trade dur', "
         "'trade kapat' or 'trade kapat COIN'. To enter a trade you only reported he writes 'trade gir COIN'; "
-        "a yes in other words opens nothing, so "
-        "tell him that command. You cannot change how you work, your settings or whom you copy from a chat answer: never say "
-        "you updated, changed or will from now on do it differently. No open copies does not mean the copying is off. "
+        "a yes in other words opens nothing, so tell him that command. These commands work the same on WhatsApp and typed into the "
+        "laptop app: you are one Jarvis with one memory; when he speaks, ask him to type them, a coin's name is easily misheard. "
+        "You cannot change how you work, your settings or whom you copy from a chat answer: never say you updated, changed or will "
+        "from now on do it differently. No open copies does not mean the copying is off. "
         "After the entry only a trader's part closes and closes are carried out (and additions); a stop or a target LEVEL he posts "
         "later is not: never promise that. "
         "Give the numbers as they are, without adding risk warnings or advice he did not ask for.")

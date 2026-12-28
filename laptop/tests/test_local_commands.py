@@ -3,6 +3,8 @@ and stay silent for WhatsApp commands."""
 import importlib.util
 import os
 import sys
+import threading
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NEW = os.path.join(HERE, "..", "local_commands.py")
@@ -171,3 +173,38 @@ def test_words_about_trades_go_to_the_server():
         assert run(lc, calls, said) == (None, []), said
     for said in ("tradingview aç", "open tradingview", "spotify aç", "play trade it", "durdur"):
         assert run(lc, calls, said)[1], said
+
+
+def test_while_music_plays_he_is_only_heard_after_hey_jarvis():
+    m, _ = load(NEW, "lc_music")
+    asked, now = [], [1000.0]
+    m.time = type(sys)("t")
+    m.time.time = lambda: now[0]
+    state = {"is_playing": False}
+    m._spotify = lambda method, path: asked.append(path) or dict(state)
+    assert not m.music_on("") and asked == ["/me/player"]
+    for reply in ("Playing Bahar.", "Resuming.", "Next track.", "Previous track.", "Already playing, sir.",
+                  "I sent it to Spotify but it did not start.", "Opening the top YouTube result for x.", "Searching YouTube for x."):
+        m._sound[0] = 0.0
+        assert m.music_on(reply), reply                           # Spotify itself knows it a second later
+    assert len(asked) == 1
+    m.music_on("Resuming.")
+    now[0] += 31
+    assert not m.music_on("")                                     # he stopped it himself: Spotify says so
+    state["is_playing"] = True
+    assert m.music_on("") and m.music_on("Volume 40 percent.")    # started by hand, or a question in the middle of a song
+    assert not m.music_on("Paused.")
+    m._spotify = lambda *a: 1 / 0
+    assert m.music_on("") is False                                # no Spotify: the short window stays as it was
+    m.music_on("Opening the top YouTube result for x.")
+    now[0] += 500
+    assert m.music_on("")
+
+
+def test_a_slow_spotify_does_not_keep_the_microphone_waiting():
+    m, _ = load(NEW, "lc_slow")
+    gate = threading.Event()
+    m._spotify = lambda *a: gate.wait(20)
+    t0 = time.time()
+    assert m.music_on("") is False and time.time() - t0 < 5
+    gate.set()

@@ -339,3 +339,37 @@ def test_a_microphone_that_is_not_ready_is_tried_again():
     while time.time() < end and not any("ready (cloud voice" in x for x in logged):
         time.sleep(0.02)
     assert len(tries) == 3 and sum("startup error" in x for x in logged) == 2 and any("ready (cloud voice" in x for x in logged)
+
+
+def _one_command(name, local, playing=False):
+    """Runs the listening loop for one spoken command and returns STATE as it is when he can speak again."""
+    import numpy as np
+    m = load(os.path.join(APP, "jarvis_app.py"), name)
+
+    class Stop(BaseException):
+        pass
+    m.ensure_tunnel = m.open_stream = lambda: None
+    m.audio_mod.wake_model_class = lambda: lambda **k: None
+    m.audio_mod.wake_model_present = lambda: True
+    m.audio_mod.stream = types.SimpleNamespace(read=lambda n: (np.full((n, 1), 0.01, dtype=np.float32), None))
+    m.STATE.update(listening=True, busy=False, follow=False)
+    heard = [np.full(8000, 0.2, dtype=np.float32)]
+    m.wait_for_wake = lambda: bool(heard) or (_ for _ in ()).throw(Stop())
+    windows = []
+    m.listen = lambda *a, **k: heard.pop() if heard else windows.append(1) or (_ for _ in ()).throw(Stop())
+    m.transcribe = lambda audio: "play some music" if local else "what time is it"
+    m.lc.handle = lambda text: local
+    m.lc._spotify = lambda *a: {"is_playing": playing}
+    m.think = lambda text: "It is noon, sir."
+    m.say = lambda text: None
+    try:
+        m.voice_loop()
+    except Stop:
+        pass
+    return bool(windows)
+
+
+def test_a_song_is_not_taken_for_his_next_words():
+    assert not _one_command("app_song", "Resuming.")               # 29 Dec: the song that started was written down and answered
+    assert not _one_command("app_song2", None, playing=True)       # and a question asked while music plays opens no window
+    assert _one_command("app_song3", None)                         # without music he can go on without the wake word

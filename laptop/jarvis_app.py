@@ -181,7 +181,7 @@ def voice_loop():
                 say(reply)
             else:
                 STATE["ack"] = time.time()
-            STATE["follow"] = not str(local).startswith(("Playing ", "Opening the top YouTube", "Searching YouTube"))
+            STATE["follow"] = not (lc and lc.music_on(local or ""))      # a song would be heard as his next words
             STATE["follow_min"] = 3
             STATE["follow_until"] = time.time() + FOLLOW_UP if STATE["follow"] else 0.0
             STATE["ui"] = "idle"

@@ -334,6 +334,35 @@ def _control_raw(action, value=None):
     return "Volume " + str(new) + " percent."
 
 
+# 29 Dec: "play some music" -> "Resuming.", and the words of the song were written down and answered as if he had said them
+_SONG_ON = ("Playing ", "Resuming", "Next track", "Previous track", "Already playing", "I sent it to Spotify")
+_VIDEO_ON = ("Opening the top YouTube", "Searching YouTube")
+_sound = [0.0]                # until then something started here is taken to be heard, without asking Spotify
+
+
+def music_on(reply=""):
+    """True while a song or a video can be heard in the room; reply is what the last command answered. Then his next words
+    need "hey jarvis" again, otherwise Jarvis listens to the song."""
+    if reply.startswith(("Paused", "Already paused", "Nothing is playing")):
+        _sound[0] = 0.0
+        return False
+    if reply.startswith(_SONG_ON + _VIDEO_ON):
+        _sound[0] = time.time() + (30 if reply.startswith(_SONG_ON) else 600)
+    if time.time() < _sound[0]:
+        return True
+    playing = []
+
+    def look():
+        try:
+            playing.append((_spotify("GET", "/me/player") or {}).get("is_playing"))
+        except Exception as e:                    # no Spotify, no internet: as before
+            print("music unknown:", str(e)[:80], flush=True)
+    t = threading.Thread(target=look, daemon=True)
+    t.start()
+    t.join(1.5)                                   # a slow Spotify must not keep the microphone waiting
+    return bool(playing and playing[0])
+
+
 def youtube_play(query):
     _greet(None, "", VIDEO_LINES)
     key = _cfg("YOUTUBE_API_KEY")

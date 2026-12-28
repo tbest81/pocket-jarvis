@@ -1571,7 +1571,8 @@ def test_a_coin_closed_to_bots_is_said_at_once_with_the_quantity_for_doing_it_by
     assert "*247 adet DOGE*" in card and "Beta kapatınca sana yazarım" in card and "uzaklaşmış" not in card
     status = shut.tell("trade durum")
     assert "*ben girmedim* · BingX bota kapatmış" in status and "trade gir DOGE" not in status
-    assert "DOGE" not in copytrade.NOW()
+    now = copytrade.NOW()                      # 29 Dec: asked on the laptop, it offered to prepare a coin BingX lets no bot into
+    assert "BingX lets no bot trade these" in now and now.count("DOGE long (Beta)") == 1 and "he can let you in" not in now
     shut.prices["DOGE-USDT"] = 0.11
     card = shut.tell("trade gir DOGE")
     assert "🔒" in card and "%10.0 uzaklaşmış" in card and "*225 adet DOGE*" in card and "👍" not in card
@@ -1711,7 +1712,7 @@ def test_the_model_is_told_whether_the_stop_really_is_on_the_exchange(word, monk
     monkeypatch.setattr(at, "_bare", {})
     word.post()
     word.tell("trade gir DOGE")
-    assert "DOGE long (stop not looked at yet" in copytrade.NOW()
+    assert "DOGE long (stop not looked at lately" in copytrade.NOW()
     at._sync(word.said.append)
     assert "DOGE long (its stop 0.08 is a real order on BingX, seen there 0 s ago)" in copytrade.NOW()
     monkeypatch.setattr(at, "_guards", lambda *a: [])
@@ -1722,8 +1723,11 @@ def test_the_model_is_told_whether_the_stop_really_is_on_the_exchange(word, monk
     at._sync(word.said.append)
     assert "NO STOP seen on BingX" in copytrade.NOW() and "stopu görünmüyor" in word.said[-1] and len(word.said) == said + 1
     now = at.time.time()
+    at._stops["DOGE-USDT|long"] = (0.08, now)
     monkeypatch.setattr(at.time, "time", lambda: now + 400)
-    assert "stop not looked at yet" in copytrade.NOW()               # old knowledge is not told as true
+    assert "seen there 400 s ago" in copytrade.NOW()                 # BingX answered nothing for 5 minutes: still a real order
+    monkeypatch.setattr(at.time, "time", lambda: now + 1000)
+    assert "stop not looked at lately (that does not mean there is none)" in copytrade.NOW()
 
 
 def test_a_chat_that_was_silent_for_hours_tells_news(two):

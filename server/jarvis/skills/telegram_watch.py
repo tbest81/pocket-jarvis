@@ -39,6 +39,17 @@ def _login():
         return None
 
 
+def _owners(watched):
+    """" (kanal: Alfa)": whose trades a channel counts as. Without a name its trades would be passed over in silence."""
+    from . import copytrade
+    out = []
+    for chat, _, channel in watched:
+        if channel:
+            who = copytrade._trader("%s %s" % (chat["title"], chat.get("trader") or ""))
+            out.append("kanal: %s" % who if who in copytrade.TRADERS else "⚠️ %s: kimin kanalı belli değil" % chat["title"])
+    return " (%s)" % ", ".join(out) if out else ""
+
+
 def status_line():
     ago = time.time() - _info["seen"] if _info["seen"] else None
     if ago is None:
@@ -221,7 +232,7 @@ async def _session(login, notify):
             arriving = [await asyncio.wait_for(_check(client, chat, entity, admins[chat["id"]], notify), STUCK)
                         for chat, entity, _ in watched]
             blind = [c["title"] for c, _, _ in watched if admins[c["id"]] == set() and not c.get("topics")]
-            _info.update(state="%d kaynak okunuyor" % len(watched) + (
+            _info.update(state="%d kaynak okunuyor%s" % (len(watched), _owners(watched)) + (
                 " (yönetici listesi alınamadı: %s)" % ", ".join(blind) if blind else ""), seen=time.time())
             try:
                 await asyncio.wait_for(news.wait(), 1 if any(arriving) else POLL)

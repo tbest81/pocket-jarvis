@@ -110,13 +110,30 @@ BingX's minimum are left out.
 4. Honesty check: an action claimed without its tool, or a live-data answer without any tool, is retried once
    with a note; a false action claim that survives becomes an honest "I could not do that". Saying that
    it changed its own rules or settings is always such a false claim: no tool does that.
-5. The answer and question are kept in the history (and an archive that the nightly learning reads when `JARVIS_AUTO_MEMORY=1`; it is off by default).
+5. WhatsApp and the laptop use the same `/ask`, history, memory and commands, also the exact `trade ...` ones; `via: "pc"` only
+   makes the answer short and speakable. Notices (cards, closes) are read with `recent_alerts` on both.
+6. The answer and question are kept in the history (and an archive that the nightly learning reads when `JARVIS_AUTO_MEMORY=1`; it is off by default).
 
 ### Background jobs
 
 market (prices every 1 s, alerts every 5 s), bingx (positions every 2 s; a close counts only after 3 missing
 snapshots), reminders, school countdowns, mail alerts, usage warnings, telegram_watch (chosen groups, at
 once; each new trade becomes a copytrade instruction sized from his BingX balance, and an order when autotrade is on), health (every 5 min), heartbeat (every 2 min, below), briefing (morning brief and nightly learning). Messages that cannot be delivered because WhatsApp is down are retried.
+
+### When BingX cuts the account off
+
+BingX counts the questions of the whole account (both keys together). On 28 Dec, with a few positions open and the laptop
+screen on, about 740 in 5 minutes were too many, and it refused everything for 5 minutes, twice (error 100410, "retry
+after ..."). Now:
+
+- **Fewer questions**, about a third: the screen uses what the watcher read last, the balance on it is up to 10 s old, and the
+  stop of an unchanged position is read every 30 s instead of every 2 s. After a refusal the watcher looks every 5 s for 6 hours.
+- **`bingx.busy_for()`** is known to both keys: until BingX answers again nothing is asked. Prices are public and go on.
+- **Orders wait instead of failing** (`autotrade._wait_free`), and he is told once. An entry that waited is measured at the
+  price of then, so the 3% rule and the stop check are true; an order that was already sent is never sent again (`_recover` looks it
+  up). A close is written down before it waits. His stops are orders on BingX and work all the time.
+- A stop that could not be read is never reported as missing.
+- `trade durum` shows the wait; two refusals within an hour are a problem in `health?`.
 
 ### When the server itself is down
 
@@ -148,7 +165,7 @@ while WhatsApp is disconnected, text messages are queued.
 | `instance.py` | one Jarvis at a time; opening it again brings the running window back |
 | `notices.py` | WhatsApp alerts (pushed by the server to `/notify`) slide in at the top in Jarvis's own bubble with a chime, also when the HUD is hidden, and stay in a small scrolling Notifications box under the JARVIS title |
 | `jarvis_hud.py` | the full-screen HUD fed by `GET /status` |
-| `local_commands.py` | Spotify, YouTube, apps, volume, "wake up" — English and Turkish |
+| `local_commands.py` | Spotify, YouTube, apps, volume, "wake up" — English and Turkish; `music_on()` tells the main loop that a song can be heard: then there is no window in which he can go on without "hey jarvis", or the song would be taken for him |
 | `pc_remote.py` | token-protected API the server uses (reverse SSH tunnel) for WhatsApp PC control |
 
 Values that change while the app runs (the microphone stream, the wake-word model, the tunnel) live in one module

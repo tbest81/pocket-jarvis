@@ -5,6 +5,7 @@ risk/position-size math. Background: watches positions every 2 s and tells him o
 (take profit, stop loss, liquidation or manual) with the result. A position only counts as closed after it
 is missing from 3 snapshots in a row, so a momentary empty answer from BingX never fakes a close.
 """
+import collections
 import hashlib
 import hmac
 import http.client
@@ -25,6 +26,7 @@ from ..log import log
 STATE = "bx_state.json"
 TZ = config.TZ
 POLL = 2           # seconds between position checks
+SLOW = 5            # the same after BingX refused us for asking too often
 CONFIRM = 3        # snapshots a position must be missing from before it counts as closed
 _lock = threading.Lock()
 
@@ -94,6 +96,44 @@ def _first(d):
     return d if isinstance(d, dict) else {}
 
 
+# 28 Dec, three positions open and the laptop app on: about 2 account calls a second, and BingX refused the whole account for
+# 5 minutes, twice ("100410 Account rate limit exceeded. Please retry after ..."). Both keys share that limit.
+_busy = [0.0]                                   # BingX answers this account again from this time on
+_refused = collections.deque(maxlen=20)         # when it cut us off
+_asked = collections.deque(maxlen=3000)         # times of the account calls, for the health report
+
+
+def busy_for():
+    """Seconds until BingX answers account calls again; 0 = now."""
+    return max(0.0, _busy[0] - time.time())
+
+
+def busy_words():
+    s = busy_for()
+    return "%d sn" % (s + 1) if s < 90 else "%d dk" % (s / 60 + 0.5)
+
+
+def _pace():
+    """Seconds between two looks at the positions. The real limit is not known: after a refusal it is slower for 6 hours."""
+    return SLOW if _refused and time.time() - _refused[-1] < 6 * 3600 else POLL
+
+
+def note_refusal(code, msg):
+    if str(code) != "100410":
+        return
+    now, m = time.time(), re.search(r"\b1\d{12}\b", str(msg))
+    until = min(max(int(m.group()) / 1000 if m else now + 30, now + 1), now + 600)
+    if not busy_for():
+        _refused.append(now)
+        log("bingx", "asked too often: BingX answers again in %d s (%d account calls in the last 5 min)" % (until - now, asked()))
+    _busy[0] = max(_busy[0], until)
+
+
+def asked(seconds=300):
+    now = time.time()
+    return sum(now - t < seconds for t in list(_asked))
+
+
 def _get(path, params=None, signed=False):
     p = dict(params or {})
     headers = {"User-Agent": "jarvis"}
@@ -102,6 +142,9 @@ def _get(path, params=None, signed=False):
         k, secret = _creds()
         if not k:
             raise RuntimeError("no_key")
+        if busy_for():                          # asking again now would not be answered
+            raise RuntimeError("BingX error 100410: asked too often, it answers again in %d s" % (busy_for() + 1))
+        _asked.append(time.time())
         p["timestamp"] = str(int(time.time() * 1000))
         p["recvWindow"] = "10000"
         headers["X-BX-APIKEY"] = k
@@ -121,6 +164,8 @@ def _get(path, params=None, signed=False):
     except Exception:
         raise RuntimeError("unreadable reply: " + body[:100])
     if isinstance(j, dict) and str(j.get("code", "0")) != "0":
+        if signed:
+            note_refusal(j.get("code"), j.get("msg"))
         raise RuntimeError("BingX error %s: %s" % (j.get("code"), str(j.get("msg"))[:120]))
     return j.get("data") if isinstance(j, dict) else j
 
@@ -162,7 +207,36 @@ def _positions():
     d = _get("/openApi/swap/v2/user/positions", signed=True)
     if isinstance(d, dict):
         d = d.get("positions") or []
-    return [p for p in (d or []) if isinstance(p, dict) and abs(_num(p.get("positionAmt"))) > 0]
+    got = [p for p in (d or []) if isinstance(p, dict) and abs(_num(p.get("positionAmt"))) > 0]
+    _last["positions"] = (time.time(), got)
+    return got
+
+
+_last = {}                                      # what the watcher read last, so that the screen need not ask again
+SCREEN_BALANCE = 10                             # seconds the balance on the screen may be old
+STOP_AGE = 30                                   # seconds after which the stop of an unchanged position is read again
+_levels = {}                                    # "SYM|SIDE" -> (when, amount, (take profit, stop loss))
+
+
+def _recent(name, age, read):
+    t, v = _last.get(name, (0, None))
+    if time.time() - t > age:
+        v = read()
+        _last[name] = (time.time(), v)
+    return v
+
+
+def _levels_of(sym, side, amt):
+    """The stop and target of a position for the watcher, which looks every 2 seconds: read when it is new or has changed,
+    else every 30 seconds (10 without a stop). None = could not be read and nothing is known."""
+    key = "%s|%s" % (sym, side)
+    t, was, got = _levels.get(key, (0, None, None))
+    if was != amt or time.time() - t > (STOP_AGE if got and got[1] else 10):
+        new = _tpsl(sym)
+        if new is not None:
+            got = new
+            _levels[key] = (time.time(), amt, got)
+    return got
 
 
 def _tpsl_sure(sym):
@@ -260,7 +334,7 @@ def bingx_trade_status() -> str:
             liq_txt = _p(liq) + ((" (%.1f%% from the current price)" % (abs(liq - mark) / mark * 100)) if mark else "")
         tpsl = _tpsl_sure(sym)
         if tpsl is None:
-            tps = ", take profit and stop loss could not be read"
+            tps = ", take profit and stop loss could not be read just now (that does NOT mean there is no stop: say you could not check)"
         else:
             tps = ", take profit %s, stop loss %s" % (_p(tpsl[0]) if tpsl[0] else "not set", _p(tpsl[1]) if tpsl[1] else "not set")
         lines.append(
@@ -378,15 +452,18 @@ def _snapshot():
         margin = _num(p.get("initialMargin")) or _num(p.get("margin"))
         if not margin and lev and mark:
             margin = abs(amt) * mark / lev
-        tpsl = _tpsl(sym) or (0.0, 0.0)
+        levels = _levels_of(sym, side, amt)
+        tpsl = levels or (0.0, 0.0)
         out["%s|%s" % (sym, side)] = {
             "symbol": sym, "side": side, "amt": abs(amt),
             "entry": _num(p.get("avgPrice")) or _num(p.get("entryPrice")),
             "mark": mark, "margin": margin,
             "upnl": _num(p.get("unrealizedProfit")),
             "liq": _num(p.get("liquidationPrice")),
-            "tp": tpsl[0], "sl": tpsl[1], "lev": lev,
+            "tp": tpsl[0], "sl": tpsl[1], "lev": lev, "unread": levels is None,
         }
+    for key in set(_levels) - set(out):
+        _levels.pop(key)                            # opened again with the same amount, it is a new position
     return out
 
 
@@ -476,7 +553,7 @@ def _close_text(r, eq):
 def _open_text(p):
     lev = (" at %gx" % p["lev"]) if p.get("lev") else ""
     tp = ("take profit %s" % _p(p["tp"])) if p.get("tp") else "no take profit"
-    sl = ("stop loss %s" % _p(p["sl"])) if p.get("sl") else "NO STOP LOSS"
+    sl = ("stop loss %s" % _p(p["sl"])) if p.get("sl") else "stop loss not read yet" if p.get("unread") else "NO STOP LOSS"
     liq = (", liquidation at %s" % _p(p["liq"])) if p.get("liq") else ""
     return (config.URGENT + "Sir, a %s %s opened on BingX%s: entry %s, margin %.2f USDT. %s, %s%s."
             % (p["symbol"], p["side"].lower(), lev, _p(p["entry"]), p["margin"], tp, sl, liq))
@@ -568,12 +645,13 @@ def _loop(ctx):
     time.sleep(10)
     while True:
         try:
-            if _creds()[0]:
+            if _creds()[0] and not busy_for():
                 _cycle(getattr(ctx, "sure", ctx.notify))
                 _again(getattr(ctx, "sure", ctx.notify))
+                _recent("balance", 300, _balance)         # kept for a trade that is told while BingX does not answer
         except Exception as e:
             log("bingx", "monitor error:", str(e)[:150])
-        time.sleep(POLL)
+        time.sleep(_pace())
 
 
 def start(ctx):
@@ -587,7 +665,7 @@ def _status():
     if not _creds()[0]:
         return None
     try:
-        bal, pos = _balance(), _positions()
+        bal, pos = _recent("balance", SCREEN_BALANCE, _balance), _recent("positions", SLOW + 3, _positions)
     except Exception:
         return None
     positions = []
@@ -610,7 +688,10 @@ _status_cache = {"t": 0.0, "v": None}
 
 def status():
     if time.time() - _status_cache["t"] > 3:
-        _status_cache["v"], _status_cache["t"] = _status(), time.time()
+        new = _status()
+        if new is None and busy_for() and _status_cache["v"]:
+            return _status_cache["v"]                   # cut off for some minutes: the last numbers are better than none
+        _status_cache["v"], _status_cache["t"] = new, time.time()
     return _status_cache["v"]
 
 

@@ -82,6 +82,9 @@ def _check_bingx():
     from . import bingx
     if bingx._creds()[0] and bingx.status() is None:
         return {"bingx": "I cannot read your BingX account (key, permission or BingX itself)"}
+    if sum(time.time() - t < 3600 for t in list(bingx._refused)) > 1:
+        return {"bingx": "BingX has cut me off more than once in the last hour for asking too often (%d account calls in the last 5 min); "
+                         "orders wait while it does" % bingx.asked()}
     return {}
 
 

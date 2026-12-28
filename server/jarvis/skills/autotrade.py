@@ -114,6 +114,9 @@ def _call_once(method, path, params):
     key, secret = _creds()
     if not key:
         raise BingXError("nokey", "no trading key")
+    if method == "GET" and bingx.busy_for():      # an order is tried all the same: perhaps only reading is refused
+        raise BingXError("100410", "asked too often, it answers again in %d s" % (bingx.busy_for() + 1))
+    bingx._asked.append(time.time())
     p = {k: v for k, v in (params or {}).items() if v is not None}
     p["timestamp"] = str(int(time.time() * 1000))
     p["recvWindow"] = "5000"
@@ -126,6 +129,7 @@ def _call_once(method, path, params):
         body = e.read().decode("utf-8", "replace")
     j = json.loads(body)
     if isinstance(j, dict) and str(j.get("code", "0")) != "0":
+        bingx.note_refusal(j.get("code"), j.get("msg"))
         raise BingXError(j.get("code"), str(j.get("msg"))[:150])
     return j.get("data") if isinstance(j, dict) else j
 
@@ -359,7 +363,30 @@ def _entry_order(p, sym, qty, price_px, cid, hedge, rule, market=False):
     return o
 
 
+def _wait_free(notify=None, name=""):
+    """Waits until BingX answers this account again; returns the seconds it took. Nothing is lost by waiting: the stops
+    are orders on BingX, and an entry is measured again at the price of then."""
+    start, told = time.time(), False
+    while bingx.busy_for() and time.time() - start < 900:
+        if notify and not told and bingx.busy_for() > 20:
+            notify("⏳ *%s*: BingX şu an hesaba cevap vermiyor (çok sık sordum), %s sonra açılıyor. Açılır açılmaz yapacağım." % (
+                name, bingx.busy_words()))
+            told = True
+        time.sleep(min(5.0, bingx.busy_for() + 0.2))
+    return time.time() - start
+
+
 def _place(order):
+    """_place_once, and once more when BingX refused it only because the account had asked too often: that order was not taken.
+    A market entry is not repeated here: its price must be looked at again first (_enter)."""
+    oid, why = _place_once(order)
+    if not oid and why != "UNKNOWN" and bingx.busy_for() and not (order.get("stopLoss") and order["type"] == "MARKET"):
+        _wait_free()
+        oid, why = _place_once(order)
+    return oid, why
+
+
+def _place_once(order):
     """(order id, None) or (None, reason). A lost reply is looked up by its clientOrderId, never sent again."""
     try:
         d = _call("POST", "/openApi/swap/v2/trade/order", order)
@@ -407,6 +434,7 @@ def _wait_fill(sym, oid):
         if status in ("CANCELLED", "CANCELED", "FAILED", "EXPIRED"):
             return bingx._num(o.get("executedQty"))
         if time.time() >= end or mode() == "off":
+            _wait_free()
             for _ in range(5):
                 try:
                     _call("DELETE", "/openApi/swap/v2/trade/order", {"symbol": sym, "orderId": oid})
@@ -556,7 +584,7 @@ def _enter(p, sym, side, hedge, rule, qty, cid, order, notify, name, held):
         notify("⚠️ %s açılamadı: %s." % (name, why))
         return
     filled = _wait_fill(sym, oid)
-    if not filled:
+    for again in (True, False) if not filled else ():
         now_bid, now_ask = _book(sym)
         now = now_ask if side == "short" else now_bid
         if mode() != "live":
@@ -567,7 +595,11 @@ def _enter(p, sym, side, hedge, rule, qty, cid, order, notify, name, held):
             return
         m_order = _entry_order(p, sym, qty, None, cid + "m", hedge, rule, market=True)
         oid, why = _place(m_order)
-        if not oid:
+        if oid:
+            break
+        if again and why != "UNKNOWN" and bingx.busy_for():
+            _wait_free()                                          # and then the price is looked at again
+        else:
             if why == "UNKNOWN":
                 raise RuntimeError("BingX'ten cevap gelmedi, birazdan tekrar bakacağım")
             notify("⚠️ %s market emir açılamadı: %s." % (name, why))
@@ -645,7 +677,7 @@ def _recover(notify):
             _pending(cid, None)
         except Exception as e:
             log("autotrade", "not recovered yet:", cid, repr(e)[:150])
-            if time.time() - w["t"] > GIVE_UP:
+            if time.time() - w["t"] > GIVE_UP and not bingx.busy_for():      # cut off by BingX: looked at when it answers again
                 _pending(cid, None)
                 notify("🚨 %s: yarım kalan emri BingX'ten doğrulayamadım. BingX'i aç, pozisyona ve stopa kendin bak." % w["name"])
         finally:
@@ -660,8 +692,8 @@ def stop_words(key):
     """What is known about the stop of a copy, for the model. 28 Dec: it told him before sleep that HOME had no stop on the
     exchange, while the order was there: nothing in its prompt said so."""
     px, t = _stops.get(key, (None, 0))
-    if time.time() - t > 300:
-        return "stop not looked at yet, call bingx_trade_status"
+    if time.time() - t > 900:
+        return "stop not looked at lately (that does not mean there is none), call bingx_trade_status"
     return "its stop %s is a real order on BingX, seen there %d s ago" % (bingx._p(px), time.time() - t) if px else (
         "NO STOP seen on BingX, tell him")
 
@@ -705,7 +737,7 @@ def _sync(notify):
 
 def _watch(notify):
     while True:
-        for job in (_recover, _reclose, _sync):
+        for job in (_recover, _reclose, _sync) if not bingx.busy_for() else ():
             try:
                 job(notify)
             except Exception as e:
@@ -853,14 +885,26 @@ def _reduce(sym, side, share, notify):
 # ---------------------------------------------------------------- entry points
 def _run(fn, sym, notify, *a):
     with _lock(sym):                              # one job per coin at a time: an addition waits for the entry
-        try:
-            fn(*a)
-        except Exception as e:
-            log("autotrade", "failed:", repr(e)[:200])
+        for left in (2, 1, 0):
             try:
-                notify("⚠️ Otomatik işlemde hata (%s): %s" % (sym.replace("-USDT", ""), str(e)[:120]))
-            except Exception as e2:
-                log("autotrade", "not told:", repr(e2)[:100])
+                if _wait_free(notify, sym.replace("-USDT", "")) > 5 and fn is _open:
+                    a = (_priced_again(a[0]),) + a[1:]
+                return fn(*a)
+            except Exception as e:
+                if left and bingx.busy_for() and not any(w["p"]["symbol"] == sym for w in _load()["pending"].values()):
+                    continue                      # BingX cut the account off before the entry was sent: once more, later
+                log("autotrade", "failed:", repr(e)[:200])
+                try:
+                    notify("⚠️ Otomatik işlemde hata (%s): %s" % (sym.replace("-USDT", ""), str(e)[:120]))
+                except Exception as e2:
+                    log("autotrade", "not told:", repr(e2)[:100])
+                return
+
+
+def _priced_again(p):
+    """The plan of an entry that had to wait, with the price of now: too far from the trader's entry, and it is not opened."""
+    bid, ask = _book(p["symbol"])
+    return dict(p, price=(ask if p["side"] == "short" else bid) or p["price"])
 
 
 def _spawn(fn, sym, notify, *a):

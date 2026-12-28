@@ -308,3 +308,53 @@ def test_whose_channel_it_is_is_asked_when_its_name_does_not_say(monkeypatch, tm
     assert [c.get("trader") for c in chats] == [None, "Beta", None, None] and len(asked) == 4      # a group is never asked about
     chats, _ = _login(monkeypatch, tmp_path, ["2", "1"], [], dialogs)
     assert [c["id"] for c in chats] == [-2]                                                         # without "ekle": chosen anew
+
+
+def test_reading_a_group_and_a_channel_says_whose_channel_it_is(monkeypatch):
+    """29 Dec: "and the channel we added?" Without a name its trades would be passed over, so the status says whose it is."""
+    class Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def connect(self):
+            pass
+
+        disconnect = connect
+
+        async def is_user_authorized(self):
+            return True
+
+        async def iter_dialogs(self):
+            for n in (1, 2):
+                yield pytypes.SimpleNamespace(id=n, entity=n, is_group=n == 1)
+
+        def add_event_handler(self, *a):
+            pass
+    telethon = pytypes.ModuleType("telethon")
+    telethon.TelegramClient, telethon.events = Client, pytypes.SimpleNamespace(NewMessage=lambda **k: None)
+    telethon.sessions = pytypes.ModuleType("telethon.sessions")
+    telethon.sessions.StringSession = lambda s: s
+    monkeypatch.setitem(sys.modules, "telethon", telethon)
+    monkeypatch.setitem(sys.modules, "telethon.sessions", telethon.sessions)
+    monkeypatch.setattr(tw, "_info", {"state": "", "seen": 0.0, "told": False})
+    looked = []
+
+    class Stop(Exception):
+        pass
+
+    async def check(client, chat, entity, admins, notify):
+        if len(looked) == 2:
+            raise Stop
+        looked.append((chat["title"], admins))
+
+    async def admins(client, entity):
+        return {7}
+    monkeypatch.setattr(tw, "_check", check)
+    monkeypatch.setattr(tw, "_admins", admins)
+    monkeypatch.setattr(tw, "POLL", 0.01)
+    login = {"session": "x", "api_id": 1, "api_hash": "h",
+             "chats": [{"id": 1, "title": "Group"}, {"id": 2, "title": "News", "trader": "Alfa"}]}
+    with pytest.raises(Stop):
+        asyncio.run(tw._session(login, None))
+    assert looked == [("Group", {7}), ("News", None)]
+    assert tw.status_line().startswith("Telegram: 2 kaynak okunuyor (kanal: Alfa), son kontrol")
