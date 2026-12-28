@@ -1036,24 +1036,69 @@ def _size_rule(st):
         "onların oranı · bir işlem stopta en fazla bakiyenin %%%g'i" % (st["risk"] * 100))
 
 
+def _open_lines():
+    """Every position on BingX, his own too, and who opened it (28 Dec: "it does not show the trade that is open")."""
+    held = autotrade.held()
+    try:
+        ps = bingx._positions()
+    except Exception as e:
+        log("copytrade", "positions unreadable:", str(e)[:120])
+        ps = None
+    if not ps:                                                # BingX answers empty for a moment now and then
+        mine = ", ".join(k.replace("-USDT|", " ").upper() for k in sorted(held))
+        return ["📂 *BingX'te açık*: " + ("okunamadı" if ps is None else "yok") + (" · benim açtığım: " + mine if mine else "")]
+    out = ["📂 *BingX'te açık*"]
+    for p in ps:
+        side, sym = str(p.get("positionSide", "")).lower(), str(p.get("symbol", "?"))
+        if side not in ("long", "short"):
+            side = "long" if bingx._num(p.get("positionAmt")) > 0 else "short"
+        entry, mark, lev = (bingx._num(p.get(k)) for k in ("avgPrice", "markPrice", "leverage"))
+        out.append("%s %s %s%s%s%s%s · *%s*" % (
+            "🤖" if "%s|%s" % (sym, side) in held else "✋", _short(sym), side.upper(), " %gx" % lev if lev else "",
+            " · giriş %s" % bingx._p(entry) if entry else "", " · şimdi %s" % bingx._p(mark) if mark else "",
+            " · %+.2f USDT" % bingx._num(p.get("unrealizedProfit")) if p.get("unrealizedProfit") not in (None, "") else "",
+            "ben açtım" if "%s|%s" % (sym, side) in held else "sen açtın"))
+    return out
+
+
+def _way_in(s, prices):
+    """How he lets me into a reported trade, with where its price is now."""
+    now = prices.get(s["symbol"])
+    if not now or not s.get("entry"):
+        return " (girmem için: trade gir %s)" % _short(s["symbol"])
+    away = (now / s["entry"] - 1) * 100
+    where = " · şimdi %s (%%%+.1f)" % (bingx._p(now), away)
+    if abs(away) > autotrade.SLIPPAGE * 100:
+        return where + " · girişten uzaklaştı, girmem"
+    return where + " (girmem için: trade gir %s)" % _short(s["symbol"])
+
+
 def _cmd_status(text, m):
     from . import telegram_watch
     st = _load()
     eq = _equity()
+    others = " ve ".join(t for t in TRADERS if t not in st["follow"])
+    asked = "" if not others else " (%s sadece haber)" % others if autotrade.mode() == "off" else (
+        " (otomatik) + *%s* (sana sorarım)" % others)
     out = ["🤖 *KOPYA TRADE*" + ("" if config.TRADERS_SET else
                               "\n⚠️ Trader adları ayarlı değil (JARVIS_TRADERS): kimseyi kopyalamıyorum"),
            "",
            "💰 Bakiye: *%s*" % ("okunamadı" if eq is None else "%.2f USDT" % eq),
-           "🎯 Kopyalanan: *%s*%s" % (" ve ".join(st["follow"]), "" if len(st["follow"]) > 1 else " (diğerleri sadece haber)"),
+           "🎯 Kopyalanan: *%s*%s" % (" ve ".join(st["follow"]), asked),
            "⚖️ Boyut: " + _size_rule(st),
            "⚙️ Cross, onun kaldıracı",
            None if st["liq"] else "🏦 Kasaları: " + (", ".join("%s %s USDT" % (k, "{:,.0f}".format(v).replace(",", "."))
                                      for k, v in sorted(st["bank"].items())) or "ayarlı değil (boyut yarım açılır)"),
            "📡 " + telegram_watch.status_line(), autotrade.status_line()]
+    out += [""] + _open_lines()
     out = [line for line in out if line is not None]          # their account plays no part in the liquidation rule
     recent = [s for s in st["signals"] if not _reposted(st, s["trader"], s["symbol"], s["side"], s.get("entry"))][-8:]
     if recent:
         held, offered = autotrade._load()["held"], [id(s) for s, _ in _offers(st)] if autotrade.mode() != "off" else []
+        try:
+            prices = _prices() if offered else {}
+        except Exception:
+            prices = {}
         out.append("")
         out.append("*Traderların paylaştıkları* (onların işlemi)")
         for s in reversed(recent):                               # 28 Dec: a green dot looked as if he were in it
@@ -1063,7 +1108,7 @@ def _cmd_status(text, m):
                 datetime.datetime.fromtimestamp(s["t"], config.TZ).strftime("%d.%m %H:%M"), s["trader"],
                 _short(s["symbol"]) + " " + s["side"].upper(), bingx._p(s["entry"]),
                 "o kapattı" if not s["open"] else "*ben de içindeyim*" if mine else "*ben girmedim*" + (
-                    " (girmem için: trade gir %s)" % _short(s["symbol"]) if id(s) in offered else "")))
+                    _way_in(s, prices) if id(s) in offered else "")))
     else:
         out.append("")
         out.append("👀 Pusudayım. %s işlem attığı an buradayım." % st["follow"][0])

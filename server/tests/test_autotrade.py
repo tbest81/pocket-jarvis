@@ -943,16 +943,18 @@ def test_the_status_says_which_trades_are_his_and_in_his_own_time(word, monkeypa
     monkeypatch.setattr(copytrade.config, "TZ", ZoneInfo("Asia/Tokyo"))
     word.post()
     status = word.tell("trade durum")
-    assert "🟢 CANLI" in status and "Botun açtığı: yok" in status and status.count("🟢") == 1
+    assert "🟢 CANLI" in status and "açık*: yok" in status and "*Alfa* (otomatik) + *Beta* (sana sorarım)" in status
+    assert status.count("🟢") == 1
     line = next(x for x in status.splitlines() if "Beta DOGE" in x)
     when = datetime.datetime.fromtimestamp(copytrade._load()["signals"][0]["t"], ZoneInfo("Asia/Tokyo")).strftime("%d.%m %H:%M")
-    assert line.startswith("📰 " + when) and "*ben girmedim* (girmem için: trade gir DOGE)" in line
+    assert line.startswith("📰 " + when) and "*ben girmedim* · şimdi 0.1 (%+0.0) (girmem için: trade gir DOGE)" in line
     word.tell("trade gir DOGE")
     status = word.tell("trade durum")
-    assert "🤖" in status and "*ben de içindeyim*" in status and "Botun açtığı: DOGE LONG" in status and "girmedim" not in status
+    assert "🤖" in status and "*ben de içindeyim*" in status and "🤖 DOGE LONG" in status and "ben açtım" in status
+    assert "girmedim" not in status
     word.post("DOGE kapattım", status="closed")
     status = word.tell("trade durum")
-    assert "⚪" in status and "o kapattı" in status and "Botun açtığı: yok" in status and "içindeyim" not in status
+    assert "⚪" in status and "o kapattı" in status and "açık*: yok" in status and "içindeyim" not in status
 
 
 def test_a_repost_of_the_copied_traders_trade_is_not_a_new_one(word):
@@ -972,3 +974,34 @@ def test_a_repost_of_the_copied_traders_trade_is_not_a_new_one(word):
     word.reads["entry"] = "0.1"
     copytrade.auto([], "DOGE long 2", "trader_Alfa", word.said.append)
     assert not any("aynı işlem" in x for x in word.said[-2:]) and len(copytrade._load()["signals"]) == 2
+
+
+def test_the_status_shows_his_own_open_trade_and_who_opened_it(word, monkeypatch):
+    """28 Dec: his hand-opened short was open and the status said "open: none"."""
+    word.pos[("ETH-USDT", "short")] = 0.05
+    real = word.positions
+    monkeypatch.setattr(bingx, "_positions", lambda: [dict(p, avgPrice="3100", leverage="31", unrealizedProfit="0.61") for p in real()])
+    status = word.tell("trade durum")
+    assert "✋ ETH SHORT 31x · giriş 3100.00 · şimdi 3000.00 · +0.61 USDT · *sen açtın*" in status and "ben açtım" not in status
+    word.post()
+    word.tell("trade gir DOGE")
+    assert "🤖 DOGE LONG" in word.tell("trade durum") and "*sen açtın*" in word.tell("trade durum")
+
+    def broken():
+        raise RuntimeError("timeout")
+    monkeypatch.setattr(bingx, "_positions", broken)
+    assert "açık*: okunamadı · benim açtığım: DOGE LONG" in word.tell("trade durum")
+
+
+def test_a_long_whose_price_fell_is_entered_at_todays_price_not_at_his(word):
+    """28 Dec, his question: the price is under the trader's entry, does an order at that old entry blow us up?"""
+    word.post()
+    word.prices["DOGE-USDT"] = 0.098
+    assert "şimdi 0.098 (%-2.0) (girmem için" in word.tell("trade durum")
+    word.tell("trade gir DOGE")
+    entry = word.entries()[0]
+    assert float(entry["price"]) <= 0.0981 and json.loads(entry["stopLoss"])["stopPrice"] == 0.08
+    at._save(dict(at._load(), held={}))
+    word.pos.clear()
+    word.prices["DOGE-USDT"] = 0.095
+    assert "uzaklaştı, girmem" in word.tell("trade durum")

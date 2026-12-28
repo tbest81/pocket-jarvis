@@ -219,10 +219,14 @@ async def _session(login, notify):
 
 
 def _loop(ctx):
+    if _login():
+        _info["state"] = "yeni başladım, bağlanıyorum (yarım dakika)"      # 28 Dec: it said "not installed" right after an update
     time.sleep(20)
     while True:
         login = _login()
         wait = 300
+        if not login:
+            _info["state"] = "kurulu değil"
         if login:
             try:
                 asyncio.run(_session(login, ctx.notify))

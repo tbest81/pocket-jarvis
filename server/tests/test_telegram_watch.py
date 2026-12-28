@@ -170,6 +170,28 @@ def test_without_a_login_it_does_nothing():
     assert tw._login() is None and tw.status_line() == "Telegram: kurulu değil"
 
 
+def test_right_after_a_restart_it_is_not_called_missing(monkeypatch):
+    """28 Dec: `trade durum` half a minute after an update said "Telegram: kurulu değil" though it was only starting."""
+    class Stop(Exception):
+        pass
+
+    def loop(login, naps):
+        monkeypatch.setattr(tw, "_info", {"state": "kurulu değil", "seen": 0.0, "told": False})
+        monkeypatch.setattr(tw, "_login", lambda: login)
+        naps, seen = iter(range(naps)), []
+
+        def sleep(s):
+            seen.append(tw.status_line())
+            if next(naps, None) is None:
+                raise Stop
+        monkeypatch.setattr(tw.time, "sleep", sleep)
+        with pytest.raises(Stop):
+            tw._loop(None)
+        return seen
+    assert "bağlanıyorum" in loop({"session": "x", "chats": [1]}, 0)[0]
+    assert loop(None, 1) == ["Telegram: kurulu değil"] * 2
+
+
 def test_the_status_says_how_long_ago_it_looked(monkeypatch):
     monkeypatch.setattr(tw, "_info", {"state": "1 kaynak okunuyor", "seen": time.time() - 3, "told": False})
     assert tw.status_line() == "Telegram: 1 kaynak okunuyor, son kontrol 3 sn önce"
