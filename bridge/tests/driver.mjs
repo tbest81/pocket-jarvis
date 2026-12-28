@@ -97,6 +97,11 @@ check('voice: transcript shown in italics first', texts(out)[0] === '_hello by v
 check('voice: answer is a voice note only', out.length === 2 && audio(out).length === 1 && audio(out)[0].ptt === true, show(out))
 check('voice: spoken audio is the answer', audio(out)[0]?.audio.toString().includes('hello by voice'), show(out))
 
+out = await deliver(voiceNote('SAY:which way did this come'))
+check('voice: Jarvis is told that it was spoken', /VIA:wa-voice/.test(audio(out)[0]?.audio.toString()), show(out))
+out = await deliver(msg(OWNER, { conversation: 'which way did this come' }))
+check('text: and that this was not', /VIA:None/.test(texts(out)[0]), show(out))
+
 out = await deliver(voiceNote('SAY:give me a long answer'))
 check('voice: long answer is spoken AND written (voice is cut at 400 chars)',
   audio(out).length === 1 && texts(out).length === 2 && texts(out)[1].length > 400, show(out))

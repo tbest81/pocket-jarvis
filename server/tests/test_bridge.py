@@ -87,6 +87,8 @@ def test_whatsapp_bridge_end_to_end():
     saved = llm._client, voice._make
     llm._client = pytypes.SimpleNamespace(models=FakeGemini())
     voice._make = _fake_make
+    ask = api.brain.ask
+    api.brain.ask = lambda text, via=None: ask(text, via=via) + (" VIA:%s" % via if "which way" in text else "")
     port = _free_port()
     srv = ThreadingHTTPServer(("127.0.0.1", port), api.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -105,6 +107,7 @@ def test_whatsapp_bridge_end_to_end():
     finally:
         srv.shutdown()
         llm._client, voice._make = saved
+        api.brain.ask = ask
         storage.write_text(voice.VOICE_FILE, "")
 
 

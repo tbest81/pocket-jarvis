@@ -151,7 +151,7 @@ def voice_loop():
             if not short_ok and STATE.get("asked") and YES_NO_RE.fullmatch(text.strip(" .,!?")):
                 short_ok = True        # answering Jarvis's own question ("yes", "evet", "no")
             if (not text or (len(text.split()) < min_words and not short_ok)
-                    or re.sub(r"[^a-z ]", "", text.lower()).strip() in HALLUC):
+                    or not short_ok and re.sub(r"[^a-z ]", "", text.lower()).strip() in HALLUC):
                 log("heard: <nothing useful>", text[:40])
                 STATE["ui"] = "idle"
                 continue
@@ -171,7 +171,7 @@ def voice_loop():
                 reply = local
             else:
                 t0 = time.time()
-                reply = think(command)
+                reply = think(command, spoken=True)
                 log("reply (%.1fs):" % (time.time() - t0), reply)
             recent("Jarvis: " + reply)
             STATE["asked"] = reply.rstrip().endswith("?")

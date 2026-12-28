@@ -141,7 +141,8 @@ def _fetch_wav(chunk):
     return rate, data, d.get("voice", "?")
 
 
-def think(text):
+def think(text, spoken=False):
+    """The server's answer. spoken: it was heard, not typed, so the server asks before it touches money."""
     m = re.match(r"^remember( that)?[ ,:]*(.+)$", text, re.I)
     if m:
         text = "remember: " + m.group(2)
@@ -151,7 +152,7 @@ def think(text):
             break
         time.sleep(0.5)
     try:
-        r = requests.post(API, json={"text": text, "via": "pc"}, timeout=120)
+        r = requests.post(API, json={"text": text, "via": "pc-voice" if spoken else "pc"}, timeout=120)
         reply = r.json()["reply"]
     except Exception as e:
         log("api error", e)

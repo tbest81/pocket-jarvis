@@ -14,7 +14,7 @@ import re
 import threading
 import time
 
-from . import config, events, llm, memory, prompt, registry, storage
+from . import config, events, llm, memory, prompt, registry, spoken, storage
 from .log import log
 
 HIST = "history.json"
@@ -128,11 +128,11 @@ PC_NOTE = ("(Channel: he is talking to you by voice on his laptop right now, not
 
 
 def answer(text, doc_part=None, deep=None, via=None):
-    """The model's checked reply to text (no history saved). via="pc": he is speaking on the laptop."""
+    """The model's checked reply to text (no history saved). via: where he said it, see spoken.py."""
     if deep is None:
         deep = needs_thinking(text)
     contents = _contents(text, doc_part)
-    if via == "pc":
+    if via in ("pc", "pc-voice"):
         contents[-1].parts.append(llm.part_text(PC_NOTE))
     res = _generate(contents, deep)
     reply, called = res.text, res.called
@@ -161,6 +161,12 @@ def ask(text, store=True, doc_part=None, via=None):
     text = (text or "").strip()
     if not text:
         return "I did not catch that, sir."
+    said = text
+    text, reply = spoken.before(text, via)      # money is never moved on a spoken sentence alone
+    if reply:
+        if store:
+            _remember(said, reply)
+        return reply
     for rx, handler in registry.COMMANDS:
         m = rx.search(text)
         if m:
@@ -173,7 +179,7 @@ def ask(text, store=True, doc_part=None, via=None):
             if reply is None:          # the command does not apply right now (e.g. "send" with no draft)
                 continue
             if store:
-                _remember(text, reply)
+                _remember(said, reply)
             return reply
     deep = None
     for prefix in ("think:", "deep:", "detail:"):

@@ -82,13 +82,13 @@ function toWhatsApp(t) {
   return t.replace(/\*\*([\s\S]+?)\*\*/g, '*$1*').replace(/^#{1,6}\s*(.+)$/gm, '*$1*')
 }
 
-async function askJarvis(text) {
+async function askJarvis(text, via) {
   const ctrl = new AbortController()
   const t = setTimeout(() => ctrl.abort(), 150000)
   try {
     const r = await fetch(ASK_URL, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, source: 'whatsapp' }), signal: ctrl.signal,
+      body: JSON.stringify({ text, source: 'whatsapp', via }), signal: ctrl.signal,
     })
     const d = await r.json()
     return (d.reply || '').trim() || '(empty reply)'
@@ -165,7 +165,7 @@ function handleIncoming(msg) {
       log('in (voice):', heard.slice(0, 80))
       // VOICE_ONLY_REPLY: show what was heard right away, answer by voice only
       await sock.sendMessage(jid, { text: '_' + heard + '_' })
-      const reply = toWhatsApp(await askJarvis(heard))
+      const reply = toWhatsApp(await askJarvis(heard, 'wa-voice'))
       let spoken = false
       try { spoken = await sendVoice(jid, reply) } catch (e) { log('tts failed:', e?.message) }
       if (!spoken || reply.length > 400) await sock.sendMessage(jid, { text: reply })   // voice failed or was cut short

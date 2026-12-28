@@ -17,7 +17,7 @@ import tempfile
 import time
 import urllib.request
 
-from .. import config, llm, storage
+from .. import config, llm, spoken, storage
 from ..log import log
 
 VOICE_FILE = "wa_voice.txt"
@@ -46,7 +46,7 @@ TRANSCRIBE_PROMPT = (
 def _route_transcribe(req):
     audio = base64.b64decode(req.get("audio_b64", ""))
     part = llm.types.Part.from_bytes(data=audio, mime_type=(req.get("mime") or "audio/ogg").split(";")[0])
-    resp = llm.call([part, TRANSCRIBE_PROMPT], models=config.FAST_MODELS + config.STRONG_MODELS, deadline_s=25)
+    resp = llm.call([part, TRANSCRIBE_PROMPT + spoken.hint()], models=config.FAST_MODELS + config.STRONG_MODELS, deadline_s=25)
     text = llm.text_of(resp)
     return {"text": "" if NONSPEECH.match(text) else text}
 

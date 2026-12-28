@@ -110,9 +110,18 @@ BingX's minimum are left out.
 4. Honesty check: an action claimed without its tool, or a live-data answer without any tool, is retried once
    with a note; a false action claim that survives becomes an honest "I could not do that". Saying that
    it changed its own rules or settings is always such a false claim: no tool does that.
-5. WhatsApp and the laptop use the same `/ask`, history, memory and commands, also the exact `trade ...` ones; `via: "pc"` only
-   makes the answer short and speakable. Notices (cards, closes) are read with `recent_alerts` on both.
+5. WhatsApp and the laptop use the same `/ask`, history, memory and commands, also the exact `trade ...` ones; `via` says where it
+   came from (`pc` typed on the laptop, `pc-voice` spoken there, `wa-voice` a voice note, none typed on WhatsApp). On the laptop
+   the answer is short and speakable. Notices (cards, closes) are read with `recent_alerts` on both.
 6. The answer and question are kept in the history (and an archive that the nightly learning reads when `JARVIS_AUTO_MEMORY=1`; it is off by default).
+
+### Trade commands said aloud
+
+A microphone can mishear, so `spoken.py` stands in front of every spoken message: "trade kapat HOME", but also "close HOME" or
+"enter the DOGE trade", is turned into the exact command and said back with what it would do ("close HOME short, now about -2.59
+dollars. Yes or no?"). Only a plain yes as the very next message, within 2 minutes and in the same place, carries it out; the same
+goes for every command that changes a setting. No model is involved. A typed command goes through at once. The
+transcriber is told the commands and the names of the coins he may mean, since they are in no dictionary.
 
 ### Background jobs
 

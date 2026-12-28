@@ -475,7 +475,8 @@ def _turkish(s):
 
 
 # "işlemi aç" was read as "open işlemi" and opened a YouTube video: words about trades belong to the server
-TRADE_WORDS = re.compile(r"^\W*(?:trades?|[iİıI][sşSŞ]lem\w*)\b|\b(?:trades?|[iİıI][sşSŞ]lem|poz)\w*\W.*\b(?:a[cç]|gir|kapat)\w*\W*$", re.I)
+TRADE_WORDS = re.compile(r"^\W*(?:trades?|[iİıI][sşSŞ]lem\w*)\b|\b(?:trades?|[iİıI][sşSŞ]lem|poz)\w*\W.*\b(?:a[cç]|gir|kapat)\w*\W*$"
+                         r"|^\W*(?:please )?open\b.*\b(?:trades?|positions?|long|short)\W*$", re.I)      # "open the DOGE trade"
 
 
 def handle(text):
@@ -489,7 +490,7 @@ def handle(text):
     # ("OpenMetcan Bahar"); split it back so the open/play regexes still match.
     s = re.sub(r"^((?i:open|play|watch))(?=[A-Z])", r"\1 ", s)    # also "OpenMertcan" with a capital O
     w = s.lower()
-    if " " not in w and len(w) >= 4:
+    if " " not in w and len(w) >= 4 and w != "olur":           # "olur" (yes) was heard as "louder"
         best = difflib.get_close_matches(w, ["pause", "resume", "next", "previous", "louder", "quieter"], n=1, cutoff=0.6)
         if best:
             s = best[0]

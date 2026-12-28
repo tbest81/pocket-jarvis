@@ -360,7 +360,7 @@ def _one_command(name, local, playing=False):
     m.transcribe = lambda audio: "play some music" if local else "what time is it"
     m.lc.handle = lambda text: local
     m.lc._spotify = lambda *a: {"is_playing": playing}
-    m.think = lambda text: "It is noon, sir."
+    m.think = lambda text, spoken=False: "It is noon, sir."
     m.say = lambda text: None
     try:
         m.voice_loop()
@@ -373,3 +373,44 @@ def test_a_song_is_not_taken_for_his_next_words():
     assert not _one_command("app_song", "Resuming.")               # 29 Dec: the song that started was written down and answered
     assert not _one_command("app_song2", None, playing=True)       # and a question asked while music plays opens no window
     assert _one_command("app_song3", None)                         # without music he can go on without the wake word
+
+
+def test_what_is_heard_and_what_is_typed_reach_the_server_apart():
+    """The server asks "is that what you want?" before it carries out a trade command it only heard."""
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_spoken")
+    sent = []
+    m.server_link.ensure_tunnel, m.server_link.port_open = lambda: None, lambda: True
+    m.server_link.requests = types.SimpleNamespace(post=lambda url, json, timeout: sent.append(json) or types.SimpleNamespace(
+        json=lambda: {"reply": "*Fine*, sir."}))
+    assert m.server_link.think("trade kapat") == "Fine, sir." and m.server_link.think("trade kapat", spoken=True)
+    assert [d["via"] for d in sent] == ["pc", "pc-voice"]
+    m.lc.handle = lambda text: None
+    m.think = lambda text, spoken=False: sent.append((text, spoken)) or "Fine, sir."
+    m.run_text("trade durum")
+    assert sent[-1] == ("trade durum", False)
+
+
+def test_a_short_yes_to_his_question_is_heard():
+    import numpy as np
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_yes")
+
+    class Stop(BaseException):
+        pass
+    m.ensure_tunnel = m.open_stream = lambda: None
+    m.audio_mod.wake_model_class = lambda: lambda **k: None
+    m.audio_mod.wake_model_present = lambda: True
+    m.audio_mod.stream = types.SimpleNamespace(read=lambda n: (np.full((n, 1), 0.01, dtype=np.float32), None))
+    m.STATE.update(listening=True, busy=False, follow=False)
+    said = ["Trade gir doge.", "Yeah."]
+    m.wait_for_wake = lambda: len(said) == 2 or (_ for _ in ()).throw(Stop())
+    m.listen = lambda *a, **k: np.full(8000, 0.2, dtype=np.float32)
+    m.transcribe = lambda audio: said.pop(0)
+    m.lc._spotify = lambda *a: {"is_playing": False}
+    sent = []
+    m.think = lambda text, spoken=False: sent.append((text, spoken)) or ("Yes or no?" if len(sent) == 1 else "Done, sir.")
+    m.say = lambda text: None
+    try:
+        m.voice_loop()
+    except Stop:
+        pass
+    assert sent == [("Trade gir doge.", True), ("Yeah.", True)]

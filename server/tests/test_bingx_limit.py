@@ -412,7 +412,7 @@ def test_a_trade_command_from_the_laptop_is_the_same_as_on_whatsapp(wire):
     bingx.note_refusal(100410, "retry after %d" % ((wire.now + 240) * 1000))
     assert "4 dk sonra açılıyor" in brain.ask("trade durum", store=False, via="pc")
     rule = " ".join(registry.rules())
-    assert "WhatsApp and typed into the laptop app" in rule and "ask him to type them" in rule
+    assert "WhatsApp and typed into the laptop app" in rule and "asks him yes or no by itself" in rule
 
 
 def test_what_was_said_on_whatsapp_is_known_on_the_laptop(monkeypatch):
