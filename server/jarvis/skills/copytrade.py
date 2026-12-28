@@ -483,7 +483,21 @@ def _card(it, sym, price, equity, st, head, enter=True):
         lines.append("💬 " + it["reason"])
     if it.get("misread"):
         lines.append("⚠️ Kartı tam okuyamadım, Telegram'dan bak")
+    if autotrade.blocked(sym):
+        return "\n".join(lines + _by_hand(it, sym, price, size if stop and equity else 0))
     return "\n".join(lines + ([autotrade.note()] if enter else []))
+
+
+def _by_hand(it, sym, price, size):
+    """28 Dec: the card said "write trade gir", and only then came out that BingX lets no bot open this coin."""
+    out = ["🔒 BingX bu coini botlara kapatmış, ben açamam."]
+    away = abs(price / it["their_entry"] - 1) if it.get("their_entry") else 0
+    if away > autotrade.SLIPPAGE:
+        out.append("⚠️ Fiyat onun girişinden %%%.1f uzaklaşmış; bota açık olsaydı da girmezdim." % (away * 100))
+    if size:
+        out.append("✋ Elle açarsan: *%s adet %s*, stopu emirle birlikte koy. Ona dokunmam; %s kapatınca sana yazarım." % (
+            autotrade._fmt(autotrade._qty(size, price, autotrade._rule(sym)), 12), _short(sym), it["trader"]))
+    return out
 
 
 TALK_WAIT = 25
@@ -789,7 +803,7 @@ def _offer(it, kind="open"):
 
 def _ask_him(sym, side, copied, auto_post):
     """The line under a trade of someone who is only reported: how he lets me in."""
-    if copied or not auto_post or not sym or autotrade.mode() == "off":
+    if copied or not auto_post or not sym or autotrade.mode() == "off" or autotrade.blocked(sym):
         return ""
     return "\n👉 %s istersen yaz: *trade gir %s*" % (
         "Benim de eklememi" if "%s|%s" % (sym, side) in autotrade.held() else "Girmemi", _short(sym))
@@ -1163,7 +1177,9 @@ def _cmd_enter(text, m):
         price = None
     if not price:
         return "BingX fiyatına ulaşamadım, girmedim. Biraz sonra tekrar yaz."
-    p = _plan(it, sym, price, st, it["kind"], "onay|%d" % (time.time() * 1000))
+    if autotrade.blocked(sym):
+        return _card(it, sym, price, _equity(), st, "%s: %s %s" % (s["trader"], _short(sym), s["side"].upper()), enter=False)
+    p = _plan(it, sym, price, st, it["kind"], "onay|%d" % time.time_ns())
     notify = autotrade._notify_later[0] if autotrade._notify_later else (lambda t: None)
     card = _card(it, sym, price, _equity(), st, "👍 %s: %s %s" % (s["trader"], _short(sym), s["side"].upper()))
     if it["kind"] != "open":
@@ -1263,9 +1279,36 @@ def _open_lines(ps):
     return out
 
 
+ENDED = {"stop loss": "stop oldu", "take profit": "hedefe değdi", "liquidated": "likit oldu"}
+
+
+def _ended(s):
+    """28 Dec: a trade he had been in was shown as "ben girmedim" once its stop had closed it."""
+    r = bingx.closed_since(s["symbol"], s["side"], s["t"])
+    return r and "*içindeydik, %s* (%s, %+.2f USDT)" % _end(r)
+
+
+def _end(r):
+    return (ENDED.get(r.get("how"), "kapandı"), datetime.datetime.fromtimestamp(r["ts"] / 1000, config.TZ).strftime("%d.%m %H:%M"),
+            r["net"])
+
+
+def _closed_lines(show=6):
+    """What closed in the last week, stops too, with what each one brought after fees."""
+    rows = bingx.last_closed()
+    if not rows:
+        return []
+    out = ["", "🏁 *Son 7 günde kapananlar*: %d işlem, toplam *%+.2f USDT*" % (len(rows), sum(r["net"] for r in rows))]
+    for r in rows[:show]:
+        out.append("%s %s %s · %s · %s · %+.2f USDT" % (("✅" if r["net"] > 0 else "❌", _short(r["symbol"]), r["side"].upper()) + _end(r)))
+    return out + (["(+%d işlem daha)" % (len(rows) - show)] if len(rows) > show else [])
+
+
 def _way_in(s, prices):
     """How he lets me into a reported trade, with where its price is now."""
     now = prices.get(s["symbol"])
+    if autotrade.blocked(s["symbol"]):
+        return " · BingX bota kapatmış, ancak elle açılır"
     if not now or not s.get("entry"):
         return " (girmem için: trade gir %s)" % _short(s["symbol"])
     away = (now / s["entry"] - 1) * 100
@@ -1293,7 +1336,7 @@ def _cmd_status(text, m):
                                      for k, v in sorted(st["bank"].items())) or "ayarlı değil (boyut yarım açılır)"),
            "📡 " + telegram_watch.status_line(), autotrade.status_line()]
     account = _account()
-    out += [""] + _open_lines(account)
+    out += [""] + _open_lines(account) + _closed_lines()
     out = [line for line in out if line is not None]          # their account plays no part in the liquidation rule
     recent = [s for s in st["signals"] if not _reposted(st, s["trader"], s["symbol"], s["side"], s.get("entry"))][-8:]
     if recent:
@@ -1312,7 +1355,7 @@ def _cmd_status(text, m):
                 datetime.datetime.fromtimestamp(s["t"], config.TZ).strftime("%d.%m %H:%M"), s["trader"],
                 _short(s["symbol"]) + " " + s["side"].upper(), bingx._p(s["entry"]),
                 "o kapattı" if not s["open"] else "*ben de içindeyim*" if mine else
-                "*sen elle girdin*" if hand else "*ben girmedim*" + (
+                "*sen elle girdin*" if hand else _ended(s) or "*ben girmedim*" + (
                     _way_in(s, prices) if id(s) in offered else "")))
     else:
         out.append("")
@@ -1331,7 +1374,8 @@ def NOW():
     """The state of the copying in every prompt: 25 Dec the model said "trial mode" while real orders were on, because
     the chat still held an older answer and it had not called copy_trades."""
     try:
-        waiting = ", ".join("%s %s (%s)" % (_short(s["symbol"]), s["side"], s["trader"]) for s, _ in _offers(_load())[:4])
+        waiting = ", ".join(["%s %s (%s)" % (_short(s["symbol"]), s["side"], s["trader"]) for s, _ in _offers(_load())
+                            if not autotrade.blocked(s["symbol"]) and not _ended(s)][:4])
     except Exception:
         waiting = ""
     return ("COPY TRADING RIGHT NOW: %s Open copies: %s%s. This line is read from the settings for this message; an earlier "

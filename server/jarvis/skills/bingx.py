@@ -432,6 +432,18 @@ def _close_record(prev, inc):
             "known": known, "ts": int(time.time() * 1000)}
 
 
+def closed_since(sym, side, t):
+    """The newest close of his position in this coin after t (seconds): {"how", "net", "ts" ...}, or None."""
+    return next((r for r in reversed(_read_state().get("last_closed", [])) if r.get("symbol") == sym and r.get("side") == side and
+                 r.get("ts", 0) / 1000 > t), None)
+
+
+def last_closed(days=7):
+    """His closed positions of the last days, newest first."""
+    since = (time.time() - days * 86400) * 1000
+    return [r for r in reversed(_read_state().get("last_closed", [])) if r.get("ts", 0) > since]
+
+
 def _close_text(r, eq):
     how = _HOW.get(r["how"], "it was closed (manually, or by a trigger I could not identify)")
     est = "" if r["known"] else " (estimate, I could not read the closing trade yet)"
@@ -500,7 +512,7 @@ def _cycle(notify):
                 continue
             last_closed.append(rec)
             missing.pop(k, None)
-        _write_state({"positions": newpos, "ts": ts, "last_closed": last_closed[-10:], "missing": missing})
+        _write_state({"positions": newpos, "ts": ts, "last_closed": last_closed[-30:], "missing": missing})
 
 
 def _loop(ctx):

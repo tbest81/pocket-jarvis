@@ -162,6 +162,19 @@ def _rule(sym):
     return next((c for c in copytrade._contract_rows() if c.get("symbol") == sym), None)
 
 
+def _shut(rule):
+    return str(rule.get("apiStateOpen", "true")).lower() == "false" or str(rule.get("status", 1)) == "0"
+
+
+def blocked(sym):
+    """BingX lets nobody open this contract through the API (28 Dec: 138 of 1339), only by hand in its app."""
+    try:
+        rule = _rule(sym)
+    except Exception:
+        return False                              # the order itself is checked again before it is sent
+    return bool(rule) and _shut(rule)
+
+
 def _fmt(x, places):
     places = max(0, min(int(places), 12))
     return ("%.*f" % (places, x)).rstrip("0").rstrip(".") if places else "%d" % round(x)
@@ -273,7 +286,7 @@ def _gate(p, st, eq, rule):
         return "yönünden (long/short) emin olamadım, Telegram'dan bak"
     if not p.get("stop"):
         return "stop yok ya da fiyat onların stopunu geçmiş"
-    if not rule or str(rule.get("apiStateOpen", "true")).lower() == "false" or str(rule.get("status", 1)) == "0":
+    if not rule or _shut(rule):
         return "BingX bu kontratta API ile pozisyon açtırmıyor"
     if held and p.get("trader") and held.get("trader") not in (p["trader"], None, "?"):
         return "bu coinde %s'nun işlemini taşıyorum" % held["trader"]

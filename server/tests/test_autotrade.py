@@ -1551,3 +1551,85 @@ def test_a_close_told_only_in_the_other_chat_closes(two):
     two.where("group")
     two.where("channel", "DOGE kapattım", after=600, status="closed")
     assert not two.size() and "ben de çıktım" in two.said[-1]
+
+
+# ---------------------------------------------------------------- a coin BingX closes to bots, a trade that has ended
+@pytest.fixture
+def shut(word, monkeypatch):
+    monkeypatch.setattr(copytrade, "_contract_rows", lambda: [INJ, dict(DOGE, apiStateOpen="false")])
+    return word
+
+
+def test_a_coin_closed_to_bots_is_said_at_once_with_the_quantity_for_doing_it_by_hand(shut):
+    """28 Dec: the card said "write trade gir", he wrote it, and only then came out that BingX lets no bot in."""
+    shut.post()
+    card = shut.said[0]
+    assert "🔒 BingX bu coini botlara kapatmış" in card and "trade gir" not in card and "Giriyorum" not in card
+    assert "*247 adet DOGE*" in card and "Beta kapatınca sana yazarım" in card and "uzaklaşmış" not in card
+    status = shut.tell("trade durum")
+    assert "*ben girmedim* · BingX bota kapatmış" in status and "trade gir DOGE" not in status
+    assert "DOGE" not in copytrade.NOW()
+    shut.prices["DOGE-USDT"] = 0.11
+    card = shut.tell("trade gir DOGE")
+    assert "🔒" in card and "%10.0 uzaklaşmış" in card and "*225 adet DOGE*" in card and "👍" not in card
+    assert not shut.entries()
+
+
+def test_the_copied_traders_trade_in_such_a_coin_is_told_and_not_opened(shut):
+    shut.reads.update(side="short", stop=None, target=None)
+    copytrade.auto([], "DOGE short", "trader_Alfa", shut.said.append)
+    assert "🔒" in shut.said[0] and "Alfa kapatınca" in shut.said[0] and "Giriyorum" not in shut.said[0]
+    assert "açmadım, BingX bu kontratta" in shut.said[-1] and not shut.entries()
+
+
+def test_a_contract_list_that_cannot_be_read_blocks_nothing(word, monkeypatch):
+    def broken():
+        raise RuntimeError("down")
+    monkeypatch.setattr(copytrade, "_contract_rows", broken)
+    assert not at.blocked("DOGE-USDT")
+    monkeypatch.setattr(copytrade, "_contract_rows", lambda: [])
+    assert not at.blocked("DOGE-USDT")
+    monkeypatch.setattr(copytrade, "_contract_rows", lambda: [dict(DOGE, status=0)])
+    assert at.blocked("DOGE-USDT")
+
+
+@pytest.mark.parametrize("how, words", [("stop loss", "stop oldu"), ("take profit", "hedefe değdi"), ("liquidated", "likit oldu"),
+                                        ("", "kapandı")])
+def test_a_trade_that_ended_is_not_shown_as_never_entered(word, how, words):
+    """28 Dec: FRAX had hit its stop, and the status said "ben girmedim" and offered to go in again."""
+    word.post()
+    word.tell("trade gir DOGE")
+    word.pos.clear()
+    storage.save(at.STATE, dict(at._load(), held={}))
+
+    def closed(side, ago):
+        storage.save(bingx.STATE, {"last_closed": [{"symbol": "DOGE-USDT", "side": side, "how": how, "net": -3.24,
+                                                    "ts": (copytrade.time.time() - ago) * 1000}]})
+    closed("long", 3600)                                             # an older trade in the coin says nothing about this one
+    assert "*ben girmedim*" in word.tell("trade durum") and "DOGE" in copytrade.NOW()
+    closed("short", -60)
+    assert "*ben girmedim*" in word.tell("trade durum")
+    closed("long", -60)
+    status = word.tell("trade durum")
+    assert "*içindeydik, %s* (" % words in status and "-3.24 USDT)" in status and "girmedim" not in status and "trade gir" not in status
+    assert "DOGE" not in copytrade.NOW()
+    storage.save(bingx.STATE, {})
+
+
+def test_the_status_lists_what_closed_with_the_sum(word):
+    now = copytrade.time.time() * 1000
+
+    def row(sym, side, how, net, days):
+        return {"symbol": sym + "-USDT", "side": side, "how": how, "net": net, "ts": now - days * 86400000}
+    storage.save(bingx.STATE, {"last_closed": [row("OLD", "long", "", 50.0, 8), row("INJ", "long", "take profit", 5.0, 2),
+                                               row("FRAX", "short", "stop loss", -3.24, 0.1)]})
+    lines = word.tell("trade durum").splitlines()
+    i = next(n for n, x in enumerate(lines) if x.startswith("🏁"))
+    assert lines[i] == "🏁 *Son 7 günde kapananlar*: 2 işlem, toplam *+1.76 USDT*"
+    assert lines[i + 1].startswith("❌ FRAX SHORT · stop oldu · ") and lines[i + 1].endswith(" · -3.24 USDT")
+    assert lines[i + 2].startswith("✅ INJ LONG · hedefe değdi · ") and "OLD" not in "".join(lines)
+    storage.save(bingx.STATE, {"last_closed": [row("C%d" % n, "long", "", -1.0, 0.1) for n in range(9)]})
+    status = word.tell("trade durum")
+    assert "9 işlem, toplam *-9.00 USDT*" in status and status.count("❌") == 6 and "(+3 işlem daha)" in status
+    storage.save(bingx.STATE, {})
+    assert "🏁" not in word.tell("trade durum")
