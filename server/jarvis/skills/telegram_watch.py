@@ -24,7 +24,7 @@ TRIES = 5                               # a post that cannot be read (model busy
 KEEP_ON = 20 * 60                       # and at least this long, with growing pauses: it may be a close of real money
 STUCK = 15 * 60                         # reading one round of posts never takes this long
 MAX_IMAGE = 8 * 1024 * 1024
-WORTH = re.compile(r"\$[A-Za-z]{2,}|\b(?:short|long)\w*|\bkapat|\bkapan|\bkapad|\bkurtul|\bkar(?:la)? al|\bekle(?:di|me)|"
+WORTH = re.compile(r"\$[A-Za-z]|\b(?:short|long)\w*|\bkapat|\bkapan|\bkapad|\bkurtul|\bkar(?:la)? al|\bekle(?:di|me)|"
                    r"\bstop\b|\b(?:pozisyon|[iİıI][sş]lem)", re.I)
 _info = {"state": "kurulu değil", "seen": 0.0, "told": False}
 _tries = {}

@@ -802,7 +802,7 @@ def test_the_check_wants_live_mode_and_a_free_coin(check, monkeypatch):
     assert "sürüyor" in go()
     copytrade._checking.release()
     hits = [h.__name__ for rx, h in copytrade.COMMANDS + at.COMMANDS if rx.search("trade kontrol")]
-    assert hits == ["_cmd_check"] and not check.entries()
+    assert hits[0] == "_cmd_check" and not check.entries()          # the first one that fits answers
 
 
 # ---------------------------------------------------------------- "trade gir": a reported trade on his word
@@ -1383,3 +1383,57 @@ def test_the_watcher_does_all_three_jobs_even_when_one_breaks(monkeypatch):
     with pytest.raises(Stop):
         at._watch(print)
     assert done == ["recover", "reclose", "sync"]
+
+
+# ---------------------------------------------------------------- 28 Dec: the coin called just "H"
+@pytest.fixture
+def letter(word, monkeypatch):
+    monkeypatch.setattr(copytrade, "_contract_rows", lambda: [INJ, CHEAP, ETH, DOGE, dict(DOGE, symbol="H-USDT")])
+    word.prices["H-USDT"] = 0.1
+    return word
+
+
+def test_a_coin_with_a_one_letter_name_is_entered_and_closed_by_command(letter):
+    """"trade gir H" fitted no command, and the model answered that it had decided not to enter."""
+    letter.post("H long", symbol="H")
+    assert "yaz: *trade gir H*" in letter.said[-1]
+    assert "👍 Beta: H LONG" in letter.tell("trade gir H") and at.held() == {"H-USDT|long"}
+    assert letter.tell("h'yi kapat").endswith("👉 *trade kapat H*") and len(at.held()) == 1
+    assert letter.tell("hadi kapat") == "Fine, sir."                                      # "hadi" is not the coin H
+    assert letter.tell("trade kapat h") == "Kapatıyorum: H LONG" and not at.held()
+
+
+def test_the_trader_closing_a_one_letter_coin_closes_the_copy(letter):
+    letter.post("H long", symbol="H")
+    letter.tell("trade gir H")
+    letter.post("H kapattım", status="closed")
+    assert not letter.pos[("H-USDT", "long")] and "ben de çıktım" in letter.said[-1]
+
+
+def test_a_line_by_hand_takes_a_one_letter_coin(letter):
+    assert "H" in letter.tell("trade H long giriş 0.1 stop 0.08") and "Fine" not in letter.tell("trade H long giriş 0.1 stop 0.08")
+    assert not letter.entries()
+
+
+@pytest.mark.parametrize("said", ["trade gir ARC LONG", "trade gir BTC-USDT", "trade kapat arc hemen", "trade dur bakalım",
+                                  "işlem kapat onu lütfen", "trade canlı yap"])
+def test_a_trade_command_that_is_not_exact_never_reaches_the_model(word, said):
+    word.post()
+    before = at.mode()
+    assert word.tell(said).startswith("Bu komutu anlamadım, hiçbir şey açmadım")
+    assert not word.entries() and at.mode() == before
+
+
+def test_questions_about_the_commands_still_reach_the_model(word):
+    for said in ("trade kapat ne yapıyor?", "trade gir komutunu ne zaman yazmam gerekiyor bana biraz anlat", "bugün hangi trade iyi"):
+        assert word.tell(said) == "Fine, sir."
+
+
+def test_a_one_letter_name_hides_nothing_in_a_comment(letter, comments, monkeypatch):
+    """The coin's own name is taken out before the check for claims; the coin A must not be taken out of "açtım"."""
+    monkeypatch.setattr(copytrade, "_contract_rows", lambda: [dict(DOGE, symbol="A-USDT")])
+    letter.prices["A-USDT"] = 0.1
+    _market(monkeypatch)
+    _say(letter, monkeypatch, "Güzel duruyor, hemen açtım.")
+    letter.post("A long", symbol="A")
+    assert "açtım" not in letter.said[-1] and "A LONG yorumum:" in letter.said[-1]

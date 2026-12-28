@@ -931,10 +931,20 @@ def _cmd_close(text, m):
 def _cmd_close_words(text, m):
     """"ARC'ı kapat": closing real money takes the exact command, so that is the answer; no model promises anything."""
     said = re.findall(r"\w+", text.upper())
-    keys = [k for k in _load()["held"] if any(w.startswith(_coin(k)) and len(w) <= len(_coin(k)) + 3 for w in said)]
+    keys = [k for k in _load()["held"] if any(                    # "injyi" is INJ, but "hadi" is not the coin H
+        w == _coin(k) or len(_coin(k)) > 1 and w.startswith(_coin(k)) and len(w) <= len(_coin(k)) + 3 for w in said)]
     if not keys or len(text) > 80:
         return None
     return "Yanlış anlamayayım, kapatmam için şunu yaz:\n" + "\n".join("👉 *trade kapat %s*" % c for c in dict.fromkeys(map(_coin, keys)))
+
+
+def _cmd_unclear(text, m):
+    """28 Dec: "trade gir H" fitted no command (names had to have two letters), so the model answered and made up a decision
+    of its own not to enter. A trade command never reaches the model, also when it is not written exactly."""
+    if "?" in text:
+        return None                                             # a question about the commands
+    return ("Bu komutu anlamadım, hiçbir şey açmadım, kapatmadım, değiştirmedim. Tam böyle yaz: *trade gir COIN*, *trade kapat COIN*, "
+            "*trade dur*, *trade canlı*. Hepsi: *trade yardım*")
 
 
 _notify_later = [lambda text: log("autotrade", text)]
@@ -948,6 +958,8 @@ def start(ctx):
 _T = r"(?:trades?|[iİıI][sşSŞ]lem(?:ler)?)"
 COMMANDS = [
     (re.compile(r"^\W*%s\W+(?P<w>canl[ıi]|live|deneme|test|dur|durdur|stop|kapal[ıi])\W*$" % _T, re.I), _cmd_mode),
-    (re.compile(r"^\W*%s\W+kapat(?:\W+(?P<sym>[A-Za-z0-9]{2,20}))?\W*$" % _T, re.I), _cmd_close),
+    (re.compile(r"^\W*%s\W+kapat(?:\W+(?P<sym>[A-Za-z0-9]{1,20}))?\W*$" % _T, re.I), _cmd_close),
     (re.compile(r"\bkapat(?:abilirsin|sana|sene|al[ıi]m|[ıi]r m[ıi]s[ıi]n)?\W*$|^\W*(?:please )?close\b", re.I), _cmd_close_words),
+    (re.compile(r"^\W*%s\W+(?:gir|onay|kapat|dur|durdur|canl[ıi]|deneme|kontrol|liq|bire\s?bir|pay|kasa|takip)\b(?:\W+\w+){0,4}\W*$"
+                % _T, re.I), _cmd_unclear),                       # last: only what no trade command understood
 ]

@@ -249,3 +249,8 @@ def test_a_shared_x_post_brings_its_words(seen):
     check(Client(m), seen)
     (n, text, _), = seen.calls
     assert "(Shared post: Trade Group INJ short 20x giriş 4.1)" in text
+
+
+def test_a_one_letter_coin_in_the_text_is_worth_reading():
+    assert tw.WORTH.search("$H tp geldi") and tw.WORTH.search("$INJ tp geldi")
+    assert not tw.WORTH.search("bugün 100$ yemek yedim") and not tw.WORTH.search("günaydın")

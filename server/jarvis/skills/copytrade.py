@@ -539,7 +539,7 @@ def _comment(it, sym, price):
     except Exception as e:
         log("copytrade", "no comment:", repr(e)[:120])
         said = ""
-    names = "|".join(re.escape(n) for n in list(TRADERS) + [_short(sym)])
+    names = "|".join([re.escape(n) for n in TRADERS] + [r"\b%s\b" % re.escape(_short(sym))])      # a coin can be called just H
     if not said or len(said) > 350 or _TALK_BAD.search(re.sub(names, "", said, flags=re.I)):
         said = _plain_comment(it, f)
     return "🧠 *%s %s yorumum:* %s" % (_short(sym), it["side"].upper(), said)
@@ -1390,14 +1390,14 @@ COMMANDS = [
     (re.compile(r"^\W*%s\W+(?:yard[ıi]m|help)\W*$" % _T, re.I), _cmd_help),
     (re.compile(r"^\W*%s\W+(?:durum\w*|status|rapor\w*)\W*$" % _T, re.I), _cmd_status),
     (re.compile(r"^\W*%s\W+(?:kontrol|check)\W*$" % _T, re.I), _cmd_check),
-    (re.compile(r"^\W*%s\W+(?:gir|onay)(?:\W+(?P<sym>[A-Za-z0-9]{2,20}))?\W*$" % _T, re.I), _cmd_enter),
+    (re.compile(r"^\W*%s\W+(?:gir|onay)(?:\W+(?P<sym>[A-Za-z0-9]{1,20}))?\W*$" % _T, re.I), _cmd_enter),
     (re.compile(r"^\W*%s\W+liq\W+(?P<x>\d+(?:[.,]\d+)?)\s*x?\W*$" % _T, re.I), _cmd_liq),
     (re.compile(r"^\W*%s\W+bire\s?bir\W*$" % _T, re.I), _cmd_exact),
     (re.compile(r"^\W*%s\W+(?:pay|oran|share)\W+%%?\s*(?P<pct>\d+(?:[.,]\d+)?)\s*%%?\W*$" % _T, re.I), _cmd_share),
     (re.compile(r"^\W*%s\W+kasa\W+(?P<who>%s)\W+(?P<v>\d[\d.,]*)\s*(?P<k>k|bin|m|milyon)?\W*$"
                 % (_T, _WHO), re.I), _cmd_bank),
     (re.compile(r"^\W*%s\W+takip\W+(?P<who>%s|ikisi\w*)\W*$" % (_T, _WHO), re.I), _cmd_follow),
-    (re.compile(r"^\W*%s\s+\$?(?P<body>(?P<sym>[A-Za-z0-9]{2,20})\s+(?P<side>short|long)\b[^\n]*)$" % _T, re.I),
+    (re.compile(r"^\W*%s\s+\$?(?P<body>(?P<sym>[A-Za-z0-9]{1,20})\s+(?P<side>short|long)\b[^\n]*)$" % _T, re.I),
      _cmd_text),
     (re.compile(r"^\W*%s\s*:\s*(?P<post>\S.*)$" % _T, re.I | re.S), _cmd_post),
     (re.compile(r"^\W*%s\W*$" % _T, re.I), _cmd_photo),

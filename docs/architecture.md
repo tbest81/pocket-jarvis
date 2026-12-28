@@ -53,7 +53,8 @@ not add up. Nothing is opened until its side is sure: the word in the text, the 
 profit and the side of the stop must agree with it, otherwise a different model has to read the same side again; if it
 does not, the trade is only reported. A trade that was only reported keeps its numbers
 for 24 hours: `trade gir COIN` (his own message, no model involved) sends it through the same checks; a yes in other
-words only gets that command back. Every new trade comes as the same card, with the
+words only gets that command back. A trade command that is not written exactly ("trade gir ARC LONG") gets a fixed answer that
+nothing was done; it never reaches the model, which once made up a decision of its own. Coin names may be one letter long (H). Every new trade comes as the same card, with the
 result at the stop and at the target worked out in code (USDT, ROI on the margin, share of the balance). After the order
 is handed over, a thread of its own sends a short comment: a model words it from facts read on BingX, and a sentence with
 a number or a claim of an order in it is replaced by one made in code. `trade durum` shows every position open on BingX and who
