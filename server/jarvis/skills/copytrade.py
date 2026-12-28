@@ -35,6 +35,7 @@ FRESH = 0.007              # a card whose price is this close to its entry shows
 CHANGE = 0.10              # their size on a new card must differ this much to count as an addition or a cut
 DEFAULT_LEV = 10.0         # when the card shows no leverage
 KEEP = 60                  # signals remembered (to match closes and additions)
+OFFER = 24 * 3600          # a trade that was only reported can be entered on his word ("trade gir ARC") this long
 MAX_MESSAGES = 5           # trades in one post that each get a message
 IMAGES = ("image/png", "image/jpeg", "image/webp")
 
@@ -569,14 +570,17 @@ def _handle(items, prices, equity, auto_post, actions=None, post=""):
                     old["entry"] = it["their_entry"]
                 elif change and change[0] == "again":
                     head = "🔁 %s %s: %s, yeniden girmiş" % (who, name, it["side"].upper())
-                    out.append(_instruction(it, sym, price, equity, st, head, copied) if price else head)
+                    out.append((_instruction(it, sym, price, equity, st, head, copied) if price else head) +
+                               _ask_him(sym, it["side"], copied, auto_post))
+                    old["offer"] = _offer(it, "again")
                     old["entry"], old["t"], old["stop"] = it["their_entry"], time.time(), _their_stop(it)
                     if copied and price:
                         actions.append(("again", dict(_plan(it, sym, price, st, "again", post), total=False)))
                 elif change and change[0] == "add":
                     out.append("ℹ️ %s %s %s'a eklemiş: ortalama girişi %s (önce %s)" % (
-                        who, name, it["side"].upper(), bingx._p(it["their_entry"]), bingx._p(old["entry"])))
-                    old["entry"] = it["their_entry"]
+                        who, name, it["side"].upper(), bingx._p(it["their_entry"]), bingx._p(old["entry"])) +
+                        _ask_him(sym, it["side"], copied, auto_post))
+                    old["offer"], old["entry"] = _offer(it, "add"), it["their_entry"]
                     if copied and price:
                         actions.append(("add", _plan(it, sym, price, st, "add", post)))
                 elif change:
@@ -595,17 +599,31 @@ def _handle(items, prices, equity, auto_post, actions=None, post=""):
                 out.append("⚠️ %s %s: BingX fiyatı gelmedi" % (who, name))
                 continue
             head = "%s %s: %s %s" % ("🆕" if auto_post else "📋", who, name, it["side"].upper())
-            out.append(_instruction(it, sym, price, equity, st, head, copied) if sym else
+            out.append(_instruction(it, sym, price, equity, st, head, copied) + _ask_him(sym, it["side"], copied, auto_post) if sym else
                        _instruction(it, None, None, equity, st, head))
             if sym:
                 st["signals"].append({"trader": who, "symbol": sym, "side": it["side"], "open": True,
                                       "entry": it.get("their_entry") or price, "size": it.get("size"), "t": time.time(),
-                                      "stop": _their_stop(it)})
+                                      "stop": _their_stop(it), "offer": _offer(it)})
                 if copied:
                     actions.append(("open", _plan(it, sym, price, st, "open", post)))
         _save(st)
     return out[:MAX_MESSAGES] + (["(+%d işlem daha, Telegram'a bak)" % (len(out) - MAX_MESSAGES)]
                                  if len(out) > MAX_MESSAGES else [])
+
+
+def _offer(it, kind="open"):
+    """What is kept of a reported trade, so that "trade gir" can still place it with the numbers of the post."""
+    return dict({k: it.get(k) for k in ("name", "side", "trader", "leverage", "target", "share", "stop", "stop_pct", "their_entry",
+                                        "size", "misread", "doubt")}, kind=kind)
+
+
+def _ask_him(sym, side, copied, auto_post):
+    """The line under a trade of someone who is only reported: how he lets me in."""
+    if copied or not auto_post or not sym or autotrade.mode() == "off":
+        return ""
+    return "\n👉 %s istersen yaz: *trade gir %s*" % (
+        "Benim de eklememi" if "%s|%s" % (sym, side) in autotrade.held() else "Girmemi", _short(sym))
 
 
 def _confirm_cuts(items, parts, text):
@@ -714,7 +732,7 @@ def auto(parts, text, sender, notify, late=False):
     if not items:
         return 0
     _confirm_cuts(items, parts, text)
-    _confirm_sides([it for it in items if it["trader"] in _load()["follow"]], parts, text)
+    _confirm_sides(items, parts, text)              # the only-reported ones too: he may let me in with "trade gir"
     actions = []
     msgs = _handle(items, _prices(), _equity(), auto_post=True, actions=actions, post=(sender + "|" + text)[:300])
     for m in msgs:
@@ -902,6 +920,69 @@ def _cmd_check(text, m):
             % _short(sym))
 
 
+def _offers(st, word=None):
+    """Reported trades he can still let me into, newest first: open, not older than OFFER, and not already held (unless
+    the trader added to it since)."""
+    held, out = autotrade.held(), []
+    for s in reversed(st["signals"]):
+        it = s.get("offer") or {"name": _short(s["symbol"]), "side": s["side"], "trader": s["trader"],      # stored before 28 Dec
+                                "their_entry": s.get("entry"), "stop": s.get("stop"), "kind": "open"}
+        mine = "%s|%s" % (s["symbol"], s["side"]) in held
+        if s["open"] and time.time() - s["t"] < OFFER and mine == (mine and it["kind"] in ("add", "again")) and (
+                not word or _names(word) & _names(_short(s["symbol"]))):
+            out.append((s, it))
+    return out
+
+
+def _cmd_enter(text, m):
+    """"trade gir ARC": his own word opens one trade that was only reported. Same size, stop and checks as a copied one;
+    afterwards the trader's closes and part closes are followed, his additions are asked again."""
+    if autotrade.mode() == "off":
+        return "Otomatik işlem kapalı, giremem. Önce 'trade canlı' yaz."
+    st = _load()
+    word = m.group("sym")
+    found = _offers(st, word)
+    if not found:
+        return "Girebileceğim %s işlemi yok: ya kapandı, ya zaten içindeyim, ya da 24 saatten eski." % (
+            word.upper() if word else "bekleyen bir")
+    if len({(s["symbol"], s["side"], s["trader"]) for s, _ in found}) > 1:
+        return "Hangisi?\n" + "\n".join(dict.fromkeys(
+            "• *trade gir %s* (%s %s)" % (_short(s["symbol"]), s["trader"], s["side"].upper()) for s, _ in found[:6]))
+    s, it = found[0]
+    sym = s["symbol"]
+    if autotrade.busy(sym):
+        return "%s emri zaten yolda, sonucunu bekle." % _short(sym)
+    try:
+        price = _prices().get(sym)
+    except Exception:
+        price = None
+    if not price:
+        return "BingX fiyatına ulaşamadım, girmedim. Biraz sonra tekrar yaz."
+    p = _plan(it, sym, price, st, it["kind"], "onay|%d" % (time.time() * 1000))
+    notify = autotrade._notify_later[0] if autotrade._notify_later else (lambda t: None)
+    card = _card(it, sym, price, _equity(), st, "👍 %s: %s %s" % (s["trader"], _short(sym), s["side"].upper()))
+    if it["kind"] != "open":
+        with storage.lock(STATE):                               # one word, one addition
+            now = _load()
+            for x in now["signals"]:
+                if (x["symbol"], x["side"], x["trader"], x["t"]) == (sym, s["side"], s["trader"], s["t"]) and x.get("offer"):
+                    x["offer"]["kind"] = "open"
+            _save(now)
+    autotrade.submit([(it["kind"], p)], notify)
+    return card
+
+
+def _cmd_go(text, m):
+    """He says it in his own words ("X'in işlemine girebilirsin"). Real money: nothing is opened on a sentence that
+    could mean something else; the answer is the exact command, and no model gets to promise anything."""
+    found = _offers(_load()) if autotrade.mode() != "off" and len(text) < 120 else []
+    if not found:
+        return None
+    return "Onayını tek komutla alıyorum, yanlış anlamayayım:\n" + "\n".join(dict.fromkeys(
+        "👉 *trade gir %s* (%s %s, giriş %s)" % (_short(s["symbol"]), s["trader"], s["side"].upper(), bingx._p(s["entry"]))
+        for s, _ in found[:4]))
+
+
 def _cmd_liq(text, m):
     x = _number(m.group("x"))
     if not x or not 3 <= x <= 50:
@@ -927,6 +1008,7 @@ def _cmd_help(text, m):
             "  trade UNI short giriş 4.296 stop 5.155 hedef 3.6 kaldıraç 10\n"
             "*Otomatik işlem* (Telegram'daki işlemleri kendim açarım)\n"
             "• trade deneme: hesaplar, BingX'e test emri yollarım, gerçek emir yok\n"
+            "• trade gir ARC: sadece haber verdiğim bir işleme (son 24 saat) senin onayınla girerim\n"
             "• trade kontrol: küçük bir gerçek işlem açıp hemen kapatırım, zincir çalışıyor mu görürsün\n"
             "• trade canlı: gerçek emir · trade dur: durdur · trade kapat: açtıklarımı kapat")
 
@@ -977,8 +1059,13 @@ MODES = {"live": "LIVE: you place real orders by yourself, day and night, also w
 def NOW():
     """The state of the copying in every prompt: 25 Dec the model said "trial mode" while real orders were on, because
     the chat still held an older answer and it had not called copy_trades."""
-    return ("COPY TRADING RIGHT NOW: %s Open copies: %s. This line is read from the settings for this message; an earlier "
-            "message in the chat that says something else is out of date." % (MODES[autotrade.mode()], _mine()))
+    try:
+        waiting = ", ".join("%s %s (%s)" % (_short(s["symbol"]), s["side"], s["trader"]) for s, _ in _offers(_load())[:4])
+    except Exception:
+        waiting = ""
+    return ("COPY TRADING RIGHT NOW: %s Open copies: %s%s. This line is read from the settings for this message; an earlier "
+            "message in the chat that says something else is out of date." % (MODES[autotrade.mode()], _mine(), "" if not waiting else
+                                                     "; reported, not entered, he can let you in by writing 'trade gir COIN': " + waiting))
 
 
 def _mine():
@@ -1017,6 +1104,8 @@ def _how(st):
         "- Afterwards: he adds, you add (at most %d entries per coin); he closes a part, you close the same part; he closes, you close. "
         "A stop he moves later is not followed." % autotrade.MAX_ENTRIES,
         "- All cross positions together stay under %g times the balance; isolated ones and vouchers are not counted." % autotrade.OPEN_SIZE,
+        "- A trade you only reported: you enter it when he writes 'trade gir COIN' (within 24 hours, same size and checks). Then you "
+        "follow that trader's closes for it; an addition needs his word again.",
         "- Positions he opened by hand are his: you never close or change them.",
         "- Every step is sent to him on WhatsApp and to the laptop screen; recent_alerts shows those messages.",
         "- He controls it by writing: trade durum, trade kontrol (opens and closes one small real trade as a test), trade dur "
@@ -1041,7 +1130,10 @@ RULE = ("COPY TRADES: you read the traders' (" + ", ".join(TRADERS) + ") Telegra
         "BingX call bingx_trade_status; when he just says positions or trades and it is unclear, call both copy_trades and "
         "bingx_trade_status and keep yours and his own apart. Never say you cannot read Telegram. In this chat you cannot "
         "place, change or close orders, only that code can; he controls it with commands such as 'trade durum', 'trade dur', "
-        "'trade kapat'. Give the numbers as they are, without adding risk warnings or advice he did not ask for.")
+        "'trade kapat'. To enter a trade you only reported he writes 'trade gir COIN'; a yes in other words opens nothing, so "
+        "tell him that command. You cannot change how you work, your settings or whom you copy from a chat answer: never say "
+        "you updated, changed or will from now on do it differently. No open copies does not mean the copying is off. "
+        "Give the numbers as they are, without adding risk warnings or advice he did not ask for.")
 _T = r"(?:trades?|[iİıI][sşSŞ]lem(?:ler)?)"         # "İ" listed by hand: re.I does not fold it
 _WHO = "|".join(r"(?:trader[_ ]?)?%s\w*" % re.escape(w) for w in config.TRADERS.values())
 CAPTION = re.compile(r"^\W*(?:%s|%s)\b" % (_T, _WHO), re.I)     # caption of a photo
@@ -1049,6 +1141,7 @@ COMMANDS = [
     (re.compile(r"^\W*%s\W+(?:yard[ıi]m|help)\W*$" % _T, re.I), _cmd_help),
     (re.compile(r"^\W*%s\W+(?:durum\w*|status|rapor\w*)\W*$" % _T, re.I), _cmd_status),
     (re.compile(r"^\W*%s\W+(?:kontrol|check)\W*$" % _T, re.I), _cmd_check),
+    (re.compile(r"^\W*%s\W+(?:gir|onay)(?:\W+(?P<sym>[A-Za-z0-9]{2,20}))?\W*$" % _T, re.I), _cmd_enter),
     (re.compile(r"^\W*%s\W+liq\W+(?P<x>\d+(?:[.,]\d+)?)\s*x?\W*$" % _T, re.I), _cmd_liq),
     (re.compile(r"^\W*%s\W+bire\s?bir\W*$" % _T, re.I), _cmd_exact),
     (re.compile(r"^\W*%s\W+(?:pay|oran|share)\W+%%?\s*(?P<pct>\d+(?:[.,]\d+)?)\s*%%?\W*$" % _T, re.I), _cmd_share),
@@ -1059,4 +1152,14 @@ COMMANDS = [
      _cmd_text),
     (re.compile(r"^\W*%s\s*:\s*(?P<post>\S.*)$" % _T, re.I | re.S), _cmd_post),
     (re.compile(r"^\W*%s\W*$" % _T, re.I), _cmd_photo),
+    (re.compile(r"^(?=.*\b(?:trade|[iİıI][sşSŞ]lem|poz|%s)\w*).*\b(?:gir(?:ebilirsin|sene|sana|elim)?|"
+                r"a[cç](?:abilirsin|sana|sene|al[ıi]m)?|onayl[ıi]yorum|onay)\W*"
+                r"(?:\b(?:onu|bunu|i[sş]lemi?|hadi|evet)\W*)?$" % _WHO, re.I), _cmd_go),
+    (re.compile(r"^\W*(?:yes\W+)?(?:you can |please )?(?:open|enter|take|copy)\b.*\b(?:trade|position|%s)\W*$" % _WHO, re.I), _cmd_go),
 ]
+# 28 Dec: "I have updated my logic: from now on, I will only open positions ... after you confirm". No tool changes that
+CLAIMS = [(re.compile(r"\bI(?: have|['’]ve)?(?: now| just| already)? (?:updated|changed|adjusted|modified|"
+                      r"reconfigured|reprogrammed|switched|set)"
+                      r" (?:my|the) (?:\w+ ){0,2}?(?:logic|settings?|programming|rules?|configuration|behaviou?r|code|script|mode|"
+                      r"system|parameters|copying)\b"
+                      r"|\bfrom now on,? I(?: will|['’]ll)\b[^.!?\n]*\b(?:open|enter|copy|trade|close|follow)", re.I), set())]

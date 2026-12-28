@@ -467,6 +467,7 @@ def test_a_close_without_a_coin_is_understood_from_the_open_positions(bx, monkey
     monkeypatch.setattr(llm, "call", model)
     auto(bx, card("ZECUSDT", entry="100", new=True), sender="trader_Beta")
     assert "known to be open" not in prompts[0]
+    del prompts[1:]                                                            # the second look at its direction
     bx.reads = [card("ZEC", status="closed")]
     ct.auto([], "Stop oldu, yeniden giriş için takipteyiz.", "trader_Beta", bx.said.append)
     assert "- Beta: ZEC short, entry 100.00" in prompts[1] and "newest" in prompts[1]

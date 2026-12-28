@@ -51,7 +51,9 @@ default the first: copying the second one's last six months lost money at 2% and
 never closes or changes the copy of the other. The strong models read a post first, others look again at a card that does
 not add up. Nothing is opened until its side is sure: the word in the text, the sign of the
 profit and the side of the stop must agree with it, otherwise a different model has to read the same side again; if it
-does not, the trade is only reported. `trade kontrol` runs the whole chain once with
+does not, the trade is only reported. A trade that was only reported keeps its numbers
+for 24 hours: `trade gir COIN` (his own message, no model involved) sends it through the same checks; a yes in other
+words only gets that command back. `trade kontrol` runs the whole chain once with
 real money from a made-up post and a made-up close; whatever fails, its position is closed. While autotrade is on, a trade is
 announced as a short card (copy_trades also explains to the model how all this works, built from the live settings) without the steps for doing it by hand, and a close says roughly what it brought. A position whose stop the price has reached is taken off the open list. The model is told which positions are open, so "stop oldu" without a coin closes the right one; a
 different entry at the current price is a new entry ("again"), an average the price has left is an old addition and is
@@ -79,7 +81,8 @@ BingX's minimum are left out.
 3. `llm.run`: the model answers or asks for tools; each asked tool runs once; repeat until there is a text answer.
    Every model step is raced (`HEDGE_AFTER` 2.5 s) and limited (`MODEL_WAIT` 25 s); the whole answer has 45 s.
 4. Honesty check: an action claimed without its tool, or a live-data answer without any tool, is retried once
-   with a note; a false action claim that survives becomes an honest "I could not do that".
+   with a note; a false action claim that survives becomes an honest "I could not do that". Saying that
+   it changed its own rules or settings is always such a false claim: no tool does that.
 5. The answer and question are kept in the history (and an archive the nightly learning reads).
 
 ### Background jobs

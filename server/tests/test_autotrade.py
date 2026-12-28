@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from jarvis import llm, storage  # noqa: E402
+from jarvis import brain, llm, registry, storage  # noqa: E402
 from jarvis.skills import autotrade as at, bingx, copytrade  # noqa: E402
 
 INJ = {"symbol": "INJ-USDT", "quantityPrecision": 1, "pricePrecision": 3, "tradeMinQuantity": 0.1, "tradeMinUSDT": 2}
@@ -796,3 +796,140 @@ def test_the_check_wants_live_mode_and_a_free_coin(check, monkeypatch):
     copytrade._checking.release()
     hits = [h.__name__ for rx, h in copytrade.COMMANDS + at.COMMANDS if rx.search("trade kontrol")]
     assert hits == ["_cmd_check"] and not check.entries()
+
+
+# ---------------------------------------------------------------- "trade gir": a reported trade on his word
+@pytest.fixture
+def word(check, monkeypatch):
+    """The second trader's trades are only reported; what Jarvis is told goes through brain.ask like a real message."""
+    registry.load()
+    check.prices["DOGE-USDT"] = 0.1
+    check.reads = {"symbol": "DOGE", "side": "long", "status": "open", "entry": "0.1", "stop": "0.08", "target": "0.13",
+                   "leverage": "10", "new": True}
+    monkeypatch.setattr(llm, "call", lambda contents, **kw: types.SimpleNamespace(
+        text=json.dumps({"trades": [check.reads]}), candidates=[]))
+    monkeypatch.setattr(llm, "run", lambda *a, **k: llm.Result("Fine, sir.", [], "m"))
+    check.post = lambda text="DOGE long", **kw: (check.reads.update(kw), copytrade.auto([], text, "trader_Beta", check.said.append))
+    check.tell = lambda text: brain.ask(text, store=False)
+    return check
+
+
+def test_a_reported_trade_is_entered_only_on_his_word(word):
+    """28 Dec: he told Jarvis it may enter the second trader's ARC long, and no command could do it."""
+    word.post()
+    assert not word.entries() and "yaz: *trade gir DOGE*" in word.said[-1]
+    card = word.tell("trade gir doge")
+    entry = word.entries()[0]
+    assert "👍 Beta: DOGE LONG" in card and "0.08" in card
+    assert entry["side"] == "BUY" and json.loads(entry["stopLoss"])["stopPrice"] == 0.08 and '"stopPrice":0.13' in entry["takeProfit"]
+    assert float(entry["quantity"]) * 0.1 == pytest.approx(24.8, abs=0.6) and word.margin == "CROSSED"
+    assert at._load()["held"]["DOGE-USDT|long"]["trader"] == "Beta" and "açıldı" in word.said[-1]
+    assert "yok" in word.tell("trade gir doge") and len(word.entries()) == 1                 # said twice: once
+    word.post("DOGE kapattım", status="closed")
+    assert not word.pos[("DOGE-USDT", "long")] and "Beta kapattı, ben de çıktım" in word.said[-1]
+
+
+def test_his_own_words_get_the_command_and_open_nothing(word):
+    assert word.tell("işleme girebilirsin") == "Fine, sir."                                  # nothing is waiting: an ordinary chat
+    word.post()
+    for said in ("beta nin tradesine girebilirsin", "Sadece benim onayımla açacaksın işlemi evet açabilirsin", "yes, open the trade"):
+        assert "*trade gir DOGE* (Beta LONG" in word.tell(said)
+    for said in ("girdin mi işleme", "işleme girme", "how do you open a trade?"):
+        assert word.tell(said) == "Fine, sir."
+    assert not word.entries()
+    assert "reported, not entered" in copytrade.NOW() and "DOGE long (Beta)" in copytrade.NOW()
+
+
+def test_the_checks_hold_for_his_word_too(word, monkeypatch):
+    word.post()
+    word.prices["DOGE-USDT"] = 0.105
+    word.tell("trade gir DOGE")
+    assert not word.entries() and "uzaklaşmış" in word.said[-1]                              # the price ran away
+    word.prices["DOGE-USDT"] = 0.1
+    word.pos[("DOGE-USDT", "long")] = 100
+    word.tell("trade gir DOGE")
+    assert not word.entries() and "kendi pozisyonun" in word.said[-1]
+    word.pos.clear()
+    monkeypatch.setattr(at, "busy", lambda sym: True)
+    assert "zaten yolda" in word.tell("trade gir") and not word.entries()
+    monkeypatch.undo()
+
+
+def test_an_old_closed_or_switched_off_one_is_not_entered(word, monkeypatch):
+    word.post()
+    at._set("off")
+    assert "kapalı" in word.tell("trade gir DOGE")
+    at._set("live")
+    st = copytrade._load()
+    st["signals"][0]["t"] -= copytrade.OFFER + 5
+    copytrade._save(st)
+    assert "24 saatten eski" in word.tell("trade gir DOGE")
+    st["signals"][0].update(t=at.time.time(), open=False)
+    copytrade._save(st)
+    assert "yok" in word.tell("trade gir DOGE") and not word.entries()
+
+
+def test_a_direction_nobody_confirms_is_not_entered_on_his_word(word, monkeypatch):
+    answers = iter(["long", "short"])                                                        # the second model sees the opposite
+    monkeypatch.setattr(llm, "call", lambda contents, **kw: types.SimpleNamespace(
+        text=json.dumps({"trades": [dict(word.reads, side=next(answers), stop=None, target=None)]}), candidates=[]))
+    copytrade.auto([], "DOGE", "trader_Beta", word.said.append)
+    word.tell("trade gir DOGE")
+    assert not word.entries() and "emin olamadım" in word.said[-1]
+
+
+def test_his_word_is_needed_again_for_an_addition(word):
+    word.post(position_usdt="1000")
+    word.tell("trade gir DOGE")
+    word.prices["DOGE-USDT"] = 0.098
+    word.post("DOGE ekledim", entry="0.099", position_usdt="2000")
+    assert len(word.entries()) == 1 and "Benim de eklememi istersen yaz: *trade gir DOGE*" in word.said[-1]
+    word.tell("trade gir DOGE")
+    assert len(word.entries()) == 2 and at._load()["held"]["DOGE-USDT|long"]["entries"] == 2
+    assert "yok" in word.tell("trade gir DOGE") and len(word.entries()) == 2                 # one word, one addition
+
+
+def test_a_missed_entry_can_be_tried_again_and_a_running_one_not_doubled(word, monkeypatch):
+    word.post()
+    with at._lock("DOGE-USDT"):
+        assert "zaten yolda" in word.tell("trade gir DOGE")
+    real = at._wait_fill
+    word.fill = False
+
+    def ran_away(sym, oid):
+        word.prices[sym] = 0.11
+        return 0
+    monkeypatch.setattr(at, "_wait_fill", ran_away)
+    word.tell("trade gir DOGE")
+    assert "girmedim" in word.said[-1] and not at._load()["held"]
+    monkeypatch.setattr(at, "_wait_fill", real)
+    word.fill, word.prices["DOGE-USDT"] = True, 0.1
+    word.tell("trade gir DOGE")
+    assert at._load()["held"]["DOGE-USDT|long"]["entries"] == 1
+
+
+def test_the_newest_post_about_a_coin_counts(word):
+    old = {"trader": "Beta", "symbol": "DOGE-USDT", "side": "long", "open": True, "entry": 0.1, "t": at.time.time() - 60, "stop": 0.05}
+    storage.save(copytrade.STATE, {"signals": [old, dict(old, t=at.time.time(), stop=0.08)]})
+    word.tell("trade gir DOGE")
+    assert json.loads(word.entries()[0]["stopLoss"])["stopPrice"] == 0.08
+
+
+def test_two_waiting_trades_are_asked_about_and_one_stored_before_the_update_works(word):
+    now = at.time.time()
+    storage.save(copytrade.STATE, {"signals": [
+        {"trader": "Beta", "symbol": "DOGE-USDT", "side": "long", "open": True, "entry": 0.1, "size": None, "t": now, "stop": 0.08},
+        {"trader": "Beta", "symbol": "INJ-USDT", "side": "short", "open": True, "entry": 20.0, "size": None, "t": now, "stop": 25.0}]})
+    ask = word.tell("trade gir")
+    assert ask.startswith("Hangisi?") and "trade gir DOGE" in ask and "trade gir INJ" in ask and not word.entries()
+    word.tell("trade gir INJ")
+    entry = word.entries()[0]
+    assert entry["symbol"] == "INJ-USDT" and entry["side"] == "SELL" and json.loads(entry["stopLoss"])["stopPrice"] == 25.0
+
+
+def test_a_change_of_rules_that_nobody_made_never_reaches_him(word, monkeypatch):
+    lie = "Understood, sir. I have updated my logic: from now on, I will only open positions after you confirm."
+    monkeypatch.setattr(llm, "run", lambda *a, **k: llm.Result(lie, ["copy_trades", "recent_alerts"], "m"))
+    assert word.tell("tell me something") == brain.HONEST_FAIL
+    monkeypatch.setattr(llm, "run", lambda *a, **k: llm.Result("I cannot change my settings from here, sir.", [], "m"))
+    assert word.tell("tell me something").startswith("I cannot change")

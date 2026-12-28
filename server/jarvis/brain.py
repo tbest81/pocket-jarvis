@@ -95,7 +95,8 @@ def _violation(question, reply, called):
     called = set(called)
     for rx, tools in registry.CLAIMS:
         if rx.search(reply) and not (called & tools):
-            return "claim", "claims an action without calling " + "/".join(sorted(tools))
+            return "claim", "claims an action without calling " + "/".join(sorted(tools)) if tools else (
+                "says you changed how you work, which nothing in this chat can do")
     if not called:
         for rx in registry.LIVE:
             if rx.search(question):

@@ -712,6 +712,11 @@ def held():
     return set(_load()["held"])
 
 
+def busy(sym):
+    """An entry for this coin is on its way, or one that broke off still has to be looked up."""
+    return _lock(sym).locked() or any(w["p"]["symbol"] == sym for w in _load()["pending"].values())
+
+
 def status_line():
     st = _load()
     if not _creds()[0]:
