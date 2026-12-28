@@ -394,7 +394,7 @@ def _poll(notify):
 def _loop(ctx):
     time.sleep(30)
     while True:
-        _poll(ctx.notify)
+        _poll(getattr(ctx, "sure", ctx.notify))
         time.sleep(60)
 
 

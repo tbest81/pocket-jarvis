@@ -161,3 +161,13 @@ def test_files_from_whatsapp_are_saved_only_in_downloads_and_never_overwrite(tmp
     for evil in ("..\\..\\Windows\\evil.exe", "../../etc/passwd", "C:\\Users\\x\\a.txt", "con:..."):
         p = pr.save_download(evil, b"x", str(d))
         assert os.path.dirname(p) == str(d), evil                  # always inside Downloads
+
+
+def test_words_about_trades_go_to_the_server():
+    """28 Dec: typed on the laptop, "işlemi aç" would have opened a YouTube video."""
+    lc, calls = load(NEW, "lc_trades")
+    for said in ("trade durum", "trade gir ARC", "trade dur", "trade kapat ARC", "işlemi aç", "işlem kapat", "bu işlemi aç", "o poza gir",
+                 "İşlem durum", "trade'i aç"):
+        assert run(lc, calls, said) == (None, []), said
+    for said in ("tradingview aç", "open tradingview", "spotify aç", "play trade it", "durdur"):
+        assert run(lc, calls, said)[1], said

@@ -173,3 +173,17 @@ def test_health_command_answers_without_the_model(clean):
     reply = brain.ask("health?", store=False)
     assert reply.startswith("Jarvis health, sir") and "Server:" in reply and "Last 24 h" in reply
     assert brain.ask("sağlık", store=False).startswith("Jarvis health")
+
+
+def test_a_dead_telegram_reader_is_reported(clean, monkeypatch):
+    """Nothing told him when the traders' posts were no longer read: a close would have been missed in silence."""
+    from jarvis.skills import telegram_watch as tw
+    monkeypatch.setattr(tw, "_info", {"state": "bağlantı sorunu", "seen": time.time() - 1500, "told": False})
+    assert "telegram" not in health.problems()                    # no login: he does not use it
+    monkeypatch.setattr(tw, "_login", lambda: {"session": "x", "chats": [1]})
+    assert "for 25 min (bağlantı sorunu)" in health.problems()["telegram"]
+    tw._info["seen"] = time.time() - 5
+    assert "telegram" not in health.problems()
+    tw._info["seen"], health._started = 0.0, time.time() - 60     # just started
+    assert "telegram" not in health.problems()
+    assert {"telegram", "autotrade"} <= set(health.JOBS_SAVED)

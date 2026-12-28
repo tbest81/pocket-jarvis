@@ -164,7 +164,12 @@ def ask(text, store=True, doc_part=None, via=None):
     for rx, handler in registry.COMMANDS:
         m = rx.search(text)
         if m:
-            reply = handler(text, m)
+            try:
+                reply = handler(text, m)
+            except Exception as e:     # e.g. BingX does not answer: he must hear that, not silence
+                log("brain", "command failed:", repr(e)[:200])
+                events.record("tool", "%s: %s" % (getattr(handler, "__name__", "command"), str(e)[:120]))
+                reply = "Bu komut şu an çalışmadı (%s). Biraz sonra tekrar yaz." % str(e)[:100]
             if reply is None:          # the command does not apply right now (e.g. "send" with no draft)
                 continue
             if store:

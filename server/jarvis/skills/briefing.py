@@ -73,7 +73,7 @@ def _tick(ctx, st, now):
     if (now.hour, now.minute) == _at(MORNING) and st["sent"] != now.date():
         st["sent"] = now.date()
         try:
-            ctx.notify(_brief())
+            getattr(ctx, "sure", ctx.notify)(_brief())
         except Exception as e:
             log("briefing", "failed:", str(e)[:150])
             ctx.notify("Good morning, sir. My briefing failed today (%s)." % str(e)[:80])

@@ -36,6 +36,7 @@ FRESH = 0.007              # a card whose price is this close to its entry shows
 CHANGE = 0.10              # their size on a new card must differ this much to count as an addition or a cut
 DEFAULT_LEV = 10.0         # when the card shows no leverage
 KEEP = 60                  # signals remembered (to match closes and additions)
+LATE = 12 * 3600           # a trade posted while the server was down is still told this long afterwards
 OFFER = 24 * 3600          # a trade that was only reported can be entered on his word ("trade gir ARC") this long
 MAX_MESSAGES = 5           # trades in one post that each get a message
 IMAGES = ("image/png", "image/jpeg", "image/webp")
@@ -417,7 +418,8 @@ def _plan(it, sym, price, st, kind, post=""):
     """What autotrade needs to place this trade: every number computed here, none by the model."""
     lev = it.get("leverage") or DEFAULT_LEV
     stop, _ = _stop(it, price)
-    p = {"kind": kind, "symbol": sym, "side": it["side"], "lev": lev, "stop": stop, "target": it.get("target"),
+    p = {"kind": kind, "symbol": sym, "side": it["side"], "lev": lev, "stop": stop,
+         "target": _target(it, price),                 # BingX refuses the whole order for a target on the wrong side
          "their_entry": it.get("their_entry"), "price": price, "trader": it["trader"],
          "misread": bool(it.get("misread")), "doubt": bool(it.get("doubt")), "post": post, "weight": 0.0, "total": False, "cap": 0.0}
     if stop:
@@ -630,10 +632,24 @@ def _closed_match(st, sym, it):
     return old
 
 
-def _handle(items, prices, equity, auto_post, actions=None, post=""):
+def _yours(sym, side, who, account):
+    """A close or part close he must do himself: a position he opened by hand (28 Dec: he holds the first trader's short
+    that way), or a copy while the automatic part is off. account: _open_keys() of BingX, None when it could not be read."""
+    key = "%s|%s" % (sym, side)
+    h = autotrade._load()["held"].get(key)
+    if h:
+        return "" if autotrade.mode() != "off" or h.get("trader") not in (who, "?") else (
+            "\n⚠️ Otomatik kapalı, bunu ben kapatmıyorum. Kapatmam için: *trade kapat %s*" % _short(sym))
+    if account is None:                                       # with the automatic part off the message says it already
+        return "\n👉 Elle açtığın varsa BingX'ten sen kapat." if autotrade.note() else ""
+    return "\n%s*Bu sende elle açık, ben dokunmam: BingX'ten sen kapat.*" % config.URGENT if key in account else ""
+
+
+def _handle(items, prices, equity, auto_post, actions=None, post="", late=0, account=()):
     """The messages for one post's trades; remembers new ones, marks closes. auto_post: read from Telegram (only
     fresh positions get instructions there: an update on one never seen would come in at a price nobody traded).
-    actions: a list that gets what autotrade should do with this post (Telegram posts only)."""
+    actions: a list that gets what autotrade should do with this post (Telegram posts only).
+    late: seconds since it was written when Jarvis could not read it then: closes count, a new trade is only reported."""
     actions = [] if actions is None else actions
     with storage.lock(STATE):
         st = _load()
@@ -648,14 +664,15 @@ def _handle(items, prices, equity, auto_post, actions=None, post=""):
                 continue
             name = _short(sym or it["name"])
             who = it["trader"]
-            copied = auto_post and who in st["follow"]           # closes always count: he may have followed him before
+            copied = auto_post and who in st["follow"] and not late           # closes always count: he may have followed him before
             old = (_closed_match(st, sym, it) if it["closed"] else _match(st, sym, it["side"], who)) if sym else None
             if it.get("part"):
                 if old or not auto_post:
                     out.append("✂️ %s %s %s pozisyonunun %%%g'ini kapattı%s.%s" % (
                         who, name, it["side"].upper(), round(it["part"] * 100, 1),
                         (" (kart %s%%)" % it["pnl"]) if it.get("pnl") else "",
-                        "" if auto_post and autotrade.note() else " Sende de aynı oranda kapat."))
+                        "" if auto_post and autotrade.note() else " Sende de aynı oranda kapat.") +
+                        (_yours(sym, it["side"], who, account) if auto_post and sym else ""))
                     if old and _same_cut(old, it["part"]):
                         out[-1] = "ℹ️ %s %s: az önceki küçültmenin tekrarı saydım, ikinci kez kapatmadım." % (who, name)
                     elif old:
@@ -668,12 +685,16 @@ def _handle(items, prices, equity, auto_post, actions=None, post=""):
             if it["closed"]:
                 if old or not auto_post:
                     if old:
+                        for s in st["signals"]:              # what the others only showed of this trade is over with it
+                            if _reposted(st, s["trader"], s["symbol"], s["side"], s.get("entry")) == who and s["symbol"] == sym:
+                                s["open"] = False
                         old["open"] = False
                         if auto_post:
                             actions.append(("close", sym, it["side"], who))
                     pct = (" (kart %s%%)" % it["pnl"]) if it.get("pnl") else ""
-                    out.append("✅ %s %s %s işlemini kapattı%s.%s" % (who, name, it["side"].upper(), pct, "" if
-                                                                                auto_post and autotrade.note() else " Sende açıksa kapat."))
+                    out.append("✅ %s %s %s işlemini kapattı%s.%s%s" % (
+                        who, name, it["side"].upper(), pct, "" if auto_post and autotrade.note() else " Sende açıksa kapat.",
+                        _yours(sym, it["side"], who, account) if auto_post and sym else ""))
                 continue
             if old:
                 change = _change(old, it, price)
@@ -700,7 +721,8 @@ def _handle(items, prices, equity, auto_post, actions=None, post=""):
                 elif change:
                     out.append("✂️ %s %s %s pozisyonunu %%%.0f küçültmüş (karttaki boyuttan).%s" % (
                         who, name, it["side"].upper(), change[1] * 100,
-                        "" if auto_post and autotrade.note() else " Sende de aynı oranda kapat."))
+                        "" if auto_post and autotrade.note() else " Sende de aynı oranda kapat.") +
+                        (_yours(sym, it["side"], who, account) if auto_post else ""))
                     if auto_post:
                         actions.append(("reduce", sym, it["side"], change[1], who))
                     old["cut"] = [time.time(), change[1]]
@@ -716,7 +738,9 @@ def _handle(items, prices, equity, auto_post, actions=None, post=""):
             if owner:
                 out.append("ℹ️ %s, %s %s paylaştı: %s ile aynı işlem, yeni değil." % (who, name, it["side"].upper(), owner))
                 continue
-            head = "%s %s: %s %s" % ("🆕" if auto_post else "📋", who, name, it["side"].upper())
+            head = "%s %s: %s %s%s" % ("🆕" if auto_post else "📋", who, name, it["side"].upper(), "" if not late else
+                                       " (%s önce atmış, o an okuyamadım)" % ("%d dk" % (late // 60) if late < 7200 else
+                                                                              "%d saat" % (late // 3600)))
             out.append(_instruction(it, sym, price, equity, st, head, auto_post, copied) +
                        _ask_him(sym, it["side"], copied, auto_post) if sym else _instruction(it, None, None, equity, st, head))
             if sym:
@@ -811,8 +835,10 @@ def _expire():
     """Positions whose stop was reached are over, also when nobody writes it: a stale one once gave a new HYPE long to
     the wrong trader (24 Dec, July's was still on the list). Failing here never holds a post up."""
     try:
-        gone = []
+        gone, held = [], autotrade._load()["held"]
         for s in _load()["signals"]:
+            if held.get("%s|%s" % (s["symbol"], s["side"]), {}).get("trader") == s["trader"]:
+                continue                                      # BingX says when it is over: his close must still find it
             if not (s["open"] and s.get("stop") and s["t"] < time.time() - 3600):
                 continue
             rows = bingx._get("/openApi/swap/v3/quote/klines", {"symbol": s["symbol"], "interval": "1h", "limit": 1000,
@@ -831,11 +857,36 @@ def _expire():
         log("copytrade", "stops not checked:", repr(e)[:120])
 
 
-def auto(parts, text, sender, notify, late=False, talk=True):
+def _keep_held():
+    """A copy he holds is always on the list of open trades, or a "kapattım" about it would find nothing: the list keeps
+    only the newest KEEP trades, and a trade whose stop the price touched is taken off it."""
+    a = autotrade._load()
+    if a["mode"] == "off":
+        return
+    with storage.lock(STATE):
+        st, changed = _load(), False
+        for key, h in a["held"].items():
+            sym, side = key.split("|")
+            same = [s for s in st["signals"] if (s["symbol"], s["side"], s["trader"]) == (sym, side, h.get("trader"))]
+            if key in a["closing"] or h.get("trader") not in TRADERS or any(s["open"] for s in same):
+                continue
+            if same:
+                same[-1]["open"] = True
+            else:
+                st["signals"].append({"trader": h["trader"], "symbol": sym, "side": side, "open": True, "entry": None,
+                                      "size": None, "t": time.time() - OFFER, "stop": h.get("stop")})
+            changed = True
+        if changed:
+            _save(st)
+
+
+def auto(parts, text, sender, notify, late=0, talk=True):
     """A post telegram_watch found. Raises when reading or prices fail, so the watcher tries the post again.
-    late: written while the server was down. What they closed meanwhile must still be closed; nothing is opened."""
+    late: how many seconds ago it was written, when that was too long ago (the server was down). What they closed
+    meanwhile must still be closed; a trade they opened is told but not entered (he can: "trade gir")."""
     _expire()
-    if late and not any(s["open"] for s in _load()["signals"]):
+    _keep_held()
+    if late > LATE and not any(s["open"] for s in _load()["signals"]):
         return 0
     known = _known([(s["trader"], _short(s["symbol"]), s["side"], s.get("entry")) for s in _load()["signals"]
                     if s["open"] and s["trader"] in TRADERS])
@@ -847,15 +898,20 @@ def auto(parts, text, sender, notify, late=False, talk=True):
     for it in items:
         if it["trader"] not in TRADERS:
             log("copytrade", "someone else's trade ignored:", it["name"], sender[:60])
-    items = [it for it in items if it["trader"] in TRADERS and (not late or it["closed"] or it.get("part"))]
+    items = [it for it in items if it["trader"] in TRADERS and (late <= LATE or it["closed"] or it.get("part"))]
     if not items:
         return 0
     _confirm_cuts(items, parts, text)
     _confirm_sides(items, parts, text)              # the only-reported ones too: he may let me in with "trade gir"
     actions = []
-    msgs = _handle(items, _prices(), _equity(), auto_post=True, actions=actions, post=(sender + "|" + text)[:300])
+    account = _account()
+    msgs = _handle(items, _prices(), _equity(), auto_post=True, actions=actions, post=(sender + "|" + text)[:300], late=late,
+                   account=None if account is None else _open_keys(account))
     for m in msgs:
-        notify(m)
+        try:
+            notify(m)
+        except Exception as e:                      # a message that fails must never cost an order or a close
+            log("copytrade", "not told:", repr(e)[:120])
     autotrade.submit(actions, notify)
     if talk and autotrade.note():
         _talk([(it, sym, price) for it in items for sym, price in [it.get("fresh") or (None, None)] if price], notify)
@@ -1133,7 +1189,8 @@ def _cmd_help(text, m):
             "• trade deneme: hesaplar, BingX'e test emri yollarım, gerçek emir yok\n"
             "• trade gir ARC: sadece haber verdiğim bir işleme (son 24 saat) senin onayınla girerim\n"
             "• trade kontrol: küçük bir gerçek işlem açıp hemen kapatırım, zincir çalışıyor mu görürsün\n"
-            "• trade canlı: gerçek emir · trade dur: durdur · trade kapat: açtıklarımı kapat")
+            "• trade canlı: gerçek emir · trade dur: durdur\n"
+            "• trade kapat: açtıklarımın hepsini kapat · trade kapat ARC: sadece onu")
 
 
 def _size_rule(st):
@@ -1295,10 +1352,12 @@ def _how(st):
         "- A trade you only reported: you enter it when he writes 'trade gir COIN' (within 24 hours, same size and checks). Then you "
         "follow that trader's closes for it; an addition needs his word again.",
         "- With each new trade you send a card (profit or loss at the target and the stop, ROI on the margin) and a short comment.",
-        "- Positions he opened by hand are his: you never close or change them.",
+        "- Positions he opened by hand are his: you never close or change them; when the trader closes that coin you tell him to.",
+        "- A close that fails (BingX down, market shut) is tried again by itself until it is done.",
         "- Every step is sent to him on WhatsApp and to the laptop screen; recent_alerts shows those messages.",
         "- He controls it by writing: trade durum, trade kontrol (opens and closes one small real trade as a test), trade dur "
-        "(no new trades, open ones stay), trade kapat (closes what you opened), trade canlı, trade deneme."])
+        "(no new trades, open ones stay), trade kapat (closes all you opened), trade kapat COIN (only that one), "
+        "trade canlı, trade deneme."])
 
 
 def copy_trades() -> str:
@@ -1319,7 +1378,8 @@ RULE = ("COPY TRADES: you read the traders' (" + ", ".join(TRADERS) + ") Telegra
         "BingX call bingx_trade_status; when he just says positions or trades and it is unclear, call both copy_trades and "
         "bingx_trade_status and keep yours and his own apart. Never say you cannot read Telegram. In this chat you cannot "
         "place, change or close orders, only that code can; he controls it with commands such as 'trade durum', 'trade dur', "
-        "'trade kapat'. To enter a trade you only reported he writes 'trade gir COIN'; a yes in other words opens nothing, so "
+        "'trade kapat' or 'trade kapat COIN'. To enter a trade you only reported he writes 'trade gir COIN'; "
+        "a yes in other words opens nothing, so "
         "tell him that command. You cannot change how you work, your settings or whom you copy from a chat answer: never say "
         "you updated, changed or will from now on do it differently. No open copies does not mean the copying is off. "
         "Give the numbers as they are, without adding risk warnings or advice he did not ask for.")

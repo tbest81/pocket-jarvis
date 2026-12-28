@@ -33,6 +33,12 @@ class Ex:
         self.orders, self.pos, self.calls = {}, {}, []
         self.prices = {"INJ-USDT": 20.0, "INIT-USDT": 0.2418, "ETH-USDT": 3000.0}
 
+    def stops(self, sym):
+        return [o for o in self.orders.values() if o["symbol"] == sym and o["type"] == "STOP_MARKET" and o["status"] == "NEW"]
+
+    def asked_open(self):
+        return [s for s in copytrade._load()["signals"] if s["open"]]
+
     def positions(self):
         out = []
         for (sym, side), amt in self.pos.items():
@@ -967,6 +973,11 @@ def test_a_repost_of_the_copied_traders_trade_is_not_a_new_one(word):
     assert "Alfa ile aynı işlem, yeni değil" in word.said[-1] and len(copytrade._load()["signals"]) == 1
     storage.save(copytrade.STATE, {"signals": [first, dict(first, trader="Beta")]})             # stored before the fix
     status = word.tell("trade durum")
+    word.reads.update(status="closed")
+    copytrade.auto([], "DOGE kapattım", "trader_Alfa", word.said.append)
+    assert not any(s["open"] for s in copytrade._load()["signals"])                             # both ended, not only the first one's
+    storage.save(copytrade.STATE, {"signals": [first, dict(first, trader="Beta")]})
+    word.reads.update(status="open")
     assert "Alfa DOGE" in status and "Beta DOGE" not in status and word.tell("trade gir DOGE").startswith("*👍 Alfa")
     storage.save(copytrade.STATE, {"signals": [first]})
     word.post(entry="0.101")
@@ -1119,3 +1130,256 @@ def test_the_status_knows_that_he_entered_by_hand(word):
     word.pos[("DOGE-USDT", "long")] = 100
     status = word.tell("trade durum")
     assert "*sen elle girdin*" in status and "ben girmedim" not in status and "✋ DOGE LONG" in status
+
+
+# ---------------------------------------------------------------- 28 Dec, the look at everything: a close is never lost
+def _rounds(said, n=1):
+    for _ in range(n):
+        for job in (at._recover, at._reclose, at._sync):
+            job(said.append)
+
+
+@pytest.fixture
+def inside(word):
+    """He let Jarvis into the second trader's DOGE long."""
+    at._missing.clear()
+    at._bare.clear()
+    word.post()
+    word.tell("trade gir DOGE")
+    assert at.held() == {"DOGE-USDT|long"}
+    word.said.clear()
+    return word
+
+
+def _fails(monkeypatch, wrong, times):
+    """BingX answers `wrong` calls with a network error, `times` times."""
+    real, left = at._call, [times]
+
+    def call(method, path, params=None):
+        if left[0] and wrong(method, path, params or {}):
+            left[0] -= 1
+            raise urllib.error.URLError("down")
+        return real(method, path, params)
+    monkeypatch.setattr(at, "_call", call)
+
+
+def test_a_close_that_bingx_did_not_take_is_done_later(inside, monkeypatch):
+    """Until 28 Dec one failed look (network, BingX busy) left the copy open for good."""
+    _fails(monkeypatch, lambda m, p, q: p.endswith("positionSide/dual"), 2)
+    inside.post("DOGE kapattım", status="closed")
+    assert inside.pos[("DOGE-USDT", "long")] and "tekrar deniyorum" in inside.said[-1] and at._load()["closing"]
+    _rounds(inside.said)
+    assert inside.pos[("DOGE-USDT", "long")] and len(inside.said) == 2                       # he is told once, not every round
+    _rounds(inside.said)
+    assert not inside.pos[("DOGE-USDT", "long")] and "Beta kapattı, ben de çıktım" in inside.said[-1]
+    assert not at.held() and not at._load()["closing"]
+
+
+def test_a_restart_does_not_lose_a_close(inside, monkeypatch):
+    monkeypatch.setattr(at, "_spawn", lambda *a: None)                                       # the job never got to run
+    inside.post("DOGE kapattım", status="closed")
+    assert inside.pos[("DOGE-USDT", "long")] and not inside.asked_open()
+    _rounds(inside.said)
+    assert not inside.pos[("DOGE-USDT", "long")] and not at.held()
+
+
+def test_a_market_that_is_shut_is_waited_for(inside, monkeypatch):
+    now = [at.time.time()]
+    monkeypatch.setattr(at.time, "time", lambda: now[0])
+    real = at._place
+    monkeypatch.setattr(at, "_place", lambda o: (None, "market closed") if o["side"] == "SELL" and o["type"] == "MARKET" else real(o))
+    inside.post("DOGE kapattım", status="closed")
+    for _ in range(2 * 60 * 10):                                                              # ten hours
+        now[0] += 30
+        _rounds(inside.said)
+    assert 2 <= sum("kapatılamadı" in x for x in inside.said) <= 6 and at.held()
+    monkeypatch.setattr(at, "_place", real)
+    now[0] += 400
+    _rounds(inside.said)
+    assert not at.held() and "kapatıldı" in inside.said[-1]
+
+
+def test_an_empty_answer_never_costs_the_stop(inside, monkeypatch):
+    """BingX now and then lists no positions for a moment; the stop was cancelled and the open copy forgotten."""
+    real = bingx._positions
+    monkeypatch.setattr(bingx, "_positions", lambda: [])
+    inside.post("DOGE kapattım", status="closed")
+    _rounds(inside.said, 3)
+    assert at.held() and inside.stops("DOGE-USDT") and not any("zaten kapalı" in x or "kapatılamadı" in x for x in inside.said)
+    monkeypatch.setattr(bingx, "_positions", real)
+    _rounds(inside.said)
+    assert not inside.pos[("DOGE-USDT", "long")] and not at.held() and not inside.stops("DOGE-USDT")
+
+
+def test_a_copy_closed_on_bingx_is_forgotten_and_his_own_next_one_is_his(inside):
+    inside.pos[("DOGE-USDT", "long")] = 0                                                    # its stop or target was hit
+    for o in inside.orders.values():
+        o["status"] = "CANCELLED" if o["status"] == "NEW" else o["status"]
+    _rounds(inside.said, at.GONE - 1)
+    assert at.held()
+    _rounds(inside.said)
+    assert not at.held() and not inside.said
+    inside.pos[("DOGE-USDT", "long")] = 77                                                   # now one of his own
+    inside.post("DOGE kapattım", status="closed")
+    assert inside.pos[("DOGE-USDT", "long")] == 77
+    assert "Beta DOGE LONG işlemini kapattı" in inside.said[-1] and "sende elle açık" in inside.said[-1]
+
+
+def test_a_stop_that_vanished_is_reported_once(inside):
+    _rounds(inside.said, 2)
+    for o in inside.orders.values():
+        o["status"] = "CANCELLED" if o["status"] == "NEW" else o["status"]
+    _rounds(inside.said, 8)
+    assert len(inside.said) == 1 and "stopu görünmüyor" in inside.said[0] and at.held()
+
+
+def test_his_own_orders_and_the_other_direction_keep_their_stops(inside):
+    """allOpenOrders cancelled everything in the coin."""
+    inside.hedge = True
+    for o in inside.orders.values():
+        o["positionSide"] = "LONG"
+    mine = inside._new({"symbol": "DOGE-USDT", "type": "STOP_MARKET", "stopPrice": 0.12, "quantity": 5, "positionSide": "SHORT"})
+    entry = inside._new({"symbol": "DOGE-USDT", "type": "LIMIT", "price": 0.05, "quantity": 5, "positionSide": "LONG"})
+    inside.post("DOGE kapattım", status="closed")
+    assert not at.held() and mine["status"] == "NEW" and entry["status"] == "NEW" and len(inside.stops("DOGE-USDT")) == 1
+
+
+def test_a_close_finds_a_copy_whose_trade_left_the_list(inside, monkeypatch):
+    """The price touched the trader's stop but not BingX's mark price: his later "kapattım" found nothing."""
+    st = copytrade._load()
+    st["signals"][0]["open"] = False
+    copytrade._save(st)
+    inside.post("DOGE kapattım", status="closed")
+    assert not inside.pos[("DOGE-USDT", "long")] and not at.held()
+
+
+def test_a_copy_older_than_the_list_is_still_closed(inside):
+    storage.save(copytrade.STATE, {"signals": []})
+    inside.post("DOGE kapattım", status="closed")
+    assert not inside.pos[("DOGE-USDT", "long")] and not copytrade._load()["signals"][0]["open"]
+
+
+def test_the_price_touching_the_stop_does_not_end_a_copy_he_holds(word, monkeypatch):
+    monkeypatch.undo()
+    storage.save(at.STATE, {"mode": "live", "held": {"DOGE-USDT|long": {"trader": "Beta", "entries": 1, "notional": 25}}})
+    old = {"open": True, "entry": 0.1, "t": at.time.time() - 7200, "stop": 0.08, "side": "long", "trader": "Beta"}
+    storage.save(copytrade.STATE, {"signals": [dict(old, symbol="DOGE-USDT"), dict(old, symbol="INJ-USDT")]})
+    monkeypatch.setattr(bingx, "_get", lambda *a, **k: [{"low": 0.07, "high": 0.1, "time": at.time.time() * 1000}])
+    copytrade._expire()
+    assert [s["open"] for s in copytrade._load()["signals"]] == [True, False]
+    storage.save(at.STATE, {})
+
+
+def test_he_is_told_to_close_what_he_opened_by_hand(word):
+    """28 Dec: he holds the first trader's short by hand and waits for his close; the message said nothing about it."""
+    storage.save(copytrade.STATE, {"signals": [{"trader": "Alfa", "symbol": "DOGE-USDT", "side": "long", "open": True, "entry": 0.1,
+                                                "size": None, "t": at.time.time(), "stop": None}]})
+    word.pos[("DOGE-USDT", "long")] = 50
+    word.reads.update(status="open", closed_pct=50)
+    copytrade.auto([], "DOGE yarısını kapattım", "trader_Alfa", word.said.append)
+    assert "yarısı" not in word.said[-1] and "%50" in word.said[-1] and "sende elle açık" in word.said[-1]
+    word.reads.update(status="closed", closed_pct=None)
+    copytrade.auto([], "DOGE kapattım", "trader_Alfa", word.said.append)
+    assert "Alfa DOGE LONG işlemini kapattı" in word.said[-1] and "🚨" in word.said[-1] and "sen kapat" in word.said[-1]
+    assert word.pos[("DOGE-USDT", "long")] == 50 and not word.entries()
+
+
+def test_with_the_automatic_part_off_he_is_told_the_copy_stays(inside):
+    inside.tell("trade dur")
+    inside.post("DOGE kapattım", status="closed")
+    assert inside.pos[("DOGE-USDT", "long")] and "trade kapat DOGE" in inside.said[-1]
+    assert "Kapatıyorum: DOGE LONG" == inside.tell("trade kapat DOGE") and not inside.pos[("DOGE-USDT", "long")]
+
+
+def test_one_copy_can_be_closed_alone(inside):
+    storage.save(copytrade.STATE, {"signals": []})
+    inside.post(symbol="INJ", side="short", entry="20", stop="22", target=None)
+    inside.tell("trade gir INJ")
+    assert len(at.held()) == 2
+    assert "ETH'de benim açtığım pozisyon yok" in inside.tell("trade kapat ETH") and len(at.held()) == 2
+    for said in ("inj'yi kapat", "INJ short kapat", "injyi kapatabilirsin", "close the inj trade"):
+        assert inside.tell(said).endswith("👉 *trade kapat INJ*") and len(at.held()) == 2
+    for said in ("spotify kapat", "inj'yi kapatma", "injective kapandı mı"):
+        assert inside.tell(said) == "Fine, sir."
+    assert inside.tell("trade kapat inj") == "Kapatıyorum: INJ SHORT"
+    assert at.held() == {"DOGE-USDT|long"} and not inside.pos[("INJ-USDT", "short")] and inside.pos[("DOGE-USDT", "long")]
+    assert inside.tell("işlem kapat") == "Kapatıyorum: DOGE LONG" and not at.held()
+    assert "dokunmam" in inside.tell("trade kapat")
+
+
+def test_a_filled_order_whose_position_shows_late_is_not_lost(word, monkeypatch):
+    real, looks = bingx._positions, []
+    monkeypatch.setattr(at, "_position", lambda sym, side, hedge: (0.0, 0.0))
+    word.post()
+    word.tell("trade gir DOGE")
+    assert not at.held() and at._load()["pending"] and "tekrar bakacağım" in word.said[-1]
+    monkeypatch.setattr(at, "_position", lambda sym, side, hedge: looks.append(1) or (word.pos[(sym, side)], word.prices[sym]))
+    _rounds(word.said)
+    assert at.held() == {"DOGE-USDT|long"} and not at._load()["pending"] and "açıldı" in word.said[-1] and real
+
+
+def test_reading_is_tried_again_and_orders_are_not(monkeypatch):
+    tried = []
+
+    def once(method, path, params):
+        tried.append(method)
+        raise urllib.error.URLError("down")
+    monkeypatch.setattr(at, "_call_once", once)
+    monkeypatch.setattr(at.time, "sleep", lambda s: None)
+    for method, n in (("GET", 3), ("POST", 1), ("DELETE", 1)):
+        tried.clear()
+        with pytest.raises(urllib.error.URLError):
+            at._call(method, "/x")
+        assert len(tried) == n
+
+
+def test_a_target_on_the_wrong_side_does_not_stop_the_order(word):
+    word.post(target="0.09")                                                                 # a long above its target
+    word.tell("trade gir DOGE")
+    assert len(word.entries()) == 1 and "takeProfit" not in word.entries()[0]
+
+
+def test_a_message_that_fails_does_not_cost_the_order(word):
+    def broken(text):
+        raise OSError("bridge")
+    copytrade.auto([], "DOGE long", "trader_Alfa", broken)
+    assert len(word.entries()) == 1
+
+
+def test_an_order_that_closed_nothing_is_not_called_closed(inside, monkeypatch):
+    real = at._place
+    monkeypatch.setattr(at, "_place", lambda o: ("77", None))                                # accepted, but the position stays
+    inside.post("DOGE kapattım", status="closed")
+    assert at.held() and at._load()["closing"] and "hâlâ açık görünüyor" in inside.said[-1] and inside.stops("DOGE-USDT")
+    monkeypatch.setattr(at, "_place", real)
+    _rounds(inside.said)
+    assert not at.held() and not inside.pos[("DOGE-USDT", "long")]
+
+
+def test_a_trade_being_closed_is_not_put_back_on_the_list(inside, monkeypatch):
+    monkeypatch.setattr(at, "_spawn", lambda *a: None)
+    inside.post("DOGE kapattım", status="closed")
+    copytrade._keep_held()
+    assert not inside.asked_open()
+
+
+def test_the_watcher_does_all_three_jobs_even_when_one_breaks(monkeypatch):
+    done = []
+
+    class Stop(BaseException):
+        pass
+
+    def job(name, error=None):
+        def run(notify):
+            done.append(name)
+            if error:
+                raise error
+        run.__name__ = name
+        return run
+    monkeypatch.setattr(at, "_recover", job("recover", OSError("x")))
+    monkeypatch.setattr(at, "_reclose", job("reclose", ValueError("x")))
+    monkeypatch.setattr(at, "_sync", job("sync"))
+    monkeypatch.setattr(at.time, "sleep", lambda s: (_ for _ in ()).throw(Stop()))
+    with pytest.raises(Stop):
+        at._watch(print)
+    assert done == ["recover", "reclose", "sync"]

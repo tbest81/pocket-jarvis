@@ -255,7 +255,11 @@ async function start() {
 // connected: send what was queued while offline
 async function onOpen() {
   connected = true
-  while (outbox.length) { try { await sendToOwner(outbox.shift()) } catch { } }
+  // a message leaves the queue only once it was sent; when the connection drops meanwhile the rest waits for the next one
+  while (connected && outbox.length) {
+    try { await sock.sendMessage(await ownerJid(), { text: outbox[0] }) } catch (e) { log('queued message not sent:', e?.message); break }
+    outbox.shift()
+  }
 }
 
 // only the owner's private messages reach Jarvis; groups, status, channels and strangers are ignored

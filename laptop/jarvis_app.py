@@ -91,7 +91,7 @@ def voice_loop():
     except Exception as e:
         log("startup error", e)
         STATE["ui"] = "paused"
-        return
+        return threading.Timer(15, voice_loop).start()        # no microphone yet? before 28 Dec he stayed deaf
     STATE["ui"] = "idle"
     log("ready (cloud voice, wake word: hey jarvis)")
     errors = 0

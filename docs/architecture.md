@@ -30,7 +30,7 @@ A skill is a plain module that may define:
 | `CLAIMS` | sentences that count as "I did X" only if one of these tools ran |
 | `LIVE` | questions that must be answered with a tool (prices, my alerts ...) |
 | `ROUTES` / `STATUS` | extra HTTP endpoints / fields of `GET /status` |
-| `start(ctx)` | starts a background job; `ctx.notify(text)` sends him a WhatsApp message |
+| `start(ctx)` | starts a background job; `ctx.notify(text)` sends him a WhatsApp message (False = not taken), `ctx.sure(text)` keeps trying for 6 h (used for money) |
 
 Mail sending is a command, not a tool: `draft_mail` only stores a draft; "send"/"gönder" from him sends it.
 
@@ -38,7 +38,7 @@ Skills: reminders, school, weather, market, bingx, news, web, mail, pc, voice, d
 telegram_watch, usage, health, briefing.
 
 Orders: the model has no order tool. `autotrade` places the copied trades only when he switched it on with a
-command (`trade deneme` = BingX test endpoint, `trade canlı` = real orders, `trade dur`, `trade kapat`), with its
+command (`trade deneme` = BingX test endpoint, `trade canlı` = real orders, `trade dur`, `trade kapat`, `trade kapat COIN`), with its
 own trading key (`secrets/bingx_trade.json`). copytrade computes the plan (contract, side, leverage, stop, target)
 and the weight. By default (`trade liq 10`) every trade gets 1/(10-1) of the balance, so that alone it is liquidated only
 at 10x the price, with room for one addition; their account need not be known. With `trade birebir`: their position (profit / percentage x leverage on the card) as a share of their account (`trade kasa`),
@@ -70,8 +70,16 @@ never opens twice), falls back to a market order only while the price is within 
 position back: an oversized fill is cut, a missing stop is placed again or the position is closed. A partial close by
 them closes the same share of his (rounded down; 95% or more closes it all), a full close closes it.
 An entry whose job died on the way (restart, lost connection) is kept as `pending` and finished within 30 s of the next
-start: cancelled if it still waits, given its stop check and followed if it was filled. Posts written while the server
-was down more than 20 minutes open nothing, but what they closed is still closed.
+start: cancelled if it still waits, given its stop check and followed if it was filled. A close is written down as
+`closing` before it is tried, checked on BingX afterwards, and tried again every 30 s (later every 5 min) until the position is
+gone, so an outage, a shut market or a restart cannot leave a copy open. An empty position list from BingX is not believed
+while the copy's stop is still there. Every 30 s the copies are compared with BingX: one that its stop, its target or he
+himself closed is forgotten (his next own position in that coin is his), one without a stop is reported. Closing cancels only the
+stop and target of that side, never his own orders. A copy he holds stays on the traders' open list, so their close always
+finds it; for a coin he opened by hand he is told to close it himself.
+A post that cannot be read because Gemini or BingX is down is tried again for 20 minutes. Posts written while the server
+was down more than 20 minutes open nothing: what they closed is still closed, and a new trade (up to 12 h old) is told,
+so he can still enter it with `trade gir`. The health check reports a Telegram reader that has been silent for 10 minutes.
 
 `server/trader_history.py` (run by hand: `fetch`, `read`, `report`) measures the traders from their old posts with the
 same reading and matching code as the live copier and simulates copying them; files in `jarvis-data/history`. Every entry (`legs`) is measured from the price of its own post,

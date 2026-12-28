@@ -145,7 +145,7 @@ def _check(ctx):
     st["warned"] = warned
     storage.save(STATE, st)
     for t in msgs:
-        ctx.notify("Heads-up, sir: " + t)
+        getattr(ctx, "sure", ctx.notify)("Heads-up, sir: " + t)
 
 
 def _loop(ctx):

@@ -176,5 +176,18 @@ check('push /say while disconnected: 503', r.code === 503, r.code + ' ' + r.body
 await B.onOpen()
 check('reconnect: queued message is delivered', sent.at(-1)?.text === 'queued while offline' && B.outbox.length === 0, show(sent.slice(-1)))
 
+// a connection that drops while the queue is being sent keeps the rest for the next one, in order
+B.disconnect()
+await push('/send', { text: 'one' })
+await push('/send', { text: 'two' })
+await push('/send', { text: 'three' })
+let calls = 0
+B.setSock({ ...fakeSock, async sendMessage(jid, c) { if (++calls === 2) { B.disconnect(); throw new Error('dropped') } sent.push({ jid, ...c }) } })
+await B.onOpen()
+check('connection lost during the queue: the rest waits', sent.at(-1)?.text === 'one' && B.outbox.join() === 'two,three', show(sent.slice(-2)))
+B.setSock(fakeSock)
+await B.onOpen()
+check('next connection: the rest arrives in order', show(sent.slice(-3)) === '["one","two","three"]' && !B.outbox.length, show(sent.slice(-3)))
+
 console.log(failed ? failed + ' bridge check(s) FAILED' : 'all bridge checks passed')
 process.exit(failed ? 1 : 0)

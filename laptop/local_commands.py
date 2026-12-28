@@ -445,8 +445,14 @@ def _turkish(s):
     return s
 
 
+# "işlemi aç" was read as "open işlemi" and opened a YouTube video: words about trades belong to the server
+TRADE_WORDS = re.compile(r"^\W*(?:trades?|[iİıI][sşSŞ]lem\w*)\b|\b(?:trades?|[iİıI][sşSŞ]lem|poz)\w*\W.*\b(?:a[cç]|gir|kapat)\w*\W*$", re.I)
+
+
 def handle(text):
     """Return a spoken reply if text is a local laptop command, otherwise None."""
+    if TRADE_WORDS.search(text):
+        return None
     s = _turkish(text.strip().strip(" .,!?"))
     s = FIXMAP.get(s.lower(), s)
     s = re.sub(r"\s*%", " percent", s)

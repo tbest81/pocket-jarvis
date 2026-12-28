@@ -19,7 +19,7 @@ from ..log import log
 EVERY = 300                    # seconds between checks
 REPEAT = 6 * 3600              # a problem that stays is mentioned again after this long
 DIGEST_AT = (21, 30)           # evening summary of tool errors (only if there were any)
-JOBS = ("market", "bingx", "reminders", "school", "mail", "usage", "briefing")
+JOBS = ("market", "bingx", "reminders", "school", "mail", "usage", "briefing", "telegram", "autotrade")
 _started = time.time()
 _expected_jobs = set()
 
@@ -74,6 +74,18 @@ def _check_bingx():
     return {}
 
 
+def _check_telegram():
+    """Copying depends on it: with a dead reader no new trade and no close of the traders would be seen."""
+    from . import telegram_watch
+    if not telegram_watch._login():
+        return {}
+    age = time.time() - max(telegram_watch._info["seen"], _started)
+    if age > 600:
+        return {"telegram": "I have not been able to read the traders' Telegram for %d min (%s), so I miss their new trades and closes" % (
+            age // 60, telegram_watch._info["state"])}
+    return {}
+
+
 def _check_model():
     fails = events.since(1800, "model")
     if len(fails) >= 3 and fails[-1][0] > events.last_ok("model"):
@@ -102,7 +114,7 @@ def _check_server():
     return out
 
 
-CHECKS = [_check_jobs, _check_prices, _check_bingx, _check_model, _check_bugs, _check_server]
+CHECKS = [_check_jobs, _check_prices, _check_bingx, _check_telegram, _check_model, _check_bugs, _check_server]
 
 
 def problems():

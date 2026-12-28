@@ -148,22 +148,39 @@ def test_first_run_starts_from_now_and_old_posts_are_skipped(seen):
     assert not seen.calls and last() == 2
     c.messages += [msg(3, "$BTC Short", age=3 * 3600), msg(4, "$ETH Short")]
     check(c, seen)
-    assert [t for _, t, _ in seen.calls] == ["$BTC Short", "$ETH Short"] and seen.late == [True, False] and last() == 4
+    assert [t for _, t, _ in seen.calls] == ["$BTC Short", "$ETH Short"] and last() == 4
+    assert 3 * 3600 <= seen.late[0] < 3 * 3600 + 60 and seen.late[1] is False
 
 
-def test_a_failed_post_is_tried_again_in_order_then_reported(seen):
+def test_a_failed_post_is_tried_again_in_order_then_reported(seen, monkeypatch):
+    clock = [time.time()]
+    monkeypatch.setattr(tw, "time", pytypes.SimpleNamespace(time=lambda: clock[0]))
     c = Client(msg(1, "$UNI Short"), msg(2, "$ZEC Short"))
     seen.error[0] = RuntimeError("BingX down")
     check(c, seen)
     assert last() == 0 and not seen.said
     seen.error[0] = None
     check(c, seen)
+    assert not seen.calls                                                # a short pause first
+    clock[0] += tw.POLL
+    check(c, seen)
     assert [t for _, t, _ in seen.calls] == ["$UNI Short", "$ZEC Short"]
     c.messages.append(msg(3, "$BTC Short"))
     seen.error[0] = llm.LLMUnavailable("busy")
-    for _ in range(tw.TRIES):
+    start = clock[0]
+    while last() < 3 and clock[0] < start + 7200:
         check(c, seen)
-    assert last() == 3 and len(seen.said) == 1 and "okuyamadım" in seen.said[0]
+        clock[0] += tw.POLL
+    # 28 Dec: five quick tries were over in half a minute, and a close of real money could be lost in a short outage
+    assert tw.KEEP_ON <= clock[0] - start <= tw.KEEP_ON + 90
+    assert len(seen.said) == 2 and "tekrar deniyorum" in seen.said[0] and "okuyamadım" in seen.said[1]
+    c.messages.append(msg(4, "$SOL Short"))
+    seen.error[0] = ValueError("not JSON")                               # the post itself is the problem: it must not block the rest
+    start = clock[0]
+    while last() < 4 and clock[0] < start + 7200:
+        check(c, seen)
+        clock[0] += tw.POLL
+    assert clock[0] - start < 120
 
 
 def test_without_a_login_it_does_nothing():

@@ -12,6 +12,7 @@ from .log import log
 PC_URL = "http://127.0.0.1:8768/notify"
 SENT = "notices.json"        # what Jarvis told him by itself: these are not part of the chat, so he remembers them here
 KEEP = 40
+KEEP_TRYING = 6 * 3600
 
 
 def to_pc(text):
@@ -59,12 +60,47 @@ TOOLS = [recent_alerts]
 
 
 def whatsapp(text):
+    """True when the WhatsApp bridge took it (it keeps what it cannot send yet), else False: the caller may try again."""
+    _note(text)
+    to_pc(text)
+    return _post(text)
+
+
+_unsent, _unsent_lock = [], threading.Lock()
+
+
+def sure(text):
+    """For messages about real money: what the bridge does not take now is sent again until it does (KEEP_TRYING at most)."""
+    if whatsapp(text):
+        return True
+    with _unsent_lock:
+        _unsent.append((time.time(), text))
+        if len(_unsent) == 1:
+            threading.Thread(target=_resend, daemon=True, name="resend").start()
+    return True
+
+
+def _resend():
+    while True:
+        time.sleep(20)
+        with _unsent_lock:
+            _unsent[:] = [x for x in _unsent if time.time() - x[0] < KEEP_TRYING]
+            if not _unsent:
+                return
+            t, text = _unsent[0]
+        late = time.time() - t
+        if _post(text if late < 300 else "(%d dk gecikti) %s" % (late // 60, text)):
+            with _unsent_lock:
+                _unsent.pop(0)
+                if not _unsent:
+                    return
+
+
+def _post(text):
     t = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text or "", flags=re.S)     # WhatsApp bold is *single*
     t = re.sub(r"(?m)^#{1,6}\s*(.+)$", r"*\1*", t)
     req = urllib.request.Request(config.WHATSAPP_PUSH + "/send", data=json.dumps({"text": t}).encode("utf-8"),
                                  headers={"Content-Type": "application/json"})
-    _note(text)
-    to_pc(text)
     try:
         urllib.request.urlopen(req, timeout=15).read()
         return True

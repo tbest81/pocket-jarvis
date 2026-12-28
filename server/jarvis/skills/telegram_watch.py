@@ -20,7 +20,9 @@ KEY_FILE = config.secret_path("telegram.json")
 POLL = 5
 SETTLE = 3                              # an album arrives as several messages: wait until it is complete
 FRESH = 20 * 60                         # after a longer outage an old post would get today's price: only its closes count
-TRIES = 5                               # a post that cannot be read (model busy, BingX down) is tried again
+TRIES = 5                               # a post that cannot be read (model busy, BingX down) is tried again at least so often
+KEEP_ON = 20 * 60                       # and at least this long, with growing pauses: it may be a close of real money
+STUCK = 15 * 60                         # reading one round of posts never takes this long
 MAX_IMAGE = 8 * 1024 * 1024
 WORTH = re.compile(r"\$[A-Za-z]{2,}|\b(?:short|long)\w*|\bkapat|\bkapan|\bkapad|\bkurtul|\bkar(?:la)? al|\bekle(?:di|me)|"
                    r"\bstop\b|\b(?:pozisyon|[iİıI][sş]lem)", re.I)
@@ -107,11 +109,15 @@ def _by_admin(m, admins):
 async def _handle(client, chat, post, notify):
     """Read one post. True when it is finished with, False to try it again later."""
     first = post[0]
+    key = (chat["id"], first.id)
+    if key in _tries and time.time() < _tries[key]["next"]:
+        return False
     text = _words(post)
     images = [m for m in post if _is_image(m)]
     if not images and not WORTH.search(text):
         return True
-    late = {"late": True} if time.time() - first.date.timestamp() > FRESH else {}
+    age = time.time() - first.date.timestamp()
+    late = {"late": int(age)} if age > FRESH else {}
     parts = []
     for m in images[:10]:
         data = await client.download_media(m, file=bytes)
@@ -127,14 +133,19 @@ async def _handle(client, chat, post, notify):
     try:
         n = await asyncio.to_thread(copytrade.auto, parts, text, sender, notify, **late)
         log("telegram", "post %d read, %d trades" % (first.id, n))
-        return True
-    except llm.LLMBadRequest:
+        _tries.pop(key, None)
         return True
     except Exception as e:
-        key = (chat["id"], first.id)
-        _tries[key] = _tries.get(key, 0) + 1
-        log("telegram", "post %d not read (try %d):" % (first.id, _tries[key]), repr(e)[:150])
-        if _tries[key] < TRIES:
+        now = time.time()
+        t = _tries.setdefault(key, {"n": 0, "since": now, "next": 0.0})
+        t["n"] += 1
+        t["next"] = now + min(60, POLL * 2 ** (t["n"] - 1))
+        log("telegram", "post %d not read (try %d):" % (first.id, t["n"]), repr(e)[:150])
+        outage = isinstance(e, (llm.LLMUnavailable, OSError, RuntimeError))      # not a post the readers cannot make sense of
+        if not isinstance(e, llm.LLMBadRequest) and (t["n"] < TRIES or outage and now - t["since"] < KEEP_ON):
+            if t["n"] == TRIES:
+                notify("⏳ Telegram'daki yeni bir gönderiyi henüz okuyamadım (yapay zeka ya da BingX cevap vermiyor). 20 dakika boyunca "
+                       "tekrar deniyorum; acele olabilir, istersen kendin bak: %s" % chat["title"])
             return False
         _tries.pop(key)
         notify("⚠️ Telegram'daki bir gönderiyi okuyamadım (%s). İşlemse ekran görüntüsünü 'trade' yazıp bana at."
@@ -206,7 +217,9 @@ async def _session(login, notify):
                     admins[chat["id"]] = None if channel else await _admins(client, entity)
                 admins_t = time.time()
             news.clear()
-            arriving = [await _check(client, chat, entity, admins[chat["id"]], notify) for chat, entity, _ in watched]
+            # a dead connection can wait forever: then a fresh one is made (orders are safe, a post read twice opens once)
+            arriving = [await asyncio.wait_for(_check(client, chat, entity, admins[chat["id"]], notify), STUCK)
+                        for chat, entity, _ in watched]
             blind = [c["title"] for c, _, _ in watched if admins[c["id"]] == set() and not c.get("topics")]
             _info.update(state="%d kaynak okunuyor" % len(watched) + (
                 " (yönetici listesi alınamadı: %s)" % ", ".join(blind) if blind else ""), seen=time.time())
@@ -229,7 +242,7 @@ def _loop(ctx):
             _info["state"] = "kurulu değil"
         if login:
             try:
-                asyncio.run(_session(login, ctx.notify))
+                asyncio.run(_session(login, getattr(ctx, "sure", ctx.notify)))
             except ImportError:
                 _info["state"] = "telethon paketi yüklü değil"
             except Exception as e:                            # network, flood limit ...: a fresh connection later

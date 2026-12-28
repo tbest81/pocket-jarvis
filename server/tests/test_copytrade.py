@@ -485,15 +485,18 @@ def test_a_close_read_with_the_wrong_direction_still_closes(bx, monkeypatch):
     assert acts[1] == ("close", "ZEC-USDT", "short", "Alfa") and "ZEC SHORT işlemini kapattı" in bx.said[-1]
 
 
-def test_after_an_outage_only_their_closes_count(bx, monkeypatch):
+def test_after_an_outage_closes_count_and_new_trades_are_only_told(bx, monkeypatch):
     acts = []
     monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
     bx.reads = [card("UNIUSDT", entry="4.25", new=True)]
-    assert ct.auto([], "x", "alfa_tg", bx.said.append, late=True) == 0 and not bx.asked      # nothing open: not even read
+    assert ct.auto([], "x", "alfa_tg", bx.said.append, late=ct.LATE + 1) == 0 and not bx.asked   # too old, nothing open: not even read
     auto(bx, card("ZECUSDT", entry="100", new=True))
     bx.reads = [card("UNIUSDT", entry="4.25", new=True), card("ZECUSDT", status="closed")]
-    ct.auto([], "x", "alfa_tg", bx.said.append, late=True)
-    assert [a[:2] for a in acts[1:]] == [("close", "ZEC-USDT")] and len(ct._load()["signals"]) == 1
+    ct.auto([], "x", "alfa_tg", bx.said.append, late=3 * 3600)
+    assert [a[:2] for a in acts[1:]] == [("close", "ZEC-USDT")] and len(ct._load()["signals"]) == 2
+    assert "UNI SHORT (3 saat önce atmış, o an okuyamadım)" in bx.said[-2]                        # 28 Dec: it was dropped without a word
+    ct.auto([], "x", "alfa_tg", bx.said.append, late=ct.LATE + 1)
+    assert len(bx.said) == 3
 
 
 def test_going_in_again_and_old_additions(bx, monkeypatch):

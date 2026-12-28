@@ -135,3 +135,73 @@ def test_every_prompt_says_whether_real_orders_are_on(monkeypatch):
         raise OSError("bad file")
     monkeypatch.setattr(autotrade, "mode", broken)
     assert brain.ask("tell me a joke", store=False) == "Fine, sir." and "RIGHT NOW:" not in systems[-1]
+
+
+def test_a_message_about_money_is_sent_until_whatsapp_takes_it(monkeypatch):
+    """28 Dec: with the bridge restarting, "ARC kapatıldı" was logged as failed and never seen."""
+    out, up, naps = [], [False], []
+    monkeypatch.setattr(notify, "to_pc", lambda t: None)
+    monkeypatch.setattr(notify, "_post", lambda t: up[0] and (out.append(t) or True))
+
+    def nap(s):
+        naps.append(s)
+        up[0] = len(naps) >= 3
+        assert len(naps) < 20
+    monkeypatch.setattr(notify.time, "sleep", nap)
+
+    class Later:
+        def __init__(self, target, **kw):
+            jobs.append(target)
+
+        def start(self):
+            pass
+    jobs = []
+    monkeypatch.setattr(notify.threading, "Thread", Later)
+    assert notify.whatsapp("reminder") is False and not jobs                      # its caller tries again itself
+    notify.sure("ARC kapatıldı")
+    notify.sure("DOGE açıldı")
+    assert len(jobs) == 1 and not out
+    jobs[0]()
+    assert out == ["ARC kapatıldı", "DOGE açıldı"] and not notify._unsent
+    assert len([x for x in storage.load(notify.SENT, []) if "ARC" in x[1]]) == 1
+    notify.sure("now")
+    assert out[-1] == "now" and len(jobs) == 1
+    notify._unsent.append((0.0, "six hours old"))
+    notify._resend()
+    assert "six hours old" not in out
+
+
+def test_a_command_that_fails_is_answered(monkeypatch):
+    """A command that met a BingX outage raised, and WhatsApp showed "I cannot reach my brain"."""
+    import re
+
+    def broken(text, m):
+        raise OSError("BingX down")
+    monkeypatch.setattr(registry, "COMMANDS", [(re.compile("^trade durum$"), broken)])
+    assert "çalışmadı (BingX down)" in brain.ask("trade durum", store=False)
+
+
+def test_main_gives_the_money_modules_the_sure_way(monkeypatch):
+    from jarvis.skills import autotrade, bingx, telegram_watch
+    ctx = type("Ctx", (), {"notify": lambda t: "plain", "sure": lambda t: "sure"})
+    got = []
+    monkeypatch.setattr(bingx, "_creds", lambda: ("k", "s"))
+    monkeypatch.setattr(telegram_watch, "_info", {"state": "", "seen": 0.0, "told": False})
+    monkeypatch.setattr(telegram_watch, "_login", lambda: {"session": "x", "chats": []})
+
+    class Stop(BaseException):
+        pass
+
+    def stop(n):
+        got.append(n)
+        raise Stop
+    monkeypatch.setattr(bingx, "_cycle", stop)
+    monkeypatch.setattr(telegram_watch, "_session", lambda login, n: stop(n))
+    for mod in (bingx, telegram_watch):
+        monkeypatch.setattr(mod.time, "sleep", lambda s: None)
+        with pytest.raises(Stop):
+            mod._loop(ctx)
+    monkeypatch.setattr(autotrade.threading, "Thread", lambda target, args, **k: type("T", (), {"start": lambda s: got.append(args[0])})())
+    monkeypatch.setattr(autotrade, "_notify_later", [None])
+    autotrade.start(ctx)
+    assert [n("x") for n in got] == ["sure"] * 3

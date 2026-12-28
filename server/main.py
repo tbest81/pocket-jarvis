@@ -8,7 +8,7 @@ from jarvis.log import log
 
 def main():
     registry.load()
-    ctx = types.SimpleNamespace(notify=notify.whatsapp)
+    ctx = types.SimpleNamespace(notify=notify.whatsapp, sure=notify.sure)
     for mod in registry.skills:
         start = getattr(mod, "start", None)
         if start:

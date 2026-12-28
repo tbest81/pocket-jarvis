@@ -308,3 +308,34 @@ def test_a_long_answer_is_not_cut_off_mid_thought():
     spoken = st.spoken_part(long_tr)
     assert spoken.endswith("Devamı ekranda, sir.") and len(spoken) < st.SPEAK_MAX + 40
     assert st.spoken_part("All good here. " * 60).endswith("The rest is on the screen, sir.")
+
+
+def test_a_microphone_that_is_not_ready_is_tried_again():
+    """Sound that was still waking up after a reboot left Jarvis deaf until he was restarted."""
+    import time
+    import numpy as np
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_start_again")
+    owm = types.ModuleType("openwakeword.model")
+    owm.Model = lambda **k: types.SimpleNamespace(reset=lambda: None, predict=lambda f: {"hey_jarvis": 0.0})
+    sys.modules["openwakeword"] = types.ModuleType("openwakeword")
+    sys.modules["openwakeword.model"] = owm
+    sys.modules["openwakeword.utils"] = types.SimpleNamespace(download_models=lambda names: None)
+    m.ensure_tunnel = lambda: None
+    real = __import__("threading")
+    m.threading = types.SimpleNamespace(Timer=lambda wait, fn: real.Timer(0.02, fn))
+    tries = []
+
+    def open_stream():
+        tries.append(1)
+        if len(tries) < 3:
+            raise RuntimeError("no input device")
+        m.audio_mod.stream = types.SimpleNamespace(read=lambda n: (np.full((n, 1), 0.01, dtype=np.float32), None))
+    m.open_stream = open_stream
+    m.STATE["listening"] = False
+    logged = []
+    m.log = lambda *a: logged.append(" ".join(map(str, a)))
+    m.voice_loop()
+    end = time.time() + 5
+    while time.time() < end and not any("ready (cloud voice" in x for x in logged):
+        time.sleep(0.02)
+    assert len(tries) == 3 and sum("startup error" in x for x in logged) == 2 and any("ready (cloud voice" in x for x in logged)

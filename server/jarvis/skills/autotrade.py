@@ -23,7 +23,10 @@ The safeguards, all here in code:
 - one clientOrderId per post: the same post read twice cannot open twice; a lost reply is never sent again blindly
 - the entry is a post-only limit order (maker fee); if it is not filled in WAIT seconds it is cancelled and, while the
   price is still within SLIPPAGE of their entry, a market order is sent
-- when they close part of a position, the same share of his is closed; when they close it, his is closed
+- when they close part of a position, the same share of his is closed; when they close it, his is closed; a close that does not
+  go through (BingX down, market shut, server restarted) is kept and tried again until the position is gone
+- every half minute the copies are compared with BingX: one that its stop, its target or he himself closed is forgotten, one
+  without a stop is reported
 - "trade dur" stops everything at once; "trade kapat" closes the positions Jarvis opened
 Messages to him are in Turkish."""
 import hashlib
@@ -53,6 +56,8 @@ SLACK = 1.02               # an order may be this much above the planned size (r
 WAIT = 120                 # seconds a post-only entry may wait to be filled
 POLL = 3
 GIVE_UP = 600              # seconds an interrupted entry is looked after before he is asked to look himself
+GONE = 4                   # rounds (half a minute each) a copy must be missing on BingX before it counts as closed
+DOUBT = 10                 # tries to close a position BingX does not show while its stop is still there
 _locks = {}
 _seq = itertools.count(1)
 _guard = threading.Lock()
@@ -67,6 +72,10 @@ class BingXError(RuntimeError):
     def no_order(self):
         """"There is no such order", and not "busy" or "try again"."""
         return self.code in ("80016", "109404") or "not exist" in str(self).lower() or "not found" in str(self).lower()
+
+
+class Unsure(RuntimeError):
+    """BingX's answers do not fit together: look again, he need not know."""
 
 
 # ---------------------------------------------------------------- the trading key and signed calls
@@ -89,6 +98,19 @@ def _signed(params, secret):
 
 
 def _call(method, path, params=None):
+    """One signed call. Reading is tried again after a network error; an order never is (see _place)."""
+    for wait in (1, 2) if method == "GET" else ():
+        try:
+            return _call_once(method, path, params)
+        except BingXError:
+            raise
+        except Exception as e:
+            log("autotrade", "reading again:", path.rsplit("/", 1)[-1], repr(e)[:80])
+            time.sleep(wait)
+    return _call_once(method, path, params)
+
+
+def _call_once(method, path, params):
     key, secret = _creds()
     if not key:
         raise BingXError("nokey", "no trading key")
@@ -116,6 +138,7 @@ def _load():
     st.setdefault("held", {})              # "SYM|side" -> {"entries", "notional", "trader", "stop", "risk" (USDT at the stop)}
     st.setdefault("done", [])              # clientOrderIds already used
     st.setdefault("pending", {})           # entries sent but not finished: _recover() completes them after a crash
+    st.setdefault("closing", {})           # "SYM|side" -> {"why", "t", "n" (failed tries), "next", "told"}: _reclose() finishes them
     return st
 
 
@@ -166,9 +189,20 @@ def _hedge():
     return str((d or {}).get("dualSidePosition", "false")).lower() == "true"
 
 
+def _all_positions():
+    """His positions on BingX. An empty answer is not believed at once: it comes for a moment now and then."""
+    ps = bingx._positions()
+    for wait in (1, 2):
+        if ps:
+            break
+        time.sleep(wait)
+        ps = bingx._positions()
+    return ps
+
+
 def _position(sym, side, hedge):
     """(amount in coins, mark price) of his position in this coin and direction; (0, 0) when there is none."""
-    for p in bingx._positions():
+    for p in _all_positions():
         if p.get("symbol") != sym:
             continue
         amt = bingx._num(p.get("positionAmt"))
@@ -192,17 +226,23 @@ def _upnl(sym, side, hedge):
     return None
 
 
-def _protected(sym, side, hedge, amount):
-    """True when stop orders on BingX cover the whole position."""
+def _guards(sym, side, hedge):
+    """The stop and target orders that belong to his position in this direction (never an entry order of his own)."""
     orders = _call("GET", "/openApi/swap/v2/trade/openOrders", {"symbol": sym}) or {}
     orders = orders.get("orders", []) if isinstance(orders, dict) else orders
+    return [o for o in orders if re.search("STOP|TAKE_PROFIT", str(o.get("type", "")).upper()) and not (
+        hedge and str(o.get("positionSide", "")).upper() not in (side.upper(), ""))]
+
+
+def _is_stop(o):
+    typ = str(o.get("type", "")).upper()
+    return "STOP" in typ and "TAKE_PROFIT" not in typ and "TRAILING" not in typ
+
+
+def _protected(sym, side, hedge, amount):
+    """True when stop orders on BingX cover the whole position."""
     covered = 0.0
-    for o in orders:
-        typ = str(o.get("type", "")).upper()
-        if "STOP" not in typ or "TAKE_PROFIT" in typ or "TRAILING" in typ:
-            continue
-        if hedge and str(o.get("positionSide", "")).upper() not in (side.upper(), ""):
-            continue
+    for o in filter(_is_stop, _guards(sym, side, hedge)):
         if str(o.get("closePosition", "")).lower() == "true":
             return True
         covered += bingx._num(o.get("origQty"))
@@ -521,8 +561,13 @@ def _enter(p, sym, side, hedge, rule, qty, cid, order, notify, name, held):
 def _after_fill(p, sym, side, hedge, rule, qty, notify, name, held):
     """Reads the position back: too big -> the excess is closed; no stop -> one is placed, or the position is closed."""
     key = "%s|%s" % (sym, side)
-    time.sleep(1.5)
-    amount, mark = _position(sym, side, hedge)
+    for _ in range(5):
+        time.sleep(1.5)
+        amount, mark = _position(sym, side, hedge)
+        if amount:
+            break
+    else:                                         # stays in "pending": _recover() looks again, so it is never lost from sight
+        raise RuntimeError("emir doldu ama pozisyonu henüz göremiyorum, birazdan tekrar bakacağım")
     allowed = (held["notional"] if held else 0) + qty * (mark or p["price"]) * SLACK
     if mark and amount * mark > allowed * 1.03:
         extra = _qty(amount * mark - allowed, mark, rule)
@@ -530,9 +575,6 @@ def _after_fill(p, sym, side, hedge, rule, qty, notify, name, held):
             _place(_closing(sym, side, hedge, extra))
             notify("⚠️ %s beklenenden büyük açıldı, fazlası (%s adet) kapatıldı." % (name, _fmt(extra, 12)))
             amount, mark = _position(sym, side, hedge)
-    if not amount:
-        notify("🤖 %s: emir doldu görünüyor ama pozisyonu göremedim, BingX'e bir bak." % name)
-        return
     if not _protected(sym, side, hedge, amount):
         stop_order = _closing(sym, side, hedge, _fmt(amount, 12), "STOP_MARKET", p["stop"], rule)
         _place(stop_order)
@@ -593,41 +635,148 @@ def _recover(notify):
             lock.release()
 
 
+_missing, _bare = {}, {}                          # "SYM|side" -> rounds in a row without the position / without its stop
+
+
+def _sync(notify):
+    """Compares the copies with BingX. One that is gone (stop, target, or he closed it himself; the BingX watcher tells him)
+    is forgotten: otherwise a position he opens by hand in that coin later would pass for a copy and be closed with it."""
+    held = _load()["held"]
+    for d in (_missing, _bare):
+        for key in set(d) - set(held):
+            d.pop(key)
+    if not held or mode() == "dry":
+        return
+    hedge = _hedge()
+    for key in held:
+        sym, side = key.split("|")
+        lock = _lock(sym)
+        if not lock.acquire(blocking=False):
+            continue
+        try:
+            amount, _ = _position(sym, side, hedge)
+            if amount:
+                _missing.pop(key, None)
+                _bare[key] = 0 if _protected(sym, side, hedge, amount) else _bare.get(key, 0) + 1
+                if _bare[key] == 3:
+                    notify("🚨 *%s*: BingX'te bunun stopu görünmüyor. Sen kaldırdıysan sorun yok, kaldırmadıysan BingX'ten stop koy." %
+                           key.replace("-USDT|", " ").upper())
+                continue
+            _missing[key] = _missing.get(key, 0) + 1
+            if _missing[key] < GONE or (_missing[key] < GONE + DOUBT and any(map(_is_stop, _guards(sym, side, hedge)))):
+                continue                          # its stop goes with it: a stop still there means BingX answered badly
+            log("autotrade", "closed on BingX, forgotten:", key)
+            _tidy(sym, side, hedge)
+            _forget(key)
+        finally:
+            lock.release()
+
+
 def _watch(notify):
     while True:
-        try:
-            _recover(notify)
-        except Exception as e:
-            log("autotrade", "recover:", repr(e)[:150])
+        for job in (_recover, _reclose, _sync):
+            try:
+                job(notify)
+            except Exception as e:
+                log("autotrade", job.__name__, repr(e)[:150])
         time.sleep(30)
 
 
 # ---------------------------------------------------------------- closing
+def _forget(key):
+    with storage.lock(STATE):
+        st = _load()
+        st["held"].pop(key, None)
+        st["closing"].pop(key, None)
+        _save(st)
+
+
+def _tidy(sym, side, hedge):
+    """Cancels the left-over stop and target of a closed position; his own orders in the coin stay."""
+    try:
+        for o in _guards(sym, side, hedge):
+            _call("DELETE", "/openApi/swap/v2/trade/order", {"symbol": sym, "orderId": o["orderId"]})
+    except Exception as e:                        # the position is closed: this must not make it look open
+        log("autotrade", "leftover orders:", repr(e)[:120])
+
+
+def _wish(sym, side, why):
+    """Writes down that this copy must be closed, before anything is tried: a restart or an error cannot lose it."""
+    key = "%s|%s" % (sym, side)
+    with storage.lock(STATE):
+        st = _load()
+        if key in st["held"]:
+            st["closing"].setdefault(key, {"why": why, "t": time.time(), "n": 0, "next": 0, "told": 0})
+            _save(st)
+
+
 def _close(sym, side, notify, why):
+    """Closes a copy; when it does not go through, says so once and leaves it to _reclose()."""
+    _wish(sym, side, why)
+    try:
+        _close_now(sym, side, notify, why)
+    except Exception as e:
+        log("autotrade", "not closed yet:", sym, repr(e)[:150])
+        now, key = time.time(), "%s|%s" % (sym, side)
+        with storage.lock(STATE):
+            st = _load()
+            w = st["closing"].get(key)
+            if not w:
+                return
+            w["n"] += 1
+            w["next"] = now + (0 if w["n"] < 20 else 300)
+            tell = not isinstance(e, Unsure) and (not w["told"] or now - w["told"] > (3600 if w["n"] < 40 else 12 * 3600))
+            if tell:
+                w["told"] = now
+            _save(st)
+        if tell:
+            notify("⚠️ *%s* %s kapatılamadı: %s.\nKapanana kadar kendim tekrar deniyorum; acelen varsa BingX'ten elle kapat." % (
+                key.replace("-USDT|", " ").upper(), "hâlâ" if w["n"] > 1 else "şu an", str(e)[:120]))
+
+
+def _reclose(notify):
+    """Closes that did not go through, or that a restart cut off, are tried again."""
+    for key, w in list(_load()["closing"].items()):
+        sym, side = key.split("|")
+        lock = _lock(sym)
+        if time.time() < w.get("next", 0) or not lock.acquire(blocking=False):
+            continue
+        try:
+            _close(sym, side, notify, w["why"])
+        finally:
+            lock.release()
+
+
+def _close_now(sym, side, notify, why):
     name = "%s %s" % (sym.replace("-USDT", ""), side.upper())
     key = "%s|%s" % (sym, side)
     st = _load()
     if key not in st["held"]:
         return
     if st["mode"] == "dry":
+        with storage.lock(STATE):
+            st = _load()
+            st["closing"].pop(key, None)
+            _save(st)
         notify("🧪 Deneme: %s pozisyonunu kapatırdım (%s)." % (name, why))
         return
     hedge = _hedge()
     amount, _ = _position(sym, side, hedge)
+    if not amount and st["closing"].get(key, {}).get("n", 0) < DOUBT and any(map(_is_stop, _guards(sym, side, hedge))):
+        raise Unsure("BingX pozisyonu göstermiyor ama stopu duruyor")       # never cancel a stop on a bad answer
     money = _upnl(sym, side, hedge) if amount else None
     if amount:
         oid, err = _place(_closing(sym, side, hedge, _fmt(amount, 12)))
         if not oid:
-            notify("⚠️ %s kapatılamadı: %s. Elle kapat." % (name, err))
-            return
-    try:
-        _call("DELETE", "/openApi/swap/v2/trade/allOpenOrders", {"symbol": sym})        # the left-over stop and target
-    except BingXError as e:
-        log("autotrade", "leftover orders:", str(e)[:120])
-    with storage.lock(STATE):
-        st = _load()
-        st["held"].pop(key, None)
-        _save(st)
+            raise RuntimeError("BingX'ten cevap gelmedi" if err == "UNKNOWN" else err)
+        for _ in range(5):
+            time.sleep(1)
+            if not _position(sym, side, hedge)[0]:
+                break
+        else:
+            raise RuntimeError("emir gitti ama pozisyon hâlâ açık görünüyor")
+    _tidy(sym, side, hedge)
+    _forget(key)
     notify("🏁 *%s kapatıldı*%s\n%s" % (name, "" if money is None else "\n%s yaklaşık %+.2f USDT" % (
         "💰" if money >= 0 else "🔻", money), why[:1].upper() + why[1:]) if amount else
            "ℹ️ *%s* zaten kapalıydı (stop ya da hedef olmuş)." % name)
@@ -656,7 +805,8 @@ def _reduce(sym, side, share, notify):
         return
     oid, err = _place(_closing(sym, side, hedge, _fmt(part, 12)))
     if not oid:
-        notify("⚠️ %s kısmen kapatılamadı: %s. Elle kapat." % (name, err))
+        notify("⚠️ %s kısmen kapatılamadı: %s. %%%g'ini elle kapat." % (
+            name, "BingX'ten cevap gelmedi, önce bir bak" if err == "UNKNOWN" else err, round(share * 100, 1)))
         return
     with storage.lock(STATE):
         st = _load()
@@ -676,7 +826,10 @@ def _run(fn, sym, notify, *a):
             fn(*a)
         except Exception as e:
             log("autotrade", "failed:", repr(e)[:200])
-            notify("⚠️ Otomatik işlemde hata (%s): %s" % (sym.replace("-USDT", ""), str(e)[:120]))
+            try:
+                notify("⚠️ Otomatik işlemde hata (%s): %s" % (sym.replace("-USDT", ""), str(e)[:120]))
+            except Exception as e2:
+                log("autotrade", "not told:", repr(e2)[:100])
 
 
 def _spawn(fn, sym, notify, *a):
@@ -695,7 +848,9 @@ def submit(actions, notify):
         if a[0] == "reduce":
             _spawn(_reduce, a[1], notify, a[1], a[2], a[3], notify)
         elif a[0] == "close":
-            _spawn(_close, a[1], notify, a[1], a[2], notify, "%s kapattı, ben de çıktım" % who)
+            why = "%s kapattı, ben de çıktım" % who
+            _wish(a[1], a[2], why)
+            _spawn(_close, a[1], notify, a[1], a[2], notify, why)
         else:
             _spawn(_open, a[1]["symbol"], notify, a[1], notify)
 
@@ -736,7 +891,8 @@ def _cmd_mode(text, m):
     word = m.group("w").lower()
     if word in ("dur", "stop", "durdur", "kapali", "kapalı"):
         _set("off")
-        return "🛑 Otomatik işlem durdu. Açık pozisyonlara dokunmadım; kapatmak için 'trade kapat'."
+        return ("🛑 Otomatik işlem durdu. Açık pozisyonlara dokunmadım; trader kapatınca da kendim kapatmam, sana yazarım. "
+                "Kapatmak için 'trade kapat' ya da 'trade kapat ARC'.")
     if not _creds()[0]:
         return ("Önce BingX'te sadece Perpetual Futures Trading yetkili (çekim kapalı, IP kısıtlı) bir anahtar açıp "
                 "sunucuya bingx_trade.json olarak koymalısın.")
@@ -750,26 +906,48 @@ def _cmd_mode(text, m):
         " ve ".join(c["follow"]), copytrade._size_rule(c))
 
 
+def _coin(key):
+    from . import copytrade
+    return copytrade._short(key.split("|")[0])
+
+
 def _cmd_close(text, m):
-    st = _load()
-    if not st["held"]:
-        return "Jarvis'in açtığı pozisyon yok."
-    for key in list(st["held"]):
+    """"trade kapat" closes every copy, "trade kapat ARC" that one. What he opened by hand is never touched."""
+    from . import copytrade
+    held, word = _load()["held"], m.group("sym")
+    if not held:
+        return "Benim açtığım pozisyon yok. Elle açtıklarına dokunmam, onları BingX'ten kapatırsın."
+    keys = [k for k in held if not word or copytrade._names(word) & copytrade._names(_coin(k))]
+    if not keys:
+        return "%s'de benim açtığım pozisyon yok. Açtıklarım: %s" % (
+            word.upper(), ", ".join("%s %s" % (_coin(k), k.split("|")[1].upper()) for k in held))
+    for key in keys:
         sym, side = key.split("|")
+        _wish(sym, side, "sen istedin")
         _spawn(_close, sym, _notify_later[0], sym, side, _notify_later[0], "sen istedin")
-    return "Kapatıyorum: " + ", ".join(k.replace("-USDT|", " ").upper() for k in st["held"])
+    return "Kapatıyorum: " + ", ".join("%s %s" % (_coin(k), k.split("|")[1].upper()) for k in keys)
+
+
+def _cmd_close_words(text, m):
+    """"ARC'ı kapat": closing real money takes the exact command, so that is the answer; no model promises anything."""
+    said = re.findall(r"\w+", text.upper())
+    keys = [k for k in _load()["held"] if any(w.startswith(_coin(k)) and len(w) <= len(_coin(k)) + 3 for w in said)]
+    if not keys or len(text) > 80:
+        return None
+    return "Yanlış anlamayayım, kapatmam için şunu yaz:\n" + "\n".join("👉 *trade kapat %s*" % c for c in dict.fromkeys(map(_coin, keys)))
 
 
 _notify_later = [lambda text: log("autotrade", text)]
 
 
 def start(ctx):
-    _notify_later[0] = ctx.notify
-    threading.Thread(target=_watch, args=(ctx.notify,), daemon=True, name="autotrade").start()
+    _notify_later[0] = notify = getattr(ctx, "sure", ctx.notify)
+    threading.Thread(target=_watch, args=(notify,), daemon=True, name="autotrade").start()
 
 
 _T = r"(?:trades?|[iİıI][sşSŞ]lem(?:ler)?)"
 COMMANDS = [
     (re.compile(r"^\W*%s\W+(?P<w>canl[ıi]|live|deneme|test|dur|durdur|stop|kapal[ıi])\W*$" % _T, re.I), _cmd_mode),
-    (re.compile(r"^\W*%s\W+kapat\W*$" % _T, re.I), _cmd_close),
+    (re.compile(r"^\W*%s\W+kapat(?:\W+(?P<sym>[A-Za-z0-9]{2,20}))?\W*$" % _T, re.I), _cmd_close),
+    (re.compile(r"\bkapat(?:abilirsin|sana|sene|al[ıi]m|[ıi]r m[ıi]s[ıi]n)?\W*$|^\W*(?:please )?close\b", re.I), _cmd_close_words),
 ]

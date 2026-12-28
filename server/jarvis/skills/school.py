@@ -125,7 +125,8 @@ def _loop(ctx):
                             continue
                         key = "%s|%s|%d" % (i["title"], i["date"], n)
                         if n in OFFSETS and key not in sent:
-                            ctx.notify(_message(i, n))
+                            if ctx.notify(_message(i, n)) is False:
+                                continue                      # WhatsApp is down: again on the next round
                             sent[key] = today.isoformat()
                             changed = True
                     if changed:

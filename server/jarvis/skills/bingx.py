@@ -508,7 +508,7 @@ def _loop(ctx):
     while True:
         try:
             if _creds()[0]:
-                _cycle(ctx.notify)
+                _cycle(getattr(ctx, "sure", ctx.notify))
         except Exception as e:
             log("bingx", "monitor error:", str(e)[:150])
         time.sleep(POLL)
