@@ -1484,7 +1484,10 @@ def test_a_card_of_another_account_right_after_is_the_same_trade(two):
     two.where("channel", after=300, entry="0.102")
     assert len(two.entries()) == 1 and "başka yerde farklı rakamla" in two.said[-1]
     two.where("channel", after=3600, entry="0.1025")
-    assert len(two.entries()) == 2                                  # later on it is a new entry, also when only told there
+    assert len(two.entries()) == 1                                  # its own entry of before, a little better read
+    two.prices["DOGE-USDT"] = 0.107
+    two.where("channel", after=60, entry="0.107")
+    assert len(two.entries()) == 2                                  # a real new entry, also when only told there
 
 
 def test_sizes_of_two_accounts_are_not_compared(two):
@@ -1636,3 +1639,167 @@ def test_the_status_lists_what_closed_with_the_sum(word):
     storage.save(bingx.STATE, {"last_closed": [dict(row("FRAX", "short", "", -2.39, 0.1), known=False)]})
     assert "-2.39 USDT tahmini" in word.tell("trade durum")                                    # not booked by BingX yet
     storage.save(bingx.STATE, {})
+
+
+@pytest.mark.parametrize("first, second", [("group", "channel"), ("channel", "group")])
+def test_an_addition_minutes_after_the_entry_is_copied_once_whoever_tells_it_first(two, first, second):
+    """29 Dec: with both chats read, an addition within half an hour of the entry was taken for the entry told again."""
+    two.where(first)
+    two.where(second, after=20)
+    whole = two.size()
+    two.prices["DOGE-USDT"] = 0.11
+    two.where(second, "DOGE ekledim", after=600, entry="0.105", new=None)
+    more = two.size()
+    assert more > whole and at._load()["held"]["DOGE-USDT|short"]["entries"] == 2
+    two.where(first, "DOGE eklendi", after=60)
+    two.where(first, "DOGE hala", after=7200)
+    assert two.size() == more and len(two.entries()) == 2
+
+
+def test_the_whole_chain_from_two_telegram_chats_to_the_exchange(word, monkeypatch):
+    """Message -> reading -> card -> order -> addition -> part close -> close, each told in both chats."""
+    import asyncio
+    import datetime
+    from jarvis.skills import telegram_watch as tw
+
+    async def direct(f, *a, **k):
+        return f(*a, **k)
+    monkeypatch.setattr(tw.asyncio, "to_thread", direct)
+    group = {"id": -100, "title": "Grup", "topics": [40]}
+    channel = {"id": -200, "title": "Gunluk", "topics": [], "trader": "Alfa"}
+    storage.save(tw.STATE, {"-100": 0, "-200": 0})
+    tw._tries.clear()
+    posts = {-100: [], -200: []}
+
+    class Client:
+        async def iter_messages(self, entity, min_id, limit):
+            for x in reversed(posts[entity]):
+                if x.id > min_id:
+                    yield x
+
+    def say(chat, text, who, **reads):
+        word.reads = dict({"symbol": "DOGE", "side": "short", "status": "open", "entry": None, "stop": None, "target": None,
+                           "leverage": "10", "new": True, "closed_pct": None}, **reads)
+        posts[chat["id"]].append(types.SimpleNamespace(
+            id=len(posts[chat["id"]]) + 1, message=text, photo=None, document=None, file=None, grouped_id=None, sender_id=7,
+            chat_id=chat["id"], post_author=None, sender=types.SimpleNamespace(username=who, first_name=""), is_reply=False,
+            reply_to=types.SimpleNamespace(forum_topic=True, reply_to_top_id=None, reply_to_msg_id=40) if chat is group else None,
+            date=datetime.datetime.now(datetime.timezone.utc)))
+        asyncio.run(tw._check(Client(), chat, chat["id"], None if chat is channel else set(), word.said.append))
+        return word.pos.get(("DOGE-USDT", "short"), 0)
+
+    opened = say(channel, "$DOGE short", "gunluk", entry="0.1")
+    assert opened and at.held() == {"DOGE-USDT|short"} and at._load()["held"]["DOGE-USDT|short"]["trader"] == "Alfa"
+    assert say(group, "$DOGE short", "trader_Alfa", entry="0.1") == opened
+    word.prices["DOGE-USDT"] = 0.11
+    more = say(group, "$DOGE ekledim", "trader_Alfa", entry="0.105", new=None)
+    assert more > opened and say(channel, "$DOGE ekledim", "gunluk", entry="0.105", new=None) == more
+    half = say(channel, "$DOGE yarısını kapattım", "gunluk", closed_pct=50, new=None)
+    assert half == pytest.approx(more / 2, rel=0.02)
+    assert say(group, "$DOGE yarısını kapattım", "trader_Alfa", closed_pct=50, new=None) == half
+    assert not say(group, "$DOGE kapattım", "trader_Alfa", status="closed") and not at.held()
+    said = len(word.said)
+    assert not say(channel, "$DOGE kapattım", "gunluk", status="closed") and len(word.said) == said
+    entries = len(word.entries())
+    say(group, "$INJ short", "trader_Beta", symbol="INJ", entry="20")
+    assert len(word.entries()) == entries and "trade gir INJ" in word.said[-1]
+
+
+def test_the_model_is_told_whether_the_stop_really_is_on_the_exchange(word, monkeypatch):
+    """29 Dec: "HOME has no stop loss set on the exchange" was said before he went to sleep, and it was not true."""
+    monkeypatch.setattr(at, "_stops", {})
+    monkeypatch.setattr(at, "_bare", {})
+    word.post()
+    word.tell("trade gir DOGE")
+    assert "DOGE long (stop not looked at yet" in copytrade.NOW()
+    at._sync(word.said.append)
+    assert "DOGE long (its stop 0.08 is a real order on BingX, seen there 0 s ago)" in copytrade.NOW()
+    monkeypatch.setattr(at, "_guards", lambda *a: [])
+    said = len(word.said)
+    for n in range(2):
+        at._sync(word.said.append)
+        assert "is a real order" in copytrade.NOW()                 # one or two empty answers are not a missing stop
+    at._sync(word.said.append)
+    assert "NO STOP seen on BingX" in copytrade.NOW() and "stopu görünmüyor" in word.said[-1] and len(word.said) == said + 1
+    now = at.time.time()
+    monkeypatch.setattr(at.time, "time", lambda: now + 400)
+    assert "stop not looked at yet" in copytrade.NOW()               # old knowledge is not told as true
+
+
+def test_a_chat_that_was_silent_for_hours_tells_news(two):
+    two.where("group")
+    two.prices["DOGE-USDT"] = 0.11
+    two.where("channel", after=2 * 3600, entry="0.11")
+    assert len(two.entries()) == 2                                  # another entry at the price of now, told only there
+
+
+def test_an_addition_with_the_numbers_of_his_other_account_is_still_one(two):
+    two.where("group")
+    two.where("channel", after=20)
+    two.prices["DOGE-USDT"] = 0.11
+    two.where("channel", "DOGE ekledim", after=600, entry="0.105", new=None)
+    more = two.size()
+    two.where("group", "DOGE ekledim", after=60, entry="0.107")
+    assert two.size() == more and len(two.entries()) == 2 and "başka yerde farklı rakamla" in two.said[-1]
+
+
+def test_an_addition_shown_hours_later_in_the_other_chat_is_known(two):
+    two.where("group")
+    two.where("channel", after=20)
+    two.prices["DOGE-USDT"] = 0.11
+    two.where("channel", "DOGE ekledim", after=600, entry="0.105", new=None)
+    more = two.size()
+    said = len(two.said)
+    two.where("group", "DOGE durum", after=3 * 3600)
+    assert two.size() == more and len(two.entries()) == 2 and len(two.said) == said
+
+
+def _card(two, src, entry, size=None, after=0):
+    """A card with a size, as the reader hands it over (sizes are not in the short answers of this file)."""
+    two.later(after)
+    it = {"name": "DOGE", "side": "short", "closed": False, "trader": "Alfa", "their_entry": entry, "size": size, "new": None, "stop": None,
+          "stop_pct": None, "target": None, "leverage": 10, "misread": False, "reason": ""}
+    actions = []
+    out = copytrade._handle([it], two.prices, 200.0, True, actions, src=src)
+    return [a[0] for a in actions], out
+
+
+@pytest.mark.parametrize("entry", [0.105, None])
+def test_a_cut_is_never_taken_for_the_same_trade_told_again(two, entry):
+    two.where("group")
+    two.where("channel", after=20)
+    assert _card(two, "group", 0.1, 1000.0) == ([], [])
+    two.prices["DOGE-USDT"] = 0.11
+    assert _card(two, "channel", 0.105, after=600)[0] == ["add"]
+    assert _card(two, "group", entry, 400.0, after=60)[0] == ["reduce"]      # the group did not tell the addition: a cut still counts
+
+
+def test_a_slightly_different_reading_of_a_known_entry_is_no_addition(two):
+    two.where("group")
+    two.where("channel", after=20)
+    two.prices["DOGE-USDT"] = 0.11
+    assert _card(two, "channel", 0.105, after=600)[0] == ["add"]
+    assert _card(two, "group", 0.10489, after=3 * 3600) == ([], [])          # close to the new average
+    assert _card(two, "group", 0.1002, after=60)[0] == []                    # an old card of his again
+    assert _card(two, "group", 0.105, after=60) == ([], [])                  # and the newest one: still no second addition
+
+
+def test_trades_stored_before_two_chats_were_read_are_closed_and_cut_as_ever(word):
+    """The state on the server tonight: signals without the new fields, a copy held for the second trader."""
+    now = at.time.time()
+    storage.save(copytrade.STATE, {"signals": [
+        {"trader": "Beta", "symbol": "DOGE-USDT", "side": "short", "open": True, "entry": 0.1, "size": None, "t": now - 5 * 3600,
+         "stop": None},
+        {"trader": "Alfa", "symbol": "INJ-USDT", "side": "short", "open": True, "entry": 20.0, "size": 600000.0, "t": now - 80 * 3600,
+         "stop": None}]})
+    storage.save(at.STATE, dict(at._load(), held={"DOGE-USDT|short": {"entries": 1, "notional": 24.0, "trader": "Beta", "stop": 0.2}}))
+    word.pos[("DOGE-USDT", "short")] = 240.0
+    word.reads = {"symbol": "DOGE", "side": "short", "status": "open", "entry": "0.1", "leverage": "10", "new": None}
+    copytrade.auto([], "DOGE hala açık", "trader_Beta", word.said.append, src="-100")
+    assert not word.entries() and word.pos[("DOGE-USDT", "short")] == 240.0
+    word.reads.update(closed_pct=50, entry=None)
+    copytrade.auto([], "DOGE yarısını kapattım", "trader_Beta", word.said.append, src="-100")
+    assert word.pos[("DOGE-USDT", "short")] == 120.0
+    word.reads.update(closed_pct=None, status="closed")
+    copytrade.auto([], "DOGE kapattım", "trader_Beta", word.said.append, src="-100")
+    assert not word.pos[("DOGE-USDT", "short")] and not at.held() and "ben de çıktım" in word.said[-1]

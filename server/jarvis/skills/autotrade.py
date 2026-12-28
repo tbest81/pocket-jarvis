@@ -254,8 +254,12 @@ def _is_stop(o):
 
 def _protected(sym, side, hedge, amount):
     """True when stop orders on BingX cover the whole position."""
+    return _covers(_guards(sym, side, hedge), amount)
+
+
+def _covers(orders, amount):
     covered = 0.0
-    for o in filter(_is_stop, _guards(sym, side, hedge)):
+    for o in filter(_is_stop, orders):
         if str(o.get("closePosition", "")).lower() == "true":
             return True
         covered += bingx._num(o.get("origQty"))
@@ -649,13 +653,24 @@ def _recover(notify):
 
 
 _missing, _bare = {}, {}                          # "SYM|side" -> rounds in a row without the position / without its stop
+_stops = {}                                       # "SYM|side" -> (price of the stop order on BingX or None, when it was looked at)
+
+
+def stop_words(key):
+    """What is known about the stop of a copy, for the model. 28 Dec: it told him before sleep that HOME had no stop on the
+    exchange, while the order was there: nothing in its prompt said so."""
+    px, t = _stops.get(key, (None, 0))
+    if time.time() - t > 300:
+        return "stop not looked at yet, call bingx_trade_status"
+    return "its stop %s is a real order on BingX, seen there %d s ago" % (bingx._p(px), time.time() - t) if px else (
+        "NO STOP seen on BingX, tell him")
 
 
 def _sync(notify):
     """Compares the copies with BingX. One that is gone (stop, target, or he closed it himself; the BingX watcher tells him)
     is forgotten: otherwise a position he opens by hand in that coin later would pass for a copy and be closed with it."""
     held = _load()["held"]
-    for d in (_missing, _bare):
+    for d in (_missing, _bare, _stops):
         for key in set(d) - set(held):
             d.pop(key)
     if not held or mode() == "dry":
@@ -670,7 +685,10 @@ def _sync(notify):
             amount, _ = _position(sym, side, hedge)
             if amount:
                 _missing.pop(key, None)
-                _bare[key] = 0 if _protected(sym, side, hedge, amount) else _bare.get(key, 0) + 1
+                orders = _guards(sym, side, hedge)
+                _bare[key] = 0 if _covers(orders, amount) else _bare.get(key, 0) + 1
+                if orders or _bare[key] > 2:                      # one empty answer of BingX is not a missing stop
+                    _stops[key] = (next((bingx._num(o.get("stopPrice")) for o in filter(_is_stop, orders)), None), time.time())
                 if _bare[key] == 3:
                     notify("🚨 *%s*: BingX'te bunun stopu görünmüyor. Sen kaldırdıysan sorun yok, kaldırmadıysan BingX'ten stop koy." %
                            key.replace("-USDT|", " ").upper())

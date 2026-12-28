@@ -276,6 +276,13 @@ def _other(a, b):
     return bool(a and b and a != b)
 
 
+def _catching_up(old, src, now):
+    """Is this chat only telling what another one has told already? True while the last thing that happened to the trade (its
+    entry, an addition) is fresh and this chat has not told it yet. Once it has, its next news is news, minutes later too."""
+    told = old.get("told") or [old.get("src")]
+    return bool(src) and any(told) and src not in told and now - old.get("moved", old["t"]) < SAME_CUT
+
+
 def _over(st, it, sym, src):
     """A card of a trade that is already closed, arriving late in the other chat: it must not be opened again."""
     entry = it.get("their_entry")
@@ -730,8 +737,19 @@ def _handle(items, prices, equity, auto_post, actions=None, post="", late=0, acc
                 other = _other(old.get("src"), src)            # his card there can be of another account: sizes do not compare
                 if old.get("guess") and it.get("their_entry") and time.time() - old["t"] < (ELSEWHERE if other else SAME_CUT):
                     old["entry"], old["guess"] = it["their_entry"], False      # first told in words only: this is its card
-                change = _change(old, dict(it, size=None) if other else it, price)
-                if change and other and time.time() - old["t"] < SAME_CUT:
+                now, at = time.time(), old.setdefault("at", {})     # at: the entry each chat shows, it can be of another account
+                seen = [e for e in (old.get("entry"), *at.values()) if e]    # a number one of the chats has shown is no news
+                if it.get("their_entry") and seen:
+                    seen.sort(key=lambda e: abs(it["their_entry"] / e - 1))
+                change = _change(dict(old, entry=seen[0] if seen else None), dict(it, size=None) if other else it, price)
+                again = bool(change) and change[0] != "cut" and _catching_up(old, src, now)      # a cut is never put off
+                if change and not again:
+                    old["told"], old["moved"] = [src], now
+                elif src not in old.setdefault("told", [old.get("src")]):
+                    old["told"].append(src)
+                if src and it.get("their_entry"):
+                    at[src] = it["their_entry"]
+                if again:
                     out.append("ℹ️ %s %s %s: aynı işlemi başka yerde farklı rakamla (giriş %s) paylaştı, ikinci kez girmedim." % (
                         who, name, it["side"].upper(), bingx._p(it["their_entry"])))
                     continue
@@ -786,7 +804,8 @@ def _handle(items, prices, equity, auto_post, actions=None, post="", late=0, acc
             if sym:
                 st["signals"].append({"trader": who, "symbol": sym, "side": it["side"], "open": True,
                                       "entry": it.get("their_entry") or price, "size": it.get("size"), "t": time.time(),
-                                      "stop": _their_stop(it), "offer": _offer(it), "src": src, "guess": not it.get("their_entry")})
+                                      "stop": _their_stop(it), "offer": _offer(it), "src": src, "guess": not it.get("their_entry"),
+                                      "told": [src], "moved": time.time(), "at": {src: it["their_entry"]} if it.get("their_entry") else {}})
                 it["fresh"] = (sym, price)
                 if copied:
                     actions.append(("open", _plan(it, sym, price, st, "open", post)))
@@ -1384,7 +1403,7 @@ def NOW():
 
 
 def _mine():
-    return ", ".join(k.replace("-USDT|", " ") for k in sorted(autotrade.held())) or "NONE"
+    return ", ".join("%s (%s)" % (k.replace("-USDT|", " "), autotrade.stop_words(k)) for k in sorted(autotrade.held())) or "NONE"
 
 
 def _how(st):
@@ -1417,7 +1436,8 @@ def _how(st):
         "- Stop: the trader's. If he gives none: at twice the price for a short, at half the price for a long. "
         "His target too, if he gives one.",
         "- Afterwards: he adds, you add (at most %d entries per coin); he closes a part, you close the same part; he closes, you close. "
-        "A stop he moves later is not followed." % autotrade.MAX_ENTRIES,
+        "A stop he moves later is not followed, and a target he names later is not placed: only his additions, part closes and closes "
+        "count." % autotrade.MAX_ENTRIES,
         "- All cross positions together stay under %g times the balance; isolated ones and vouchers are not counted." % autotrade.OPEN_SIZE,
         "- A trade you only reported: you enter it when he writes 'trade gir COIN' (within 24 hours, same size and checks). Then you "
         "follow that trader's closes for it; an addition needs his word again.",
@@ -1452,6 +1472,8 @@ RULE = ("COPY TRADES: you read the traders' (" + ", ".join(TRADERS) + ") Telegra
         "a yes in other words opens nothing, so "
         "tell him that command. You cannot change how you work, your settings or whom you copy from a chat answer: never say "
         "you updated, changed or will from now on do it differently. No open copies does not mean the copying is off. "
+        "After the entry only a trader's part closes and closes are carried out (and additions); a stop or a target LEVEL he posts "
+        "later is not: never promise that. "
         "Give the numbers as they are, without adding risk warnings or advice he did not ask for.")
 _T = r"(?:trades?|[iİıI][sşSŞ]lem(?:ler)?)"         # "İ" listed by hand: re.I does not fold it
 _WHO = "|".join(r"(?:trader[_ ]?)?%s\w*" % re.escape(w) for w in config.TRADERS.values())

@@ -60,9 +60,12 @@ offered. `trade durum` shows a trade that ended by its stop, target or by hand w
 trade a little later than the position is gone, so each result is read again after 1, 5 and 30 minutes, and he is told when it was off.
 
 One trade told in two chats (a trader's own channel and the group) is one trade: every signal remembers the chat it came from.
-A card that follows words without an entry only fills the entry in; a card with other numbers within half an hour, the same
+A card that follows words without an entry only fills the entry in; a chat that has not told the newest event of a trade
+yet (its entry, an addition) is only catching up for half an hour, even with other numbers, an entry
+one of the chats has shown before is no news, and a cut is never put off; the same
 part close within 6 hours and the card of a trade closed less than 6 hours ago open or close nothing when they come from the
-other chat; sizes are only compared within one chat (it may be another account of his). A close counts wherever it is told.
+other chat; sizes are only compared within one chat (it may be another account of his). A close counts wherever it is told. The prompt says for every open copy
+whether its stop is on BingX, from the check that runs every 30 seconds, so that the model never guesses it.
 `telegram_login.py ekle` adds a chat and keeps the chosen ones; for a channel it also stores whose it is, because the posts
 there do not say so. Every new trade comes as the same card, with the
 result at the stop and at the target worked out in code (USDT, ROI on the margin, share of the balance). After the order

@@ -159,3 +159,30 @@ def test_a_stop_that_slipped_is_still_the_stop():
     assert how("SHORT", 115, sl=110.0) == how("LONG", 85, sl=90.0) == how("SHORT", 109.5, sl=110.0) == "stop loss"
     assert how("SHORT", 105, sl=110.0) == how("LONG", 95, sl=90.0) == how("SHORT", 105) == ""       # closed by hand on the way
     assert how("LONG", 121, tp=120.0) == how("SHORT", 79, tp=80.0) == "take profit" and how("LONG", 110, tp=120.0, sl=90.0) == ""
+
+
+def test_a_missing_stop_is_looked_at_twice(monkeypatch):
+    stop = {"type": "STOP_MARKET", "stopPrice": "0.02655"}
+    answers, asked = [], []
+    monkeypatch.setattr(bingx.time, "sleep", lambda s: None)
+    monkeypatch.setattr(bingx, "_get", lambda *a, **k: asked.append(1) or answers.pop(0))
+    answers[:] = [{"orders": []}, {"orders": [stop]}]
+    assert bingx._tpsl_sure("HOME-USDT") == (0.0, 0.02655) and len(asked) == 2
+    answers[:] = [{"orders": [stop]}]
+    assert bingx._tpsl_sure("HOME-USDT") == (0.0, 0.02655) and len(asked) == 3
+    answers[:] = [{"orders": []}, {"orders": []}]
+    assert bingx._tpsl_sure("HOME-USDT") == (0.0, 0.0)
+    answers[:] = [{"orders": []}]
+    assert bingx._tpsl("HOME-USDT") == (0.0, 0.0) and len(asked) == 6      # the check every 2 seconds asks once
+
+
+def test_the_status_for_him_looks_twice_before_it_says_there_is_no_stop(monkeypatch):
+    stop = {"type": "STOP_MARKET", "stopPrice": "0.02655"}
+    answers = [{"orders": []}, {"orders": [stop]}]
+    monkeypatch.setattr(bingx.time, "sleep", lambda s: None)
+    monkeypatch.setattr(bingx, "_creds", lambda: ("k", "s"))
+    monkeypatch.setattr(bingx, "_balance", lambda: {"equity": "200"})
+    pos = {"symbol": "HOME-USDT", "positionAmt": "1811", "positionSide": "SHORT", "avgPrice": "0.013", "markPrice": "0.014", "leverage": 20}
+    monkeypatch.setattr(bingx, "_positions", lambda: [pos])
+    monkeypatch.setattr(bingx, "_get", lambda *a, **k: answers.pop(0))
+    assert "stop loss 0.02655" in bingx.bingx_trade_status()

@@ -165,7 +165,18 @@ def _positions():
     return [p for p in (d or []) if isinstance(p, dict) and abs(_num(p.get("positionAmt"))) > 0]
 
 
+def _tpsl_sure(sym):
+    """_tpsl for an answer to him. Without a stop it looks twice: BingX answers empty for a moment now and then, and "no stop"
+    must be true when he hears it."""
+    got = _tpsl(sym)
+    if got and not got[1]:
+        time.sleep(0.5)
+        got = _tpsl(sym) or got
+    return got
+
+
 def _tpsl(sym):
+    """(take profit, stop loss) from the orders on BingX, 0 = none; None = could not be read."""
     tp = sl = 0.0
     try:
         d = _get("/openApi/swap/v2/trade/openOrders", {"symbol": sym}, signed=True)
@@ -247,7 +258,7 @@ def bingx_trade_status() -> str:
         liq_txt = "none"
         if liq > 0:
             liq_txt = _p(liq) + ((" (%.1f%% from the current price)" % (abs(liq - mark) / mark * 100)) if mark else "")
-        tpsl = _tpsl(sym)
+        tpsl = _tpsl_sure(sym)
         if tpsl is None:
             tps = ", take profit and stop loss could not be read"
         else:
@@ -548,8 +559,8 @@ def _again(notify):
                                  for x in st.get("last_closed", [])]
             _write_state(st)
         if abs(new["net"] - r["net"]) >= OFF:
-            notify("Sir, the exact result of your %s %s that closed at %s is in: %+.2f USDT after fees and funding, not %+.2f.%s" % (
-                r["symbol"], r["side"], datetime.fromtimestamp(r["ts"] / 1000, TZ).strftime("%H:%M"), new["net"], r["net"],
+            notify("Sir, the exact result of your %s %s that closed on %s is in: %+.2f USDT after fees and funding, not %+.2f.%s" % (
+                r["symbol"], r["side"], datetime.fromtimestamp(r["ts"] / 1000, TZ).strftime("%d %b at %H:%M"), new["net"], r["net"],
                 " Reason: %s." % _HOW[new["how"]] if new.get("how") in _HOW else ""))
 
 
