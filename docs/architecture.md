@@ -53,7 +53,10 @@ not add up. Nothing is opened until its side is sure: the word in the text, the 
 profit and the side of the stop must agree with it, otherwise a different model has to read the same side again; if it
 does not, the trade is only reported. A trade that was only reported keeps its numbers
 for 24 hours: `trade gir COIN` (his own message, no model involved) sends it through the same checks; a yes in other
-words only gets that command back. `trade durum` shows every position open on BingX and who
+words only gets that command back. Every new trade comes as the same card, with the
+result at the stop and at the target worked out in code (USDT, ROI on the margin, share of the balance). After the order
+is handed over, a thread of its own sends a short comment: a model words it from facts read on BingX, and a sentence with
+a number or a claim of an order in it is replaced by one made in code. `trade durum` shows every position open on BingX and who
 opened it (he or the bot), and apart from that what the traders posted, with today's price; a
 trade that the second trader merely shows from the first one (same coin, side and average) is not listed twice. `trade kontrol` runs the whole chain once with
 real money from a made-up post and a made-up close; whatever fails, its position is closed. While autotrade is on, a trade is

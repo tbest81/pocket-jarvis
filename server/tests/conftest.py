@@ -7,3 +7,13 @@ os.environ["JARVIS_DATA"] = tempfile.mkdtemp(prefix="jarvis-test-data-")
 os.environ["JARVIS_SECRETS"] = tempfile.mkdtemp(prefix="jarvis-test-secrets-")
 os.environ["JARVIS_TRADERS"] = "Alfa=alfa;Beta=beta"
 os.environ.pop("GEMINI_API_KEY", None)
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def quiet_comments(monkeypatch, request):
+    """The comment on a new trade comes from a thread of its own; only the tests about it (marked "comments") have it."""
+    if "comments" not in request.fixturenames:
+        from jarvis.skills import copytrade
+        monkeypatch.setattr(copytrade, "_talk", lambda fresh, notify: None)

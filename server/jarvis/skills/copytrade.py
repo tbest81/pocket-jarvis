@@ -425,39 +425,143 @@ def _plan(it, sym, price, st, kind, post=""):
     return p
 
 
-def _card(it, sym, price, equity, st, head):
-    """The same trade when Jarvis places it: what is happening, without the steps for doing it by hand."""
+def _result(it, price, level, size, lev, equity):
+    """What closing at this level brings: "-4.19 USDT (ROI -169%, bakiye -1.9%)". ROI is on the margin, as BingX shows
+    it; without the fee (about 0.1% of the position) and the funding."""
+    move = _sign(it["side"]) * (level / price - 1)
+    return "%+.2f USDT (ROI %+.0f%%, bakiye %+.1f%%)" % (size * move, move * lev * 100, size * move / equity * 100)
+
+
+def _target(it, price):
+    """Their target when it lies on the winning side of the price, else None."""
+    t = it.get("target")
+    return t if t and _sign(it["side"]) * (t - price) > 0 else None
+
+
+def _card(it, sym, price, equity, st, head, enter=True):
+    """The same trade when Jarvis places it, or can (enter=False: only on his word): without the steps for doing it by hand."""
     lev = it.get("leverage") or DEFAULT_LEV
     stop, stop_text = _stop(it, price)
     lines = ["*%s*" % head]
     if stop and equity:
         size = equity * _weight(it, price, stop, lev, st)["weight"]
-        lines.append("💵 %.2f USDT · %gx Cross" % (size, lev))
+        lines.append("💵 Pozisyon %.2f USDT (teminat %.2f) · %gx Cross" % (size, size / lev, lev))
     else:
         lines.append("💵 Bakiye %s · %gx Cross" % ("0 USDT" if equity == 0 else "okunamadı" if equity is None else
                                                   "%.2f USDT" % equity, lev))
     lines.append("📍 %sşimdi %s" % ("Giriş %s · " % bingx._p(it["their_entry"]) if it.get("their_entry") else "", bingx._p(price)))
     if stop:
         lines.append("🛡 Stop %s%s%s" % (bingx._p(stop), "" if _their_stop(it) else " (kendi yok, uzağa koydum)",
-                                         " · en fazla -%.2f USDT" % (size * abs(price - stop) / price) if equity else ""))
+                                         " → " + _result(it, price, stop, size, lev, equity) if equity else ""))
     else:
         lines.append(stop_text)
     if it.get("target"):
-        lines.append("🎯 Hedef %s" % bingx._p(it["target"]))
+        lines.append("🎯 Hedef %s%s" % (bingx._p(it["target"]), " → " + _result(it, price, it["target"], size, lev, equity)
+                                       if stop and equity and _target(it, price) else ""))
+    elif stop and equity:
+        lines.append("🎯 Hedef vermemiş; lehine her %%10 → %+.2f USDT (ROI %+.0f%%)" % (size * 0.1, lev * 10))
+    if stop and _target(it, price):
+        lines.append("⚖️ Kazanç kaybın %.1f katı" % (abs(it["target"] - price) / abs(price - stop)))
     if it.get("reason"):
         lines.append("💬 " + it["reason"])
     if it.get("misread"):
         lines.append("⚠️ Kartı tam okuyamadım, Telegram'dan bak")
-    return "\n".join(lines + [autotrade.note()])
+    return "\n".join(lines + ([autotrade.note()] if enter else []))
 
 
-def _instruction(it, sym, price, equity, st, head, auto_post=False):
+TALK_WAIT = 25
+# the numbers are on the card, made by code; a figure or a claim of an order in the model's sentence would be its invention
+_TALK_BAD = re.compile(r"\d|[{}]|\b(?:açtım|girdim|kapattım|ekledim|aldım|sattım|garanti\w*|kesin\w*)\b", re.I)
+
+
+def _facts(it, sym, price):
+    """What a comment on this trade may rest on: {"away", "stop", "target" (all in % of the price, with the trade = +),
+    "ratio", "day" (24h change), "place" (0 = the day's low, 100 = its high), "funding"}; unknown ones are None."""
+    s, stop, target = _sign(it["side"]), _stop(it, price)[0], _target(it, price)
+    f = {"away": s * (price / it["their_entry"] - 1) * 100 if it.get("their_entry") else None,
+         "stop": abs(price - stop) / price * 100 if stop else None, "own_stop": bool(_their_stop(it)),
+         "target": abs(target - price) / price * 100 if target else None,
+         "ratio": abs(target - price) / abs(price - stop) if target and stop else None, "day": None, "place": None, "funding": None}
+    try:
+        t = bingx._first(bingx._get("/openApi/swap/v2/quote/ticker", {"symbol": sym}))
+        low, high = bingx._num(t.get("lowPrice")), bingx._num(t.get("highPrice"))
+        f["day"] = bingx._num(t.get("priceChangePercent")) if t.get("priceChangePercent") not in (None, "") else None
+        f["place"] = min(100.0, max(0.0, (price - low) / (high - low) * 100)) if high > low else None
+        pi = bingx._first(bingx._get("/openApi/swap/v2/quote/premiumIndex", {"symbol": sym}))
+        f["funding"] = bingx._num(pi.get("lastFundingRate")) * 100 if pi.get("lastFundingRate") not in (None, "") else None
+    except Exception as e:
+        log("copytrade", "no market facts:", repr(e)[:120])
+    return f
+
+
+def _plain_comment(it, f):
+    """The comment when no model answers, or when its sentence cannot be used."""
+    s, out = _sign(it["side"]), []
+    if f["ratio"] is None:
+        out.append("Hedef vermediği için ne kazandıracağı belli değil; çıkışı o kapatınca olacak." if f["own_stop"] else
+                   "Ne stop ne hedef vermiş, tamamen onun yönetimine kalıyoruz.")
+    elif not f["own_stop"]:
+        out.append("Kendi stopu yok; ters giderse uzaktaki stopa ya da o kapatana kadar bekleriz.")
+    elif f["ratio"] < 1:
+        out.append("Stopta gidecek para hedefte gelecekten fazla; mantıklı olması için sık tutması lazım.")
+    elif f["ratio"] < 2:
+        out.append("Kazanç ve kayıp birbirine yakın, oran olarak ortalama bir işlem.")
+    else:
+        out.append("Oran güzel: hedefte gelecek para stopta gidecekten belirgin fazla.")
+    if f["day"] is not None and abs(f["day"]) >= 3:
+        out.append("Fiyat son bir günde zaten bu yöne gitmiş, biraz geç kalmış olabiliriz." if s * f["day"] > 0 else
+                   "Son bir günün yönüne karşı bir işlem, hemen dönmezse sabır ister.")
+    return " ".join(out)
+
+
+def _comment(it, sym, price):
+    """One or two sentences on a new trade: the model words them from the facts, code checks them."""
+    f = _facts(it, sym, price)
+
+    def pct(x):
+        return "unknown" if x is None else "%+.1f%%" % x
+    ask = ("You are Jarvis. A trader posted this trade. Write your own honest view of it in Turkish for your owner: ONE or TWO short, "
+           "casual sentences, at most 35 words: the strongest point and the weakest point of this trade. Use ONLY the facts below; no "
+           "news, no price forecast, no promise, no advice to raise the size. Write NO digits at all (the numbers are already on his "
+           "screen) and never say that you opened or closed anything.\n"
+           "%s %s, leverage %gx. Price against the trader's entry (+ = already in profit): %s. Distance to the stop: %s%s. Distance to "
+           "the target: %s. Gain at the target / loss at the stop: %s. Change in 24 hours: %s. Place in the day's range (0 = low, 100 = "
+           "high): %s. Funding per interval (+ = longs pay): %s." % (
+               _short(sym), it["side"].upper(), it.get("leverage") or DEFAULT_LEV, pct(f["away"]), pct(f["stop"]),
+               "" if f["own_stop"] else " (he gave none, a far one was set)",
+               "he gave no target" if f["target"] is None else pct(f["target"]),
+               "unknown" if f["ratio"] is None else "%.1f" % f["ratio"], pct(f["day"]),
+               "unknown" if f["place"] is None else "%.0f" % f["place"], "unknown" if f["funding"] is None else "%+.4f%%" % f["funding"]))
+    try:
+        said = " ".join(llm.text_of(llm.call(ask, models=config.FAST_MODELS, deadline_s=TALK_WAIT)).split()).strip('"* ')
+    except Exception as e:
+        log("copytrade", "no comment:", repr(e)[:120])
+        said = ""
+    names = "|".join(re.escape(n) for n in list(TRADERS) + [_short(sym)])
+    if not said or len(said) > 350 or _TALK_BAD.search(re.sub(names, "", said, flags=re.I)):
+        said = _plain_comment(it, f)
+    return "🧠 *%s %s yorumum:* %s" % (_short(sym), it["side"].upper(), said)
+
+
+def _talk(fresh, notify):
+    """Comments on the new trades of a post, in a thread of their own: an order never waits for them."""
+    def run():
+        for it, sym, price in fresh:
+            try:
+                notify(_comment(it, sym, price))
+            except Exception as e:
+                log("copytrade", "comment failed:", repr(e)[:150])
+    if fresh:
+        threading.Thread(target=run, daemon=True, name="comment").start()
+
+
+def _instruction(it, sym, price, equity, st, head, auto_post=False, copied=False):
     lev = it.get("leverage") or DEFAULT_LEV
     lines = [head]
     if it.get("misread"):
         lines.append("⚠️ Kartı tam okuyamadım: sayıları Telegram'dan bir kontrol et")
     if sym and auto_post and autotrade.note():
-        return _card(it, sym, price, equity, st, head)
+        return _card(it, sym, price, equity, st, head, copied)
     if not sym:
         return "\n".join(lines + ["⚠️ BingX'te %s diye bir vadeli kontrat bulamadım" % it["name"]])
     name = _short(sym)
@@ -580,9 +684,9 @@ def _handle(items, prices, equity, auto_post, actions=None, post=""):
                     old["entry"] = it["their_entry"]
                 elif change and change[0] == "again":
                     head = "🔁 %s %s: %s, yeniden girmiş" % (who, name, it["side"].upper())
-                    out.append((_instruction(it, sym, price, equity, st, head, copied) if price else head) +
+                    out.append((_instruction(it, sym, price, equity, st, head, auto_post, copied) if price else head) +
                                _ask_him(sym, it["side"], copied, auto_post))
-                    old["offer"] = _offer(it, "again")
+                    old["offer"], it["fresh"] = _offer(it, "again"), (sym, price)
                     old["entry"], old["t"], old["stop"] = it["their_entry"], time.time(), _their_stop(it)
                     if copied and price:
                         actions.append(("again", dict(_plan(it, sym, price, st, "again", post), total=False)))
@@ -613,12 +717,13 @@ def _handle(items, prices, equity, auto_post, actions=None, post=""):
                 out.append("ℹ️ %s, %s %s paylaştı: %s ile aynı işlem, yeni değil." % (who, name, it["side"].upper(), owner))
                 continue
             head = "%s %s: %s %s" % ("🆕" if auto_post else "📋", who, name, it["side"].upper())
-            out.append(_instruction(it, sym, price, equity, st, head, copied) + _ask_him(sym, it["side"], copied, auto_post) if sym else
-                       _instruction(it, None, None, equity, st, head))
+            out.append(_instruction(it, sym, price, equity, st, head, auto_post, copied) +
+                       _ask_him(sym, it["side"], copied, auto_post) if sym else _instruction(it, None, None, equity, st, head))
             if sym:
                 st["signals"].append({"trader": who, "symbol": sym, "side": it["side"], "open": True,
                                       "entry": it.get("their_entry") or price, "size": it.get("size"), "t": time.time(),
                                       "stop": _their_stop(it), "offer": _offer(it)})
+                it["fresh"] = (sym, price)
                 if copied:
                     actions.append(("open", _plan(it, sym, price, st, "open", post)))
         _save(st)
@@ -726,7 +831,7 @@ def _expire():
         log("copytrade", "stops not checked:", repr(e)[:120])
 
 
-def auto(parts, text, sender, notify, late=False):
+def auto(parts, text, sender, notify, late=False, talk=True):
     """A post telegram_watch found. Raises when reading or prices fail, so the watcher tries the post again.
     late: written while the server was down. What they closed meanwhile must still be closed; nothing is opened."""
     _expire()
@@ -752,6 +857,8 @@ def auto(parts, text, sender, notify, late=False):
     for m in msgs:
         notify(m)
     autotrade.submit(actions, notify)
+    if talk and autotrade.note():
+        _talk([(it, sym, price) for it in items for sym, price in [it.get("fresh") or (None, None)] if price], notify)
     return len(msgs)
 
 
@@ -883,7 +990,7 @@ def _check_run(sym, price, notify):
         return until()
     try:
         stamp = time.strftime("%H:%M:%S")
-        n = auto([], "$%s short açtım. Giriş %s, kaldıraç 10x. (%s)" % (name, bingx._p(price), stamp), sender, say)
+        n = auto([], "$%s short açtım. Giriş %s, kaldıraç 10x. (%s)" % (name, bingx._p(price), stamp), sender, say, talk=False)
         steps.append(("Gönderiyi okudu", bool(n)))
         if n:
             steps.append(("Short, Cross, 10x açtı ve stopu koydu", wait(held, CHECK_WAIT)))
@@ -1036,27 +1143,39 @@ def _size_rule(st):
         "onların oranı · bir işlem stopta en fazla bakiyenin %%%g'i" % (st["risk"] * 100))
 
 
-def _open_lines():
-    """Every position on BingX, his own too, and who opened it (28 Dec: "it does not show the trade that is open")."""
-    held = autotrade.held()
+def _open_keys(ps):
+    return {"%s|%s" % (p.get("symbol"), _side(p)) for p in ps or []}
+
+
+def _side(p):
+    side = str(p.get("positionSide", "")).lower()
+    return side if side in ("long", "short") else "long" if bingx._num(p.get("positionAmt")) > 0 else "short"
+
+
+def _account():
+    """The positions on BingX, or None when they cannot be read."""
     try:
-        ps = bingx._positions()
+        return bingx._positions()
     except Exception as e:
         log("copytrade", "positions unreadable:", str(e)[:120])
-        ps = None
+        return None
+
+
+def _open_lines(ps):
+    """Every position on BingX, his own too, and who opened it (28 Dec: "it does not show the trade that is open")."""
+    held = autotrade.held()
     if not ps:                                                # BingX answers empty for a moment now and then
         mine = ", ".join(k.replace("-USDT|", " ").upper() for k in sorted(held))
         return ["📂 *BingX'te açık*: " + ("okunamadı" if ps is None else "yok") + (" · benim açtığım: " + mine if mine else "")]
     out = ["📂 *BingX'te açık*"]
     for p in ps:
-        side, sym = str(p.get("positionSide", "")).lower(), str(p.get("symbol", "?"))
-        if side not in ("long", "short"):
-            side = "long" if bingx._num(p.get("positionAmt")) > 0 else "short"
+        side, sym = _side(p), str(p.get("symbol", "?"))
         entry, mark, lev = (bingx._num(p.get(k)) for k in ("avgPrice", "markPrice", "leverage"))
         out.append("%s %s %s%s%s%s%s · *%s*" % (
             "🤖" if "%s|%s" % (sym, side) in held else "✋", _short(sym), side.upper(), " %gx" % lev if lev else "",
             " · giriş %s" % bingx._p(entry) if entry else "", " · şimdi %s" % bingx._p(mark) if mark else "",
-            " · %+.2f USDT" % bingx._num(p.get("unrealizedProfit")) if p.get("unrealizedProfit") not in (None, "") else "",
+            (" · %+.2f USDT" % bingx._num(p.get("unrealizedProfit")) if p.get("unrealizedProfit") not in (None, "") else "") + (
+                " (ROI %+.0f%%)" % (_sign(side) * (mark / entry - 1) * lev * 100) if entry and mark and lev else ""),
             "ben açtım" if "%s|%s" % (sym, side) in held else "sen açtın"))
     return out
 
@@ -1090,7 +1209,8 @@ def _cmd_status(text, m):
            None if st["liq"] else "🏦 Kasaları: " + (", ".join("%s %s USDT" % (k, "{:,.0f}".format(v).replace(",", "."))
                                      for k, v in sorted(st["bank"].items())) or "ayarlı değil (boyut yarım açılır)"),
            "📡 " + telegram_watch.status_line(), autotrade.status_line()]
-    out += [""] + _open_lines()
+    account = _account()
+    out += [""] + _open_lines(account)
     out = [line for line in out if line is not None]          # their account plays no part in the liquidation rule
     recent = [s for s in st["signals"] if not _reposted(st, s["trader"], s["symbol"], s["side"], s.get("entry"))][-8:]
     if recent:
@@ -1102,12 +1222,14 @@ def _cmd_status(text, m):
         out.append("")
         out.append("*Traderların paylaştıkları* (onların işlemi)")
         for s in reversed(recent):                               # 28 Dec: a green dot looked as if he were in it
+            hand = "%s|%s" % (s["symbol"], s["side"]) in _open_keys(account)
             mine = held.get("%s|%s" % (s["symbol"], s["side"]), {}).get("trader") == s["trader"]
             out.append("%s %s %s %s · onun girişi %s · %s" % (
                 "⚪" if not s["open"] else "🤖" if mine else "📰",
                 datetime.datetime.fromtimestamp(s["t"], config.TZ).strftime("%d.%m %H:%M"), s["trader"],
                 _short(s["symbol"]) + " " + s["side"].upper(), bingx._p(s["entry"]),
-                "o kapattı" if not s["open"] else "*ben de içindeyim*" if mine else "*ben girmedim*" + (
+                "o kapattı" if not s["open"] else "*ben de içindeyim*" if mine else
+                "*sen elle girdin*" if hand else "*ben girmedim*" + (
                     _way_in(s, prices) if id(s) in offered else "")))
     else:
         out.append("")
@@ -1172,6 +1294,7 @@ def _how(st):
         "- All cross positions together stay under %g times the balance; isolated ones and vouchers are not counted." % autotrade.OPEN_SIZE,
         "- A trade you only reported: you enter it when he writes 'trade gir COIN' (within 24 hours, same size and checks). Then you "
         "follow that trader's closes for it; an addition needs his word again.",
+        "- With each new trade you send a card (profit or loss at the target and the stop, ROI on the margin) and a short comment.",
         "- Positions he opened by hand are his: you never close or change them.",
         "- Every step is sent to him on WhatsApp and to the laptop screen; recent_alerts shows those messages.",
         "- He controls it by writing: trade durum, trade kontrol (opens and closes one small real trade as a test), trade dur "

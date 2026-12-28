@@ -495,8 +495,9 @@ def test_a_telegram_post_hands_the_plan_over_and_says_so(ex, monkeypatch):
     monkeypatch.setattr(copytrade, "_prices", lambda: {"INJ-USDT": 20.0})
     said = []
     copytrade.auto([], "INJ short", "alfa", said.append)
-    assert said[0] == ("*🆕 Alfa: INJ SHORT*\n💵 13.78 USDT · 10x Cross\n📍 Giriş 20.0000 · şimdi 20.0000\n"
-                       "🛡 Stop 21.0000 · en fazla -0.69 USDT\n⚡ Giriyorum…")
+    assert said[0] == ("*🆕 Alfa: INJ SHORT*\n💵 Pozisyon 13.78 USDT (teminat 1.38) · 10x Cross\n📍 Giriş 20.0000 · şimdi 20.0000\n"
+                       "🛡 Stop 21.0000 → -0.69 USDT (ROI -50%, bakiye -0.6%)\n"
+                       "🎯 Hedef vermemiş; lehine her %10 → +1.38 USDT (ROI +100%)\n⚡ Giriyorum…")
     (name, (p, _)), = got
     assert name == "_open" and p["stop"] == 21.0 and p["lev"] == 10.0 and p["kind"] == "open"
 
@@ -982,7 +983,8 @@ def test_the_status_shows_his_own_open_trade_and_who_opened_it(word, monkeypatch
     real = word.positions
     monkeypatch.setattr(bingx, "_positions", lambda: [dict(p, avgPrice="3100", leverage="31", unrealizedProfit="0.61") for p in real()])
     status = word.tell("trade durum")
-    assert "✋ ETH SHORT 31x · giriş 3100.00 · şimdi 3000.00 · +0.61 USDT · *sen açtın*" in status and "ben açtım" not in status
+    assert "✋ ETH SHORT 31x · giriş 3100.00 · şimdi 3000.00 · +0.61 USDT (ROI +100%) · *sen açtın*" in status
+    assert "ben açtım" not in status
     word.post()
     word.tell("trade gir DOGE")
     assert "🤖 DOGE LONG" in word.tell("trade durum") and "*sen açtın*" in word.tell("trade durum")
@@ -1005,3 +1007,115 @@ def test_a_long_whose_price_fell_is_entered_at_todays_price_not_at_his(word):
     word.pos.clear()
     word.prices["DOGE-USDT"] = 0.095
     assert "uzaklaştı, girmem" in word.tell("trade durum")
+
+
+# ---------------------------------------------------------------- what a trade can bring, and Jarvis's comment on it
+@pytest.fixture
+def comments(monkeypatch):
+    """The comments of the real code, but in this thread: returns the list they are told to."""
+    class Now:
+        def __init__(self, target, **kw):
+            self.start = target
+    monkeypatch.setattr(copytrade.threading, "Thread", Now)
+
+
+def _market(monkeypatch, **ticker):
+    real = bingx._get
+
+    def get(path, params=None, signed=False):
+        if (params or {}).get("symbol") and path.endswith("quote/ticker"):
+            return dict({"lastPrice": "0.1", "lowPrice": "0.09", "highPrice": "0.11", "priceChangePercent": "12"}, **ticker)
+        if path.endswith("premiumIndex"):
+            return {"lastFundingRate": "0.0001"}
+        return real(path, params, signed)
+    monkeypatch.setattr(bingx, "_get", get)
+
+
+def test_the_card_says_what_stop_and_target_bring(word):
+    """28 Dec: he wants loss, gain and ROI worked out for each trade, of both traders."""
+    word.post()                                                          # long 0.1, stop 0.08, target 0.13, 10x, balance 223.18
+    card = word.said[-1]
+    assert "Pozisyon 24.80 USDT (teminat 2.48) · 10x Cross" in card
+    assert "🛡 Stop 0.08 → -4.96 USDT (ROI -200%, bakiye -2.2%)" in card
+    assert "🎯 Hedef 0.13 → +7.44 USDT (ROI +300%, bakiye +3.3%)" in card and "Kazanç kaybın 1.5 katı" in card
+    assert "Giriyorum" not in card and card.endswith("yaz: *trade gir DOGE*")        # only reported: he decides
+    storage.save(copytrade.STATE, {"signals": []})
+    word.post(side="short", stop=None, target=None)
+    card = word.said[-1]
+    assert "uzağa koydum) → -24.80 USDT (ROI -1000%" in card and "lehine her %10 → +2.48 USDT (ROI +100%)" in card
+    storage.save(copytrade.STATE, {"signals": []})
+    word.post(side="long", stop="0.08", target="0.09")                   # a target the price has already passed
+    assert "🎯 Hedef 0.09\n" in word.said[-1] and "katı" not in word.said[-1]
+
+
+def _say(word, monkeypatch, text):
+    """The reader reads the post, the comment model says text."""
+    asked = []
+
+    def call(contents, **kw):
+        if isinstance(contents, str) and contents.startswith("You are Jarvis. A trader"):
+            asked.append(contents)
+            if isinstance(text, Exception):
+                raise text
+            return types.SimpleNamespace(text=text, candidates=[])
+        return types.SimpleNamespace(text=json.dumps({"trades": [word.reads]}), candidates=[])
+    monkeypatch.setattr(llm, "call", call)
+    return asked
+
+
+def test_a_short_comment_follows_each_new_trade(word, comments, monkeypatch):
+    _market(monkeypatch)
+    asked = _say(word, monkeypatch, "Hedef stoptan uzak, bu güzel. Ama Beta biraz geç kalmış olabilir, DOGE dün çok koştu.")
+    word.post()
+    assert word.said[-1] == "🧠 *DOGE LONG yorumum:* Hedef stoptan uzak, bu güzel. Ama Beta biraz geç kalmış olabilir, DOGE dün çok koştu."
+    assert "🆕 Beta" in word.said[-2] and "+12.0%" in asked[0] and "+0.0100%" in asked[0] and ": 50." in asked[0]
+    word.post()                                                          # the same card again: no second comment
+    assert len(asked) == 1
+    word.post("kapattım", status="closed")
+    assert len(asked) == 1
+
+
+@pytest.mark.parametrize("said", ["Hedefe %30 var, güzel.", "Hemen açtım, hayırlısı.", "Kesinlikle kazanırız.", "", "x" * 400,
+                                  llm.LLMUnavailable("busy")])
+def test_a_comment_with_made_up_numbers_or_claims_is_replaced(word, comments, monkeypatch, said):
+    _market(monkeypatch)
+    _say(word, monkeypatch, said)
+    word.post()
+    assert word.said[-1] == ("🧠 *DOGE LONG yorumum:* Kazanç ve kayıp birbirine yakın, oran olarak ortalama bir işlem. "
+                             "Fiyat son bir günde zaten bu yöne gitmiş, biraz geç kalmış olabiliriz.")
+
+
+def test_the_copied_traders_order_does_not_wait_for_the_comment(word, monkeypatch):
+    """Opening stays automatic: the comment comes after the order was handed over, and its failure changes nothing."""
+    order = []
+    monkeypatch.setattr(at, "submit", lambda actions, notify: order.append([a[0] for a in actions]))
+    monkeypatch.setattr(copytrade, "_talk", lambda fresh, notify: order.append(len(fresh)))
+    copytrade.auto([], "DOGE long", "trader_Alfa", word.said.append)
+    assert order == [["open"], 1]
+    copytrade.auto([], "DOGE long", "trader_Alfa", word.said.append, talk=False)
+    assert len(order) == 3
+
+
+def test_a_broken_comment_never_reaches_the_order(word, comments, monkeypatch):
+    def broken(*a):
+        raise ValueError("bug")
+    monkeypatch.setattr(copytrade, "_comment", broken)
+    copytrade.auto([], "DOGE long", "trader_Alfa", word.said.append)
+    assert len(word.entries()) == 1 and "DOGE-USDT|long" in at.held() and "açıldı" in word.said[-1]
+
+
+@pytest.mark.parametrize("facts, words", [
+    ({"ratio": 0.5}, "sık tutması"), ({"ratio": 3.0}, "Oran güzel"), ({"ratio": None}, "Hedef vermediği"),
+    ({"ratio": None, "own_stop": False}, "Ne stop ne hedef"), ({"ratio": 0.2, "own_stop": False}, "Kendi stopu yok"),
+    ({"ratio": 3.0, "day": -9.0}, "yönüne karşı"), ({"ratio": 3.0, "day": 9.0}, "geç kalmış")])
+def test_the_plain_comment_fits_the_trade(facts, words):
+    f = dict({"away": 0, "stop": 10, "own_stop": True, "target": None, "day": None, "place": None, "funding": None}, **facts)
+    assert words in copytrade._plain_comment({"side": "long"}, f)
+
+
+def test_the_status_knows_that_he_entered_by_hand(word):
+    """28 Dec: he holds the first trader's short by hand, and the list said "I did not enter"."""
+    word.post()
+    word.pos[("DOGE-USDT", "long")] = 100
+    status = word.tell("trade durum")
+    assert "*sen elle girdin*" in status and "ben girmedim" not in status and "✋ DOGE LONG" in status
