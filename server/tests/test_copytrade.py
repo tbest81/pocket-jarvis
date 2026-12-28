@@ -586,7 +586,7 @@ def test_status_help_and_ordinary_words(bx):
     auto(bx, card(entry="0.24182", stop="0.31", leverage="10"))
     status = brain.ask("trade durum", store=False)
     assert "Bakiye: *124.00 USDT*" in status and "birebir onların oranı" in status and "ayarlı değil" in status
-    assert "Alfa INIT SHORT · giriş 0.2418" in status and "Telegram:" in status
+    assert "📰" in status and "Alfa INIT SHORT · onun girişi 0.24182 · *ben girmedim*" in status and "Telegram:" in status
     assert "trade kasa alfa" in brain.ask("trade yardım", store=False)
     for word in ("ok", "tamam", "evet", "kaydet"):                        # no longer commands of this skill
         assert all(not rx.search(word) for rx, _ in ct.COMMANDS)

@@ -11,6 +11,7 @@ from ..log import log
 
 MORNING = os.environ.get("MORNING_TIME", "08:30")
 LEARN = os.environ.get("LEARN_TIME", "03:30")
+AUTO_MEMORY = os.environ.get("JARVIS_AUTO_MEMORY", "0") == "1"      # 28 Dec: "it saves things by itself all the time"
 BRIEF_DEADLINE = 120
 
 BRIEF = (
@@ -68,7 +69,7 @@ def _at(hhmm):
 
 def _tick(ctx, st, now):
     """One look at the clock (every 20 s): the briefing once at MORNING, learning once in the 30 minutes after
-    LEARN (at most 3 tries if it fails). st keeps what was done today."""
+    LEARN (at most 3 tries if it fails), only with JARVIS_AUTO_MEMORY=1. st keeps what was done today."""
     if (now.hour, now.minute) == _at(MORNING) and st["sent"] != now.date():
         st["sent"] = now.date()
         try:
@@ -76,6 +77,8 @@ def _tick(ctx, st, now):
         except Exception as e:
             log("briefing", "failed:", str(e)[:150])
             ctx.notify("Good morning, sir. My briefing failed today (%s)." % str(e)[:80])
+    if not AUTO_MEMORY:                        # memory holds only what he asked for
+        return
     h, m = _at(LEARN)
     if now.hour == h and m <= now.minute < m + 30 and st["learned"] != now.date():
         st["tries"] += 1

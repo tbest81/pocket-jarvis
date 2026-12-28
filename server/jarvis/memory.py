@@ -4,8 +4,13 @@ import re
 from . import storage
 
 FILE = "memory.txt"
-ASKED = re.compile(r"\b(?:remember|memor\w*|keep in mind|don'?t forget|note (?:that|this|down)|save|"
-                   r"hat[ıi]rla\w*|unutma\w*|akl[ıi]nda|kaydet\w*|haf[ıi]za\w*|not (?:al|et)\w*)\b", re.I)
+# only a request counts, not a mention: until 28 Dec "remind me" (hatırlat), "do you remember" or "why did you save" passed too
+ASKED = re.compile(r"(?<!do you )(?<!you )\bremember (?:that|this|my|it|i\b|i'm)|\bkeep (?:it |this |that )?in mind\b|"
+                   r"\bdon'?t forget (?:that|this|i\b|my)|\bnote (?:that|this|down)\b|\bnot (?:al|et)\b|\bunutma\b|"
+                   r"(?<!you )\b(?:save|add|put|store|write) (?:\w+ ){1,12}?(?:to|in|into) (?:your |the )?memory\b|"
+                   r"(?<!you )\bsave (?:this|that|it)\b|"
+                   r"\b(?:bunu|[şs]unu|onu|diye)\s+(?:de\s+)?(?:hat[ıi]rla|kaydet)\b|\bakl[ıi]nda (?:tut|bulunsun|kals[ıi]n)\b|"
+                   r"\bhaf[ıi]za\w*\s+(?:\w+\s+)?(?:kaydet|ekle|yaz|al|at|koy)\b", re.I)
 # true for a moment only: 25 Dec the list held "He is talking by voice on his laptop right now" and a long closed days before
 PASSING = re.compile(r"\bright now\b|\bat the moment\b|\bby voice\b|\bUSDT\b|\bleverage\b|\b(?:stop[- ]loss|take[- ]profit)\b|"
                      r"\b(?:opened|holds?|closed)\b.*\b(?:long|short|position)\b", re.I)

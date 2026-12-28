@@ -441,6 +441,9 @@ def test_learning_tries_at_most_three_times_per_night():
     briefing._learn_once = broken
     h, m = briefing._at(briefing.LEARN)
     st = {"sent": None, "learned": None, "tries": 0}
+    briefing._tick(Ctx(), st, _at(h, m))
+    assert not briefing.AUTO_MEMORY and not tries            # nothing is saved by itself unless he switches it on
+    briefing.AUTO_MEMORY = True
     try:
         for i in range(10):
             briefing._tick(Ctx(), st, _at(h, m + i))
@@ -448,6 +451,7 @@ def test_learning_tries_at_most_three_times_per_night():
         briefing._tick(Ctx(), st, _at(h, m, day=18))
         assert len(tries) == 4                               # a new night tries again
     finally:
+        briefing.AUTO_MEMORY = False
         briefing._learn_once = saved
 
 

@@ -8,6 +8,7 @@ with its own trading key; here the account key is only used to READ his balance.
 
 The model only READS the post. Every number in the message is computed here in code.
 Messages to him are in Turkish: these are numbers he must not misread."""
+import datetime
 import json
 import re
 import threading
@@ -505,6 +506,15 @@ def _match(st, sym, side, trader):
     return None
 
 
+def _reposted(st, who, sym, side, entry):
+    """Whose trade this is when someone else shows it: 28 Dec the second trader "had" the first one's short, with the same
+    average to the cent. Only for a trader who is not copied; a copied one's own trade is never taken for a repost."""
+    if who in st["follow"] or not entry:
+        return None
+    return next((s["trader"] for s in st["signals"] if s["trader"] in st["follow"] and s["symbol"] == sym and s["side"] == side
+                 and s["open"] and s.get("entry") and abs(s["entry"] / entry - 1) < 1e-4), None)
+
+
 def _closed_match(st, sym, it):
     """The position a closing post means. A closing card is sometimes read with the wrong direction: when they hold the
     coin only the other way round, that one is meant."""
@@ -597,6 +607,10 @@ def _handle(items, prices, equity, auto_post, actions=None, post=""):
                 continue
             if sym and not price:
                 out.append("⚠️ %s %s: BingX fiyatı gelmedi" % (who, name))
+                continue
+            owner = _reposted(st, who, sym, it["side"], it.get("their_entry")) if auto_post and sym else None
+            if owner:
+                out.append("ℹ️ %s, %s %s paylaştı: %s ile aynı işlem, yeni değil." % (who, name, it["side"].upper(), owner))
                 continue
             head = "%s %s: %s %s" % ("🆕" if auto_post else "📋", who, name, it["side"].upper())
             out.append(_instruction(it, sym, price, equity, st, head, copied) + _ask_him(sym, it["side"], copied, auto_post) if sym else
@@ -928,6 +942,8 @@ def _offers(st, word=None):
         it = s.get("offer") or {"name": _short(s["symbol"]), "side": s["side"], "trader": s["trader"],      # stored before 28 Dec
                                 "their_entry": s.get("entry"), "stop": s.get("stop"), "kind": "open"}
         mine = "%s|%s" % (s["symbol"], s["side"]) in held
+        if _reposted(st, s["trader"], s["symbol"], s["side"], s.get("entry")):
+            continue
         if s["open"] and time.time() - s["t"] < OFFER and mine == (mine and it["kind"] in ("add", "again")) and (
                 not word or _names(word) & _names(_short(s["symbol"]))):
             out.append((s, it))
@@ -1035,14 +1051,19 @@ def _cmd_status(text, m):
                                      for k, v in sorted(st["bank"].items())) or "ayarlı değil (boyut yarım açılır)"),
            "📡 " + telegram_watch.status_line(), autotrade.status_line()]
     out = [line for line in out if line is not None]          # their account plays no part in the liquidation rule
-    recent = st["signals"][-8:]
+    recent = [s for s in st["signals"] if not _reposted(st, s["trader"], s["symbol"], s["side"], s.get("entry"))][-8:]
     if recent:
+        held, offered = autotrade._load()["held"], [id(s) for s, _ in _offers(st)] if autotrade.mode() != "off" else []
         out.append("")
-        out.append("*Son işlemler*")
-        for s in reversed(recent):
-            out.append("%s %s %s %s %s · giriş %s%s" % (
-                "🟢" if s["open"] else "⚪", time.strftime("%d.%m %H:%M", time.localtime(s["t"])), s["trader"], _short(s["symbol"]),
-                s["side"].upper(), bingx._p(s["entry"]), "" if s["open"] else " · kapandı"))
+        out.append("*Traderların paylaştıkları* (onların işlemi)")
+        for s in reversed(recent):                               # 28 Dec: a green dot looked as if he were in it
+            mine = held.get("%s|%s" % (s["symbol"], s["side"]), {}).get("trader") == s["trader"]
+            out.append("%s %s %s %s · onun girişi %s · %s" % (
+                "⚪" if not s["open"] else "🤖" if mine else "📰",
+                datetime.datetime.fromtimestamp(s["t"], config.TZ).strftime("%d.%m %H:%M"), s["trader"],
+                _short(s["symbol"]) + " " + s["side"].upper(), bingx._p(s["entry"]),
+                "o kapattı" if not s["open"] else "*ben de içindeyim*" if mine else "*ben girmedim*" + (
+                    " (girmem için: trade gir %s)" % _short(s["symbol"]) if id(s) in offered else "")))
     else:
         out.append("")
         out.append("👀 Pusudayım. %s işlem attığı an buradayım." % st["follow"][0])

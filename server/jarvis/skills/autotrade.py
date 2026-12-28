@@ -723,7 +723,7 @@ def status_line():
         return "Otomatik işlem: kapalı (işlem anahtarı yok)"
     text = {"off": "⏸ Otomatik işlem kapalı", "dry": "🧪 Prova modu, gerçek emir yok", "live": "🟢 CANLI, gerçek emir"}[st["mode"]]
     held = ", ".join(k.replace("-USDT|", " ").upper() for k in st["held"])
-    return "%s\n📂 Açık: %s" % (text, held or "yok")
+    return "%s\n📂 Botun açtığı: %s" % (text, held or "yok")
 
 
 def _set(m):

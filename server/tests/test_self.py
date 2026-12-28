@@ -85,6 +85,19 @@ def test_only_what_he_asks_for_is_saved():
     assert len(memory.lines()) == 5
 
 
+@pytest.mark.parametrize("said, asks", [
+    ("yarın 8'de hatırlat", False), ("bana ödevi hatırlatır mısın", False), ("hatırlıyor musun dün ne dedim", False),
+    ("do you remember what I said", False), ("do you remember that film?", False), ("memory ye bazen kafasına göre kaydediyor", False),
+    ("neden kaydettin", False), ("bunu kaydetme", False), ("save the file", False), ("did you save it?", False),
+    ("what is in your memory", False), ("hafızanda ne var", False), ("don't forget to breathe", False), ("unutmadım", False),
+    ("remember I like tea", True), ("please remember that my exam is in May", True), ("don't forget that I am vegan", True),
+    ("bunu hafızaya ekle", True), ("çayı şekersiz içtiğimi unutma", True), ("sınavım 20 ocakta diye kaydet", True),
+    ("add my shoe size to your memory", True), ("not al: kargo geldi", True), ("aklında bulunsun", True)])
+def test_a_mention_of_memory_is_not_a_request_to_save(said, asks):
+    """28 Dec: "it saves things by itself". "Remind me" (hatırlat) and "do you remember" passed as a request."""
+    assert bool(memory.ASKED.search(said)) is asks
+
+
 def test_passing_things_are_not_learned(monkeypatch):
     from jarvis.skills import briefing
     storage.write_text("archive.jsonl", '{"t": "x", "u": "hi", "a": "hello"}\n'

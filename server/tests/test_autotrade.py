@@ -811,7 +811,8 @@ def word(check, monkeypatch):
     monkeypatch.setattr(llm, "run", lambda *a, **k: llm.Result("Fine, sir.", [], "m"))
     check.post = lambda text="DOGE long", **kw: (check.reads.update(kw), copytrade.auto([], text, "trader_Beta", check.said.append))
     check.tell = lambda text: brain.ask(text, store=False)
-    return check
+    yield check
+    storage.save(at.STATE, {})
 
 
 def test_a_reported_trade_is_entered_only_on_his_word(word):
@@ -933,3 +934,41 @@ def test_a_change_of_rules_that_nobody_made_never_reaches_him(word, monkeypatch)
     assert word.tell("tell me something") == brain.HONEST_FAIL
     monkeypatch.setattr(llm, "run", lambda *a, **k: llm.Result("I cannot change my settings from here, sir.", [], "m"))
     assert word.tell("tell me something").startswith("I cannot change")
+
+
+def test_the_status_says_which_trades_are_his_and_in_his_own_time(word, monkeypatch):
+    """28 Dec: a green dot in front of every reported trade looked as if Jarvis had entered them, an hour off."""
+    import datetime
+    from zoneinfo import ZoneInfo
+    monkeypatch.setattr(copytrade.config, "TZ", ZoneInfo("Asia/Tokyo"))
+    word.post()
+    status = word.tell("trade durum")
+    assert "🟢 CANLI" in status and "Botun açtığı: yok" in status and status.count("🟢") == 1
+    line = next(x for x in status.splitlines() if "Beta DOGE" in x)
+    when = datetime.datetime.fromtimestamp(copytrade._load()["signals"][0]["t"], ZoneInfo("Asia/Tokyo")).strftime("%d.%m %H:%M")
+    assert line.startswith("📰 " + when) and "*ben girmedim* (girmem için: trade gir DOGE)" in line
+    word.tell("trade gir DOGE")
+    status = word.tell("trade durum")
+    assert "🤖" in status and "*ben de içindeyim*" in status and "Botun açtığı: DOGE LONG" in status and "girmedim" not in status
+    word.post("DOGE kapattım", status="closed")
+    status = word.tell("trade durum")
+    assert "⚪" in status and "o kapattı" in status and "Botun açtığı: yok" in status and "içindeyim" not in status
+
+
+def test_a_repost_of_the_copied_traders_trade_is_not_a_new_one(word):
+    """28 Dec 05:13: the second trader "had" the first one's short, with the same average to the cent."""
+    now = at.time.time()
+    first = {"trader": "Alfa", "symbol": "DOGE-USDT", "side": "long", "open": True, "entry": 0.1, "t": now, "stop": 0.08}
+    storage.save(copytrade.STATE, {"signals": [first]})
+    word.post()
+    assert "Alfa ile aynı işlem, yeni değil" in word.said[-1] and len(copytrade._load()["signals"]) == 1
+    storage.save(copytrade.STATE, {"signals": [first, dict(first, trader="Beta")]})             # stored before the fix
+    status = word.tell("trade durum")
+    assert "Alfa DOGE" in status and "Beta DOGE" not in status and word.tell("trade gir DOGE").startswith("*👍 Alfa")
+    storage.save(copytrade.STATE, {"signals": [first]})
+    word.post(entry="0.101")
+    assert "🆕 Beta" in word.said[-1] and len(copytrade._load()["signals"]) == 2                 # his own trade in the same coin
+    storage.save(copytrade.STATE, {"signals": [dict(first, trader="Beta")]})
+    word.reads["entry"] = "0.1"
+    copytrade.auto([], "DOGE long 2", "trader_Alfa", word.said.append)
+    assert not any("aynı işlem" in x for x in word.said[-2:]) and len(copytrade._load()["signals"]) == 2
