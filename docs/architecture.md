@@ -54,7 +54,14 @@ profit and the side of the stop must agree with it, otherwise a different model 
 does not, the trade is only reported. A trade that was only reported keeps its numbers
 for 24 hours: `trade gir COIN` (his own message, no model involved) sends it through the same checks; a yes in other
 words only gets that command back. A trade command that is not written exactly ("trade gir ARC LONG") gets a fixed answer that
-nothing was done; it never reaches the model, which once made up a decision of its own. Coin names may be one letter long (H). Every new trade comes as the same card, with the
+nothing was done; it never reaches the model, which once made up a decision of its own. Coin names may be one letter long (H).
+
+One trade told in two chats (a trader's own channel and the group) is one trade: every signal remembers the chat it came from.
+A card that follows words without an entry only fills the entry in; a card with other numbers within half an hour, the same
+part close within 6 hours and the card of a trade closed less than 6 hours ago open or close nothing when they come from the
+other chat; sizes are only compared within one chat (it may be another account of his). A close counts wherever it is told.
+`telegram_login.py ekle` adds a chat and keeps the chosen ones; for a channel it also stores whose it is, because the posts
+there do not say so. Every new trade comes as the same card, with the
 result at the stop and at the target worked out in code (USDT, ROI on the margin, share of the balance). After the order
 is handed over, a thread of its own sends a short comment: a model words it from facts read on BingX, and a sentence with
 a number or a claim of an order in it is replaced by one made in code. `trade durum` shows every position open on BingX and who

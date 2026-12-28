@@ -81,7 +81,7 @@ def _words(post):
 
 def _sender(m, chat):
     return " ".join(str(x) for x in (m.post_author, getattr(m.sender, "username", ""),
-                                     getattr(m.sender, "first_name", ""), chat["title"]) if x)
+                                     getattr(m.sender, "first_name", ""), chat["title"], chat.get("trader")) if x)
 
 
 def _is_image(m):
@@ -131,7 +131,7 @@ async def _handle(client, chat, post, notify):
     sender = _sender(first, chat)
     from . import copytrade
     try:
-        n = await asyncio.to_thread(copytrade.auto, parts, text, sender, notify, **late)
+        n = await asyncio.to_thread(copytrade.auto, parts, text, sender, notify, src=str(chat["id"]), **late)
         log("telegram", "post %d read, %d trades" % (first.id, n))
         _tries.pop(key, None)
         return True

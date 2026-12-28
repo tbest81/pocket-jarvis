@@ -28,6 +28,7 @@ LIQ = 10                   # "trade liq 10", the trader's own advice (25 Dec): o
 TYPICAL = {tuple(config.TRADERS)[0]: 130_000}      # the middle one of the sizes he showed in six months, for a card that shows none
 FAR = {"short": 1.0, "long": 0.5}      # stop for a trade posted without one, distance from the price
 SAME_CUT = 1800            # seconds in which an equal cut is taken for the same one told twice
+ELSEWHERE = 6 * 3600       # a trader may tell one trade in two chats (his own channel and the group), the second time this much later
 TRADERS = tuple(config.TRADERS)      # nobody else's trade is followed, whatever a card in the topic says
 MAIN = TRADERS[0]
 FOLLOW = (MAIN,)           # whose trades are OPENED by itself. 24 Dec: copying the second one's last six months lost money with
@@ -264,10 +265,24 @@ def _change(old, it, price=None):
     return None
 
 
-def _same_cut(old, share):
+def _same_cut(old, share, src=""):
     """The traders post one cut in both topics (a card and a sentence): the second telling is not a second cut."""
-    t, before = old.get("cut") or (0, 0)
-    return time.time() - t < SAME_CUT and abs(before - share) < 0.1
+    t, before, where = (list(old.get("cut") or (0, 0)) + [""])[:3]
+    return time.time() - t < (ELSEWHERE if _other(where, src) else SAME_CUT) and abs(before - share) < 0.1
+
+
+def _other(a, b):
+    """Two different chats, both known."""
+    return bool(a and b and a != b)
+
+
+def _over(st, it, sym, src):
+    """A card of a trade that is already closed, arriving late in the other chat: it must not be opened again."""
+    entry = it.get("their_entry")
+    return bool(entry) and any(
+        s["symbol"] == sym and s["side"] == it["side"] and s["trader"] == it["trader"] and not s["open"] and _other(s.get("src"), src)
+        and time.time() - s.get("over", 0) < ELSEWHERE and abs(s["entry"] / entry - 1) < (0.01 if s.get("guess") else 0.001)
+        for s in st["signals"] if s.get("entry"))
 
 
 def _part(x):
@@ -645,11 +660,12 @@ def _yours(sym, side, who, account):
     return "\n%s*Bu sende elle açık, ben dokunmam: BingX'ten sen kapat.*" % config.URGENT if key in account else ""
 
 
-def _handle(items, prices, equity, auto_post, actions=None, post="", late=0, account=()):
+def _handle(items, prices, equity, auto_post, actions=None, post="", late=0, account=(), src=""):
     """The messages for one post's trades; remembers new ones, marks closes. auto_post: read from Telegram (only
     fresh positions get instructions there: an update on one never seen would come in at a price nobody traded).
     actions: a list that gets what autotrade should do with this post (Telegram posts only).
-    late: seconds since it was written when Jarvis could not read it then: closes count, a new trade is only reported."""
+    late: seconds since it was written when Jarvis could not read it then: closes count, a new trade is only reported.
+    src: the chat it was posted in; the same trade told in two chats is one trade."""
     actions = [] if actions is None else actions
     with storage.lock(STATE):
         st = _load()
@@ -673,12 +689,12 @@ def _handle(items, prices, equity, auto_post, actions=None, post="", late=0, acc
                         (" (kart %s%%)" % it["pnl"]) if it.get("pnl") else "",
                         "" if auto_post and autotrade.note() else " Sende de aynı oranda kapat.") +
                         (_yours(sym, it["side"], who, account) if auto_post and sym else ""))
-                    if old and _same_cut(old, it["part"]):
+                    if old and _same_cut(old, it["part"], src):
                         out[-1] = "ℹ️ %s %s: az önceki küçültmenin tekrarı saydım, ikinci kez kapatmadım." % (who, name)
                     elif old:
                         if auto_post:
                             actions.append(("reduce", sym, it["side"], it["part"], who))
-                        old["cut"] = [time.time(), it["part"]]
+                        old["cut"] = [time.time(), it["part"], src]
                         if old.get("size"):                   # so the next card is not read as a second cut
                             old["size"] *= 1 - it["part"]
                 continue
@@ -688,7 +704,7 @@ def _handle(items, prices, equity, auto_post, actions=None, post="", late=0, acc
                         for s in st["signals"]:              # what the others only showed of this trade is over with it
                             if _reposted(st, s["trader"], s["symbol"], s["side"], s.get("entry")) == who and s["symbol"] == sym:
                                 s["open"] = False
-                        old["open"] = False
+                        old["open"], old["over"] = False, time.time()
                         if auto_post:
                             actions.append(("close", sym, it["side"], who))
                     pct = (" (kart %s%%)" % it["pnl"]) if it.get("pnl") else ""
@@ -697,7 +713,14 @@ def _handle(items, prices, equity, auto_post, actions=None, post="", late=0, acc
                         _yours(sym, it["side"], who, account) if auto_post and sym else ""))
                 continue
             if old:
-                change = _change(old, it, price)
+                other = _other(old.get("src"), src)            # his card there can be of another account: sizes do not compare
+                if old.get("guess") and it.get("their_entry") and time.time() - old["t"] < (ELSEWHERE if other else SAME_CUT):
+                    old["entry"], old["guess"] = it["their_entry"], False      # first told in words only: this is its card
+                change = _change(old, dict(it, size=None) if other else it, price)
+                if change and other and time.time() - old["t"] < SAME_CUT:
+                    out.append("ℹ️ %s %s %s: aynı işlemi başka yerde farklı rakamla (giriş %s) paylaştı, ikinci kez girmedim." % (
+                        who, name, it["side"].upper(), bingx._p(it["their_entry"])))
+                    continue
                 if change and change[0] == "late":
                     out.append("ℹ️ %s %s %s: ortalama girişi %s olmuş (önce %s). Ekleme eski, fiyat uzaklaşmış; "
                                "kopyalamıyorum." % (who, name, it["side"].upper(), bingx._p(it["their_entry"]),
@@ -708,7 +731,7 @@ def _handle(items, prices, equity, auto_post, actions=None, post="", late=0, acc
                     out.append((_instruction(it, sym, price, equity, st, head, auto_post, copied) if price else head) +
                                _ask_him(sym, it["side"], copied, auto_post))
                     old["offer"], it["fresh"] = _offer(it, "again"), (sym, price)
-                    old["entry"], old["t"], old["stop"] = it["their_entry"], time.time(), _their_stop(it)
+                    old["entry"], old["t"], old["stop"], old["src"] = it["their_entry"], time.time(), _their_stop(it), src
                     if copied and price:
                         actions.append(("again", dict(_plan(it, sym, price, st, "again", post), total=False)))
                 elif change and change[0] == "add":
@@ -725,14 +748,17 @@ def _handle(items, prices, equity, auto_post, actions=None, post="", late=0, acc
                         (_yours(sym, it["side"], who, account) if auto_post else ""))
                     if auto_post:
                         actions.append(("reduce", sym, it["side"], change[1], who))
-                    old["cut"] = [time.time(), change[1]]
-                if it.get("size") and not it.get("misread") and (change or not old.get("size")):
+                    old["cut"] = [time.time(), change[1], src]
+                if not other and it.get("size") and not it.get("misread") and (change or not old.get("size")):
                     old["size"] = it["size"]
                 continue
             if auto_post and it.get("new") is False:
                 continue
             if sym and not price:
                 out.append("⚠️ %s %s: BingX fiyatı gelmedi" % (who, name))
+                continue
+            if auto_post and sym and _over(st, it, sym, src):
+                out.append("ℹ️ %s %s %s: kapattığı işlemin kartını başka yerde de paylaştı, yeni değil." % (who, name, it["side"].upper()))
                 continue
             owner = _reposted(st, who, sym, it["side"], it.get("their_entry")) if auto_post and sym else None
             if owner:
@@ -746,7 +772,7 @@ def _handle(items, prices, equity, auto_post, actions=None, post="", late=0, acc
             if sym:
                 st["signals"].append({"trader": who, "symbol": sym, "side": it["side"], "open": True,
                                       "entry": it.get("their_entry") or price, "size": it.get("size"), "t": time.time(),
-                                      "stop": _their_stop(it), "offer": _offer(it)})
+                                      "stop": _their_stop(it), "offer": _offer(it), "src": src, "guess": not it.get("their_entry")})
                 it["fresh"] = (sym, price)
                 if copied:
                     actions.append(("open", _plan(it, sym, price, st, "open", post)))
@@ -880,7 +906,7 @@ def _keep_held():
             _save(st)
 
 
-def auto(parts, text, sender, notify, late=0, talk=True):
+def auto(parts, text, sender, notify, late=0, talk=True, src=""):
     """A post telegram_watch found. Raises when reading or prices fail, so the watcher tries the post again.
     late: how many seconds ago it was written, when that was too long ago (the server was down). What they closed
     meanwhile must still be closed; a trade they opened is told but not entered (he can: "trade gir")."""
@@ -906,7 +932,7 @@ def auto(parts, text, sender, notify, late=0, talk=True):
     actions = []
     account = _account()
     msgs = _handle(items, _prices(), _equity(), auto_post=True, actions=actions, post=(sender + "|" + text)[:300], late=late,
-                   account=None if account is None else _open_keys(account))
+                   account=None if account is None else _open_keys(account), src=src)
     for m in msgs:
         try:
             notify(m)

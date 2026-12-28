@@ -1437,3 +1437,117 @@ def test_a_one_letter_name_hides_nothing_in_a_comment(letter, comments, monkeypa
     _say(letter, monkeypatch, "Güzel duruyor, hemen açtım.")
     letter.post("A long", symbol="A")
     assert "açtım" not in letter.said[-1] and "A LONG yorumum:" in letter.said[-1]
+
+
+# ---------------------------------------------------------------- the same trade told in two chats (28 Dec: his own channel)
+@pytest.fixture
+def two(word, monkeypatch):
+    word.reads = {"symbol": "DOGE", "side": "short", "status": "open", "entry": "0.1", "stop": None, "target": None, "leverage": "10",
+                  "new": True}
+    clock = [0.0]
+    real = copytrade.time.time
+    monkeypatch.setattr(copytrade.time, "time", lambda: real() + clock[0])
+
+    def post(src, text="DOGE short", after=0, **kw):
+        clock[0] += after
+        word.reads.update(kw)
+        copytrade.auto([], text, "trader_Alfa", word.said.append, src=src)
+    word.where = post
+    word.later = lambda seconds: clock.__setitem__(0, clock[0] + seconds)
+    word.size = lambda: word.pos.get(("DOGE-USDT", "short"), 0)
+    return word
+
+
+def test_one_card_in_two_chats_is_one_trade(two):
+    two.where("group")
+    two.where("channel", after=3600)
+    assert len(two.entries()) == 1 and at._load()["held"]["DOGE-USDT|short"]["entries"] == 1
+
+
+@pytest.mark.parametrize("second, after", [("channel", 3 * 3600), ("group", 600)])
+def test_told_in_words_first_and_then_with_its_card(two, second, after):
+    """Without an entry in the words, a card 2% away looked like a second entry, and the position was doubled."""
+    two.where("group", "DOGE short girdim", entry=None)
+    two.where(second, after=after, entry="0.102")
+    assert len(two.entries()) == 1
+    assert [s["entry"] for s in copytrade._load()["signals"] if s["symbol"] == "DOGE-USDT"] == [0.102]
+
+
+def test_words_first_and_a_new_card_much_later_is_a_new_entry(two):
+    two.where("group", "DOGE short girdim", entry=None)
+    two.where("group", after=3600, entry="0.102")
+    assert len(two.entries()) == 2                                  # the same chat, an hour later: he went in again
+
+
+def test_a_card_of_another_account_right_after_is_the_same_trade(two):
+    two.where("group", size="1000")
+    two.where("channel", after=300, entry="0.102")
+    assert len(two.entries()) == 1 and "başka yerde farklı rakamla" in two.said[-1]
+    two.where("channel", after=3600, entry="0.1025")
+    assert len(two.entries()) == 2                                  # later on it is a new entry, also when only told there
+
+
+def test_sizes_of_two_accounts_are_not_compared(two):
+    raw = {"size_value": "1000", "size_unit": "USDT"}
+    old = {"entry": 0.1, "size": 1000.0}
+    assert copytrade._change(old, {"their_entry": 0.1, "size": 400.0}) == ("cut", 0.6)      # what it would be in the same chat
+    two.where("group", **raw)
+    with storage.lock(copytrade.STATE):
+        st = copytrade._load()
+        st["signals"][-1]["size"] = 1000.0
+        copytrade._save(st)
+    whole = two.size()
+    two.later(3600)
+    it = {"name": "DOGE", "side": "short", "closed": False, "trader": "Alfa", "their_entry": 0.1, "size": 400.0, "new": None, "stop": None,
+          "stop_pct": None, "target": None, "leverage": 10, "misread": False, "reason": ""}
+    actions = []
+    copytrade._handle([dict(it)], two.prices, 200.0, True, actions, src="channel")
+    assert not actions and two.size() == whole and copytrade._load()["signals"][-1]["size"] == 1000.0
+    copytrade._handle([dict(it)], two.prices, 200.0, True, actions, src="group")
+    assert actions[0][0] == "reduce" and actions[0][3] == pytest.approx(0.6)
+
+
+def test_the_size_of_the_other_account_is_not_kept(two):
+    """No size on the first card: the one of the other chat must not become the measure for the next card here."""
+    two.where("group")
+    two.later(3600)
+    it = {"name": "DOGE", "side": "short", "closed": False, "trader": "Alfa", "their_entry": 0.1, "size": 1000.0, "new": None, "stop": None,
+          "stop_pct": None, "target": None, "leverage": 10, "misread": False, "reason": ""}
+    actions = []
+    copytrade._handle([dict(it)], two.prices, 200.0, True, actions, src="channel")
+    copytrade._handle([dict(it, size=400.0)], two.prices, 200.0, True, actions, src="group")
+    assert not actions and copytrade._load()["signals"][-1]["size"] == 400.0
+
+
+def test_a_half_closed_in_two_chats_is_one_half(two):
+    two.where("group")
+    whole = two.size()
+    two.where("group", "yarısını kapattım", closed_pct=50, new=None)
+    half = two.size()
+    two.where("channel", "yarısını kapattım", after=3 * 3600)
+    assert half == pytest.approx(whole / 2, rel=0.02) and two.size() == half
+    two.where("channel", "yarısını kapattım", after=7 * 3600)
+    assert two.size() < half                                        # much later it is another one
+
+
+def test_a_late_card_of_a_closed_trade_opens_nothing(two):
+    two.where("group")
+    two.where("group", "kapattım", status="closed")
+    assert not two.size()
+    two.where("channel", after=1800, status="open")
+    assert len(two.entries()) == 1 and "kapattığı işlemin kartını" in two.said[-1]
+    two.where("channel", after=60, entry="0.1015")
+    assert len(two.entries()) == 2                                  # another entry: really a new trade
+
+
+def test_the_same_chat_may_open_the_same_trade_again(two):
+    two.where("group")
+    two.where("group", "kapattım", status="closed")
+    two.where("group", "yeniden DOGE short", after=1800, status="open")
+    assert len(two.entries()) == 2
+
+
+def test_a_close_told_only_in_the_other_chat_closes(two):
+    two.where("group")
+    two.where("channel", "DOGE kapattım", after=600, status="closed")
+    assert not two.size() and "ben de çıktım" in two.said[-1]

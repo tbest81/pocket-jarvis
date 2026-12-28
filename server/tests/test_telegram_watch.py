@@ -54,17 +54,18 @@ class Client:
 def seen(monkeypatch):
     storage.save(tw.STATE, {"-100": 0})
     tw._tries.clear()
-    calls, lates = [], []
+    calls, lates, chats = [], [], []
 
-    def auto(parts, text, sender, notify, late=False):
+    def auto(parts, text, sender, notify, late=False, src=""):
         if seen_error[0]:
             raise seen_error[0]
         calls.append((len(parts), text, sender))
         lates.append(late)
+        chats.append(src)
         return 1
     seen_error = [None]
     monkeypatch.setattr(copytrade, "auto", auto)
-    return pytypes.SimpleNamespace(calls=calls, late=lates, error=seen_error, said=[])
+    return pytypes.SimpleNamespace(calls=calls, late=lates, chats=chats, error=seen_error, said=[])
 
 
 def check(client, seen, admins=frozenset({ADMIN}), chat=CHAT):
@@ -254,3 +255,56 @@ def test_a_shared_x_post_brings_its_words(seen):
 def test_a_one_letter_coin_in_the_text_is_worth_reading():
     assert tw.WORTH.search("$H tp geldi") and tw.WORTH.search("$INJ tp geldi")
     assert not tw.WORTH.search("bugün 100$ yemek yedim") and not tw.WORTH.search("günaydın")
+
+
+def test_a_traders_own_channel_says_whose_trade_it_is_and_which_chat(seen):
+    chat = dict(CHAT, title="Gunluk", trader="Alfa")
+    check(Client(msg(1, "$ZEC short.", sender=-55)), seen, admins=None, chat=chat)
+    assert "Alfa" in seen.calls[0][2] and copytrade._who("?", "", seen.calls[0][2]) == "Alfa"
+    assert seen.chats == [str(CHAT["id"])]
+
+
+def _dialog(id, name, group=False, username=None, forum=False):
+    return pytypes.SimpleNamespace(id=id, name=name, is_group=group, is_channel=True,
+                                   entity=pytypes.SimpleNamespace(username=username, forum=forum))
+
+
+def _login(monkeypatch, tmp_path, answers, args, dialogs):
+    """Runs telegram_login.main() with a made-up Telegram; returns what it saved and what it asked."""
+    path, asked = str(tmp_path / "telegram.json"), []
+
+    class C:
+        def __init__(self, *a, **k):
+            self.session = pytypes.SimpleNamespace(save=lambda: "s2")
+
+        start = connect = disconnect = lambda self, **k: None
+
+        def iter_dialogs(self):
+            return dialogs
+
+    for name, attrs in (("telethon.sync", {"TelegramClient": C}), ("telethon.sessions", {"StringSession": lambda s: s})):
+        monkeypatch.setitem(sys.modules, name, pytypes.SimpleNamespace(**attrs))
+    telegram_login.save({"api_id": 1, "api_hash": "h", "session": "s", "chats": [{"id": -1, "title": "Grup", "topics": [4, 9]}]}, path)
+    monkeypatch.setattr(telegram_login, "PATH", path)
+    monkeypatch.setattr(telegram_login, "save", lambda d, p=path, f=telegram_login.save: f(d, p))
+    monkeypatch.setattr(sys, "argv", ["telegram_login.py"] + args)
+    monkeypatch.setattr("builtins.input", lambda q="": (asked.append(q), answers.pop(0))[1])
+    telegram_login.main()
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)["chats"], asked
+
+
+def test_a_channel_is_added_without_losing_the_chosen_topics(monkeypatch, tmp_path, capsys):
+    dialogs = [_dialog(-1, "Grup", group=True, forum=True), _dialog(-2, "Haber"), _dialog(-3, "Gunluk", username="alfa2020")]
+    chats, asked = _login(monkeypatch, tmp_path, ["2"], ["ekle"], dialogs)
+    assert chats == [{"id": -1, "title": "Grup", "topics": [4, 9]}, {"id": -3, "title": "Gunluk", "topics": [], "trader": "Alfa"}]
+    out = capsys.readouterr().out
+    assert "kalıyor): Grup (2 sekme)" in out and "1) Haber" in out and "Okunacaklar: Grup (2 sekme), Gunluk (Alfa)" in out
+
+
+def test_whose_channel_it_is_is_asked_when_its_name_does_not_say(monkeypatch, tmp_path):
+    dialogs = [_dialog(-1, "Grup", group=True), _dialog(-2, "Gunluk"), _dialog(-3, "Karma"), _dialog(-4, "Sohbet", group=True)]
+    chats, asked = _login(monkeypatch, tmp_path, ["1 2 3", "7", "2", ""], ["ekle"], dialogs)
+    assert [c.get("trader") for c in chats] == [None, "Beta", None, None] and len(asked) == 4      # a group is never asked about
+    chats, _ = _login(monkeypatch, tmp_path, ["2", "1"], [], dialogs)
+    assert [c["id"] for c in chats] == [-2]                                                         # without "ekle": chosen anew
