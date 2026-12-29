@@ -186,12 +186,46 @@ def test_names_of_coins():
 
 def test_the_transcriber_is_told_the_commands_and_the_coins(mic, monkeypatch):
     mic.post()
-    seen = []
-    monkeypatch.setattr(llm, "call", lambda parts, **k: seen.append(parts) or type("R", (), {"text": "trade durum", "candidates": []}))
+    seen = _hears(monkeypatch, "treat the room", "trade durum")
     assert voice._route_transcribe({"audio_b64": "AAAA"}) == {"text": "trade durum"}
-    assert "'trade gir COIN'" in seen[0][1] and "Coins he may name now: DOGE." in seen[0][1] and "really what he said" in seen[0][1]
+    assert "'trade gir COIN'" in seen[1] and "Coins he may name now: DOGE." in seen[1] and "really what he said" in seen[1]
     monkeypatch.setattr(at, "held", lambda: 1 / 0)
     assert "trade durum" in spoken.hint()
+
+
+def _hears(monkeypatch, *answers):
+    """The transcriber answers these one after the other; returns the prompts it got."""
+    prompts, left = [], list(answers)
+
+    def call(parts, **k):
+        prompts.append(parts[1])
+        a = left.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return type("R", (), {"text": a, "candidates": []})
+    monkeypatch.setattr(llm, "call", call)
+    return prompts
+
+
+@pytest.mark.parametrize("heard", ["", "What time is it?", "open Spotify", "müziği kapat", "take a straight road", "thank you"])
+def test_the_commands_are_not_put_into_the_transcribers_mouth(mic, monkeypatch, heard):
+    """29 Dec 15:53: he said something short, the prompt was full of trade commands, and "trade durum" was written down."""
+    mic.post()
+    seen = _hears(monkeypatch, heard)
+    assert voice._route_transcribe({"audio_b64": "AAAA"}) == {"text": heard}
+    assert len(seen) == 1 and "trade" not in seen[0].lower() and "DOGE" not in seen[0]
+
+
+@pytest.mark.parametrize("heard, again, wake, text", [
+    ("close doge", "close DOGE", False, "close DOGE"),                                        # one of his coins is named
+    ("tred durum", "", False, "tred durum"), ("trades", RuntimeError("busy"), False, "trades"),      # nothing better: the first stays
+    ("Hey Jarvis, treat gear doge", "Hey Jarvis, trade gir DOGE", True, "Jarvis, trade gir DOGE"),
+    ("Hey Jarvis, treat gear doge", "trade gir DOGE", True, "Jarvis, treat gear doge")])       # the call must not get lost
+def test_a_trade_is_listened_to_twice(mic, monkeypatch, heard, again, wake, text):
+    mic.post()
+    seen = _hears(monkeypatch, heard, again)
+    assert voice._route_transcribe({"audio_b64": "AAAA", "wake": wake})["text"] == text
+    assert len(seen) == 2 and "'trade durum'" not in seen[0] and "'trade durum'" in seen[1]
 
 
 def test_the_question_and_the_yes_are_remembered(mic, monkeypatch):

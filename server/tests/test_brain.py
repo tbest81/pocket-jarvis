@@ -10,6 +10,7 @@ import types as pytypes
 os.environ["JARVIS_DATA"] = tempfile.mkdtemp()
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import pytest  # noqa: E402
 from google.genai import types  # noqa: E402
 
 from jarvis import brain, config, llm, registry, storage  # noqa: E402
@@ -234,3 +235,21 @@ def test_tool_result_part_on_old_library_without_ids():
         assert part.function_response.name == "get_weather"
     finally:
         llm.types.FunctionResponse = real
+
+
+@pytest.mark.parametrize("asked, clock", [
+    ("what time is it?", True), ("What's the time now, Jarvis?", True), ("Can you tell me what time it is please", True),
+    ("saat kaç", True), ("Jarvis, saat kaç oldu?", True),
+    ("what time is it in New York?", False), ("what time is my exam", False), ("saat kaçta sınavım var", False)])
+def test_the_clock_is_read_by_code(monkeypatch, asked, clock):
+    """29 Dec 15:53: the model said "It is 3:56 PM"."""
+    import datetime
+
+    class Now(datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 29, 0, 5, tzinfo=tz)
+    monkeypatch.setattr(brain.datetime, "datetime", Now)
+    monkeypatch.setattr(brain, "answer", lambda *a, **k: "model")
+    monkeypatch.setattr(brain.registry, "COMMANDS", brain.CORE_COMMANDS)
+    assert brain.ask(asked, store=False) == ("It is 12:05 AM, sir." if clock else "model")

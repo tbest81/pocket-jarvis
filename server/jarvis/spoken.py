@@ -153,13 +153,28 @@ def _enter(word):
         s["trader"], name, s["side"], " with real money" if autotrade.mode() == "live" else " as a test order")
 
 
-def hint():
-    """For the transcriber: the commands are Turkish words in English talk, and the coins are not in any dictionary."""
+# How "trade durum" and the like are written by somebody who does not know the commands: "treat the room", "traits", "tred" ...
+_MENTIONS = re.compile(r"\b(?:tr[ea]{1,2}[iy]?[dt]e?s?|trading|durum\w*|po[sz]i[ts]\w*|[iİıI][sşSŞ]lem\w*|coins?)\b", re.I)
+
+
+def _known():
     from .skills import autotrade, copytrade
     try:
-        coins = [k.split("|")[0] for k in autotrade.held()] + [s["symbol"] for s, _ in copytrade._offers(copytrade._load())]
+        return [k.split("|")[0] for k in autotrade.held()] + [s["symbol"] for s, _ in copytrade._offers(copytrade._load())]
     except Exception:
-        coins = []
+        return []
+
+
+def mentions_trades(text):
+    """Is a trade or one of the coins in it? Only then is the transcriber told the commands and asked to listen once more. Told
+    before it had heard anything, it wrote "trade durum" for a word it could not make out (29 Dec, twice)."""
+    return bool(_MENTIONS.search(text) or _coins(text, _known()))
+
+
+def hint():
+    """For the second listening: the commands are Turkish words in English talk, and the coins are not in any dictionary."""
+    from .skills import copytrade
+    coins = _known()
     return (" He may also say one of his trade commands, always written like this: 'trade durum', 'trade gir COIN', 'trade kapat COIN', "
             "'trade kapat', 'trade dur'.%s Write these only if that is really what he said, never for a noise or a word you cannot make "
             "out." % (

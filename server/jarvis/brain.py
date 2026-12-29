@@ -272,7 +272,18 @@ def _cmd_remember(text, m):
     return "Noted. I will remember that, sir."
 
 
+def _cmd_time(text, m):
+    now = datetime.datetime.now(config.TZ)
+    return "It is %d:%s, sir." % (now.hour % 12 or 12, now.strftime("%M %p"))
+
+
+# The clock is read by code: on 29 Dec at 15:53 the model said "3:56 PM".
+_TIME = re.compile(r"^\W*(?:(?:hey|ok(?:ay)?|so|and|please|jarvis|can you|could you|do you|tell me|know)\W+)*"
+                   r"(?:what(?:'?s| is) the time|what time is it|what time it is|the time|saat ka[çc](?: oldu)?)"
+                   r"(?:\W+(?:now|right now|please|jarvis|sir|[şs]imdi))*\W*$", re.I)
+
 CORE_COMMANDS = [
+    (_TIME, _cmd_time),
     (re.compile(r"^\s*(?:memory|hafıza|hafiza)\s*\?\s*$", re.I), _cmd_memory),
     (re.compile(r"^\s*forget\s+(\d+)\s*$", re.I), _cmd_forget),
     (re.compile(r"^\s*(?:forget everything|hepsini unut)\s*$", re.I), _cmd_forget_all),

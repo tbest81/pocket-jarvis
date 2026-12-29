@@ -168,7 +168,9 @@ A microphone can mishear, so `spoken.py` stands in front of every spoken message
 "enter the DOGE trade", is turned into the exact command and said back with what it would do ("close HOME short, now about -2.59
 dollars. Yes or no?"). Only a plain yes as the very next message, within 2 minutes and in the same place, carries it out; the same
 goes for every command that changes a setting. No model is involved. A typed command goes through at once. The
-transcriber is told the commands and the names of the coins he may mean, since they are in no dictionary.
+commands and coins are in no dictionary, so when the first transcript mentions a trade or one of his coins, the recording is
+transcribed once more, now with their names in the prompt. The first time the prompt does not know them: when it did, it wrote
+"trade durum" for a word it could not make out.
 
 ### Background jobs
 

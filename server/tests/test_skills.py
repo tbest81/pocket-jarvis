@@ -302,7 +302,7 @@ def test_a_wake_up_counts_only_when_he_was_really_called(monkeypatch, answer, ca
     assert voice._route_transcribe({"audio_b64": "T0dH", "wake": True}) == want
     # the model writes down, it does not judge: told "when in doubt, not called" it refused two clear calls in a row
     asked = fake.contents[1]
-    assert "Hey Jarvis" in asked and "trade durum" in asked and "NOT CALLED" not in asked and "Servis" not in asked
+    assert "Hey Jarvis" in asked and "NOT CALLED" not in asked and "Servis" not in asked
 
 
 # ================================================================ usage report and warnings

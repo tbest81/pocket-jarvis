@@ -38,8 +38,9 @@ TRANSCRIBE_PROMPT = (
     "Transcribe this voice message exactly as spoken, in its original language. The speaker usually talks to his "
     "assistant in ENGLISH (with a Turkish accent); he uses Turkish only for names, song or video titles, or when a "
     "whole sentence is clearly Turkish, so prefer an English reading when the audio is ambiguous. The assistant is "
-    "named Jarvis, so a name at the start that sounds like Jarvis (e.g. Servis, Carvis) is 'Jarvis'. Output only "
-    "the transcript. If it is silent or unintelligible, output nothing.")
+    "named Jarvis, so a name at the start that sounds like Jarvis (e.g. Servis, Carvis) is 'Jarvis'; never write a name "
+    "that is not said. Output only the transcript. If it is silent, only a noise or music, or too unclear to make out, "
+    "output nothing; never guess what he might have said.")
 # The microphone on the laptop is always on and its small "hey jarvis" detector is often wrong. On 29 Dec it took talk in the
 # room for a call twice, and TRANSCRIBE_PROMPT, which expects the name, wrote "Jarvis." for a bump. So here nothing is expected.
 # It only writes down; whether he was called is decided here by the name in the first words. (The first version let the model
@@ -59,13 +60,23 @@ CALLED = re.compile(
 
 
 # ---------------------------------------------------------------- transcription
+def _written(part, asked, seconds):
+    return llm.text_of(llm.call([part, asked], models=config.FAST_MODELS + config.STRONG_MODELS, deadline_s=seconds))
+
+
 def _route_transcribe(req):
     audio = base64.b64decode(req.get("audio_b64", ""))
     part = llm.types.Part.from_bytes(data=audio, mime_type=(req.get("mime") or "audio/ogg").split(";")[0])
     wake = bool(req.get("wake"))
-    resp = llm.call([part, (WAKE_PROMPT if wake else TRANSCRIBE_PROMPT) + spoken.hint()],
-                    models=config.FAST_MODELS + config.STRONG_MODELS, deadline_s=25)
-    text = llm.text_of(resp)
+    asked = WAKE_PROMPT if wake else TRANSCRIBE_PROMPT
+    text = _written(part, asked, 25)
+    if spoken.mentions_trades(text):          # his commands are in no dictionary: once more, now with their names
+        try:
+            again = _written(part, asked + spoken.hint(), 8)
+            if not NONSPEECH.match(again) and (CALLED.match(again) or not CALLED.match(text)):
+                text = again
+        except Exception as e:
+            log("voice", "second listening failed:", repr(e)[:120])
     if wake:
         m = CALLED.match(text)
         said = m.group("said").strip() if m else ""
