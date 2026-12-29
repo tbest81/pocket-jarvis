@@ -831,7 +831,7 @@ def test_talk_or_a_new_card_of_an_old_trade_goes_the_usual_way(mine):
     mine.post("ZEC hakkında ilk buraya yazıyorum", card("ZECUSDT", new=True), who="alfa")        # no direction: not a call
     assert mine.orders == [] and _open("Alfa").count(("short", True)) == 2
     said = mine.post("", card("ZECUSDT", entry="285.5", price="286", new=True), who="alfa", pictures=["card"])
-    assert [a[0] for a in mine.orders] == ["again"] and "yeniden girmiş" in said
+    assert [a[0] for a in mine.orders] == ["open"] and "🆕" in said and _open("Alfa").count(("short", True)) == 2
 
 
 def test_the_copy_of_the_other_trader_is_not_his_business(mine):
@@ -882,3 +882,162 @@ def test_more_words_of_a_close_are_read_at_all(mine):
         assert tw.WORTH.search(text), text
     assert not tw.WORTH.search("günaydın arkadaşlar") and ct.concerns("CLO ne yapıyor") and ct.concerns("#uni")
     assert not ct.concerns("yakın clo") and not ct.concerns("BTC")
+
+
+# ---------------------------------------------------------------- old and new trades, told in two chats (see also test_two_chats.py)
+@pytest.fixture
+def chats(mine, monkeypatch):
+    """post(chat, text, hours=…, **card): one post of Alfa about ZEC; copies are opened and closed as ordered. No trades to begin with."""
+    clock, real = [0.0], ct.time.time
+    monkeypatch.setattr(ct.time, "time", lambda: real() + clock[0])
+    storage.save(ct.STATE, dict(ct._load(), signals=[]))
+    mine.held.clear()
+
+    def post(chat, text, hours=0.0, price=None, card_=True, **kw):
+        clock[0] += hours * 3600
+        mine.price["ZEC-USDT"] = price or mine.price["ZEC-USDT"]
+        if card_ and "entry" in kw:
+            kw.setdefault("price", str(mine.price["ZEC-USDT"]))
+        mine.reads, mine.said[:], mine.orders[:] = [card("ZECUSDT", **kw)], [], []
+        ct.auto(["card"] if card_ else [], text, "alfa", mine.said.append, src=chat)
+        for a in mine.orders:
+            key = "ZEC-USDT|" + (a[1]["side"] if isinstance(a[1], dict) else a[2])
+            if a[0] == "close":
+                mine.held.pop(key, None)
+            else:
+                mine.held.setdefault(key, {"trader": "Alfa"})
+        return [a[0] for a in mine.orders]
+    chats_ = pytypes.SimpleNamespace(post=post, said=mine.said, held=mine.held)
+    return chats_
+
+
+def test_a_late_second_telling_of_a_close_spares_the_new_trade(chats):
+    done = dict(status="closed")
+    assert chats.post("A", "ZEC short", price=300, entry="300", new=True) == ["open"]
+    assert chats.post("B", "ZEC short", hours=.1, entry="300", new=True) == []
+    assert chats.post("A", "ZEC kapattım", hours=5, price=280, **done) == ["close"]
+    assert chats.post("A", "ZEC short", hours=1, price=290, entry="290", new=True) == ["open"]
+    assert chats.post("B", "ZEC kapattım", hours=1, card_=False, **done) == [] and "yeni işleme dokunmadım" in chats.said[0]
+    assert "trade kapat ZEC" in chats.said[0] and chats.held
+    assert chats.post("B", "ZEC kapattım", hours=1, card_=False, **done) == ["close"]                  # its second one is the new trade's
+
+
+def test_a_close_with_the_card_of_the_new_trade_closes_it(chats):
+    done = dict(status="closed")
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    chats.post("A", "ZEC kapattım", hours=5, price=280, **done)
+    chats.post("A", "ZEC short", hours=1, price=290, entry="290", new=True)
+    assert chats.post("B", "ZEC kapattım", hours=1, entry="300", **done) == []
+    chats.post("B", "ZEC short", entry="290", new=True)
+    assert chats.post("B", "ZEC kapattım", hours=1, entry="290", **done) == ["close"]
+
+
+@pytest.mark.parametrize("told, kw", [(True, dict(card_=False)), (False, dict(entry="290.5"))])
+def test_a_close_only_told_in_the_other_chat_closes_the_new_trade(chats, told, kw):
+    """The chat has told the new trade already, or the card shows its entry: then it is not the old close told late."""
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    chats.post("A", "ZEC kapattım", hours=5, price=280, status="closed")
+    chats.post("A", "ZEC short", hours=1, price=290, entry="290", new=True)
+    if told:
+        assert chats.post("B", "ZEC short", hours=.2, entry="290", new=True) == []
+    assert chats.post("B", "ZEC kapattım", hours=1, status="closed", **kw) == ["close"]
+
+
+def test_an_addition_told_only_in_the_other_chat(chats):
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    assert chats.post("B", "ZEC ekleme yaptım", hours=2, price=307, entry="303.5") == ["add"]
+
+
+def test_an_addition_near_the_price_is_no_new_trade(chats):
+    """5 Nov: "I added a little", the average half a percent beside the price, was taken for going in anew."""
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    assert chats.post("A", "ZEC ekleme yaptım", hours=2, price=305.5, entry="304.5") == ["add"]
+    chats.held.clear()                                        # without a copy it would have been opened
+    assert chats.post("A", "ZEC ekleme yaptım", hours=2, price=311, entry="310") == ["add"]
+
+
+def test_going_in_anew_forgets_who_told_the_trade_before(chats):
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    chats.post("B", "ZEC short", hours=.1, entry="300", new=True)
+    assert chats.post("A", "ZEC short", hours=50, price=350, entry="350", new=True) == ["again"]
+    assert chats.post("A", "ZEC kapattım", hours=1, status="closed") == ["close"]
+    assert chats.post("B", "ZEC short", hours=.5, price=340, entry="350", new=True) == []
+
+
+def test_a_close_ends_every_record_of_the_trade(chats):
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    st = ct._load()
+    st["signals"].append(dict(st["signals"][0]))
+    ct._save(st)
+    assert chats.post("A", "ZEC kapattım", hours=1, status="closed") == ["close"]
+    assert not any(s["open"] for s in ct._load()["signals"])
+
+
+@pytest.mark.parametrize("hours, entry", [(.1, "306"), (3, "293"), (20, "300"), (3, None)])
+def test_the_same_opening_hours_later_with_the_numbers_of_his_other_account(chats, hours, entry):
+    """Until 29 Dec half an hour was the limit: after that a card 2% away doubled the position."""
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    assert chats.post("B", "ZEC short", hours=hours, new=True, **({"entry": entry, "price": entry} if entry else {})) == []
+
+
+def test_an_addition_told_in_both_chats_is_one(chats):
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    assert chats.post("A", "ZEC ekleme yaptım", hours=2, price=320, entry="310") == ["add"]
+    assert chats.post("B", "ZEC short", hours=3, entry="300.5") == []                                  # the opening, late
+    assert chats.post("B", "ZEC ekleme yaptım", entry="309") == []                                     # and the addition
+    assert chats.post("A", "ZEC ekleme yaptım", hours=30, price=322, entry="311") == ["add"]           # a small step, but he says so
+
+
+def test_an_addition_to_a_trade_that_is_over_opens_nothing(chats):
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    chats.post("A", "ZEC kapattım", hours=1, status="closed")
+    for new in (None, True):
+        assert chats.post("B", "ZEC ekleme yaptım", hours=1, entry="300", new=new) == [] and "açık değil, girmedim" in chats.said[0]
+    assert chats.post("B", "Yeni işlem ZEC short, bunu da ekledim", hours=30, price=350, entry="350", new=True) == ["open"]
+
+
+def test_two_halves_told_twice_are_two_halves(chats):
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    half = dict(closed_pct=50, card_=False)
+    assert chats.post("A", "ZEC yarısını kapattım", hours=1, **half) == ["reduce"]
+    assert chats.post("A", "ZEC yarısını kapattım", hours=1, **half) == ["reduce"]
+    assert [chats.post("B", "ZEC yarısını kapattım", hours=8, **half) for _ in range(3)] == [[], [], ["reduce"]]
+
+
+@pytest.mark.parametrize("text, kw, orders", [
+    ("ZEC short", dict(entry="301", price=280), []), ("ZEC short", dict(entry="306", price=280), []),
+    ("ZEC short", dict(card_=False, new=True), []), ("ZEC tekrar short", dict(card_=False, new=True), ["open"]),
+    ("ZEC short", dict(entry="280", price=280, new=True), ["open"])])
+def test_a_closed_trade_told_late_in_the_other_chat(chats, text, kw, orders):
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    chats.post("A", "ZEC kapattım", hours=1, status="closed")
+    assert chats.post("B", text, hours=1, **kw) == orders
+    if not orders:
+        assert "yeni değil" in chats.said[0] or "girmedim" in chats.said[0]
+
+
+def test_a_card_with_the_old_numbers_long_after_is_not_passed_over_in_silence(chats):
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    chats.held.clear()                                        # the copy was stopped out, he never wrote how his ended
+    assert chats.post("A", "", hours=90, price=300.5, entry="300.4") == [] and "yeni mi eski mi belli değil" in chats.said[0]
+    chats.held["ZEC-USDT|short"] = {"trader": "Alfa"}
+    assert chats.post("A", "", hours=90, price=300.5, entry="300.4") == [] and not chats.said
+
+
+def test_what_was_told_last_stays_in_the_memory(chats):
+    st = ct._load()
+    now = ct.time.time()
+    st["signals"] = [{"symbol": "S%d" % i, "side": "short", "trader": "Alfa", "open": i == 0, "t": now - 9000 + i, "entry": 1.0,
+                      "over": now if i == 1 else None} for i in range(ct.KEEP + 20)]
+    ct._save(st)
+    kept = [s["symbol"] for s in ct._load()["signals"]]
+    assert len(kept) == ct.KEEP and kept[:2] == ["S0", "S1"] and kept[-1] == "S%d" % (ct.KEEP + 19) and "S2" not in kept
+
+
+def test_a_trade_put_back_without_its_entry_does_not_break_the_reading(chats):
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    st = ct._load()
+    st["signals"][-1].update(entry=None, at={"A": 300.0})
+    ct._save(st)
+    chats.post("A", "ZEC ekleme yaptım", hours=2, price=320, entry="310")
+    assert "önce ?" in chats.said[0]

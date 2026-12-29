@@ -185,6 +185,20 @@ moved later. So that he never has to guess, every post about an open copy that l
 and the command for getting out (`_nothing_done`); so is a post that sounds like a close without saying of what (`_unread`).
 A post changed afterwards in Telegram is not seen.
 
+### Old and new trades, and two chats
+
+A trade can be told in the group and in the trader's own channel, minutes or hours apart, with the numbers of two accounts, and the
+next trade on the same coin can begin before the other chat has told the end of the last one. What keeps them apart is that inside
+one chat posts come in order: every trade remembers which chats have told it (`in`), its last change (`told`), each cut (`cuts`) and
+its end (`ended`), and every entry it has shown (`entry`, `at`, `was`). So a close in a chat that has not told the newer trade yet
+belongs to the older one (`_older_one`), a card of the other account is no addition for a day (`_catching_up`, up to 3% away), a
+trade that is over is not opened by its late card (`_over`), and "I added" never opens anything. When it stays unclear nothing is
+bought or sold, and he is told.
+
+`tests/test_two_chats.py` checks this with a made-up trader whose real positions are known: about 9000 openings on 30 coins, half of
+everything told twice. Steps that did something wrong with money: 1 in about 130 before 29 Dec, 1 in some thousands since. The
+reading of the posts by the model is taken as right there; it is not measured by this test.
+
 ### Was he really called?
 
 The "hey jarvis" detector on the laptop is small and the microphone quiet: real calls score 0.34-0.93, and on 29 Dec talk in the
