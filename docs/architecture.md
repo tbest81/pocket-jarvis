@@ -152,6 +152,21 @@ subtracts it before the wake word and the recording see it. In a computed room, 
 are heard instead of none. Without the package, or when it fails, the microphone is used as before; `voice.log` says how many dB
 it takes away.
 
+### Is it a new trade at all?
+
+On 29 Dec the reported trader wrote, without a picture, that he had posted a stop for a coin, had not set it himself and "goes on
+carrying it at a loss". The price had just passed that stop, so the short was off the list of open trades, and the model took the
+sentence for a new long. The model's guess no longer decides that (`_only_talk`, `_about` in `skills/copytrade.py`):
+
+- A post without a picture is a new trade only when it says long or short and that it is opened now.
+- A picture on which nothing tells the direction, of a coin he traded the other way, is about that older trade.
+- The same card again after its stop, or "I still hold it", is the older trade too. It goes back on the list, without a stop, so
+  that its close is understood.
+
+He is told "no new trade" with the trader's own words. Checked on the 287 posts of six months: every order stayed the same, and
+three old positions that had been told as new ones are no longer. `trade unut COIN` takes a report that was read wrongly off the
+list; it closes nothing.
+
 ### Was he really called?
 
 The "hey jarvis" detector on the laptop is small and the microphone quiet: real calls score 0.34-0.93, and on 29 Dec talk in the

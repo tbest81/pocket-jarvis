@@ -395,7 +395,7 @@ def test_a_report_with_missing_coins_says_so(monkeypatch):
     monkeypatch.setattr(ct, "_resolve", resolve)
 
     def bingx(path, params=None):
-        if params["symbol"] == "B-USDT":
+        if (params or {}).get("symbol") == "B-USDT":
             raise RuntimeError("no such market")
         return [{"time": T0 + k * H, "open": 1, "high": 1, "low": 1, "close": 1} for k in range(-24, 3)] \
             if path.endswith("klines") else []

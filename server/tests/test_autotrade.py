@@ -816,7 +816,7 @@ def word(check, monkeypatch):
     monkeypatch.setattr(llm, "call", lambda contents, **kw: types.SimpleNamespace(
         text=json.dumps({"trades": [check.reads]}), candidates=[]))
     monkeypatch.setattr(llm, "run", lambda *a, **k: llm.Result("Fine, sir.", [], "m"))
-    check.post = lambda text="DOGE long", **kw: (check.reads.update(kw), copytrade.auto([], text, "trader_Beta", check.said.append))
+    check.post = lambda text="DOGE long", **kw: (check.reads.update(kw), copytrade.auto(["a card"], text, "trader_Beta", check.said.append))
     check.tell = lambda text: brain.ask(text, store=False)
     yield check
     storage.save(at.STATE, {})
@@ -881,7 +881,7 @@ def test_a_direction_nobody_confirms_is_not_entered_on_his_word(word, monkeypatc
     answers = iter(["long", "short"])                                                        # the second model sees the opposite
     monkeypatch.setattr(llm, "call", lambda contents, **kw: types.SimpleNamespace(
         text=json.dumps({"trades": [dict(word.reads, side=next(answers), stop=None, target=None)]}), candidates=[]))
-    copytrade.auto([], "DOGE", "trader_Beta", word.said.append)
+    copytrade.auto(["a card"], "DOGE", "trader_Beta", word.said.append)
     word.tell("trade gir DOGE")
     assert not word.entries() and "emin olamadım" in word.said[-1]
 

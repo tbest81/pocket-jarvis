@@ -74,6 +74,8 @@ def _order(text):
             return text, ("open trades with real money from now on" if word.startswith(("canl", "live")) else
                           "go to the test mode, without real orders" if word in ("deneme", "test") else
                           "stop opening new trades, and stop closing mine when the trader closes")
+        if handler is copytrade._cmd_forget:
+            return text, "take the reported %s trade off my list" % m.group("sym").upper()
         if handler is copytrade._cmd_check:
             return text, "open and close one small real trade as a test"
         if handler in (copytrade._cmd_liq, copytrade._cmd_exact, copytrade._cmd_share, copytrade._cmd_bank,

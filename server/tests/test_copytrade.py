@@ -75,7 +75,7 @@ def card(symbol="INITUSDT", side="short", **kw):
 
 def auto(bx, *cards, sender="alfa"):
     bx.reads = list(cards)
-    return ct.auto([], "post", sender, bx.said.append)
+    return ct.auto(["a card"], "post", sender, bx.said.append)
 
 
 def photo(caption="trade", mime="image/jpeg"):
@@ -168,7 +168,7 @@ def test_nothing_is_opened_until_its_side_is_sure(bx, monkeypatch):
         bx.asked.clear()
         second[:] = [again]
         bx.reads = list(cards)
-        ct.auto([], text, "alfa", bx.said.append)
+        ct.auto(["a card"], text, "alfa", bx.said.append)
         return acts[-1][1]["doubt"], "second" in bx.asked
     assert post("$ZEC short", card("ZECUSDT", entry="100", new=True)) == (False, False)              # his word: no need to ask
     assert post(" ", card("UNIUSDT", entry="4.25", new=True)) == (True, True)                        # nobody could be asked
@@ -204,7 +204,7 @@ def test_his_own_size_rule_is_the_default(bx, monkeypatch):
     assert "%25'i" in brain.ask("trade liq 5", store=False) and ct._load()["liq"] == 5
     assert "3 ile 50" in brain.ask("trade liq 1", store=False)
     bx.reads = [card("UNIUSDT", entry="4.25", new=True)]
-    ct.auto([], "UNI short, bakiyemin 20'de 1'i ile açtım", "alfa", bx.said.append)
+    ct.auto(["a card"], "UNI short, bakiyemin 20'de 1'i ile açtım", "alfa", bx.said.append)
     assert acts[1][1]["weight"] == pytest.approx(0.05) and acts[1][1]["exact"]                # what he says of one trade wins
     brain.ask("trade birebir", store=False)
     status = brain.ask("trade durum", store=False)
@@ -231,16 +231,16 @@ def test_his_own_words_beat_the_guessed_account(bx, monkeypatch):
     monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
     says = "Bakiyenin 8’de 1’i ile açtım."
     bx.reads = [card("UNIUSDT", entry="4.25", price="4.25", stop="5", leverage="31", new=True)]
-    ct.auto([], says, "alfa", bx.said.append)                                             # no account set at all
+    ct.auto(["a card"], says, "alfa", bx.said.append)                                             # no account set at all
     p = acts[0][1]
     assert p["weight"] == pytest.approx(0.125) and p["exact"] and not p["total"]
     assert "Pozisyon: 15.50 USDT" in bx.said[0] and "kendi yazdığı oran %12.5" in bx.said[0]
     bx.reads = [card("ZECUSDT", entry="100", new=True), card("INITUSDT", entry="0.2418", new=True)]
-    ct.auto([], says, "alfa", bx.said.append)                                             # two trades: whose is it?
+    ct.auto(["a card"], says, "alfa", bx.said.append)                                             # two trades: whose is it?
     assert "kendi yazdığı" not in bx.said[1]
     brain.ask("trade pay 5", store=False)
     bx.reads = [card("SNDK", entry="100", new=True)]
-    ct.auto([], says, "alfa", bx.said.append)                                             # no stop: 5% is the limit
+    ct.auto(["a card"], says, "alfa", bx.said.append)                                             # no stop: 5% is the limit
     assert acts[-1][1]["weight"] == pytest.approx(0.05) and "exact" not in acts[-1][1] and "sınırda kestim" in bx.said[-1]
 
 
@@ -436,7 +436,7 @@ def test_a_position_whose_stop_was_reached_is_no_longer_offered(bx, monkeypatch)
     st["signals"][0]["open"] = True
     ct._save(st)
     bx.reads = []
-    ct.auto([], "günaydın", "alfa_tg", bx.said.append)                                # checked before every reading
+    ct.auto(["a card"], "günaydın", "alfa_tg", bx.said.append)                                # checked before every reading
     assert [s["open"] for s in ct._load()["signals"]] == [False, True]
     monkeypatch.setattr(bingx, "_get", lambda *a, **k: 1 / 0)
     st = ct._load()
@@ -469,11 +469,11 @@ def test_a_close_without_a_coin_is_understood_from_the_open_positions(bx, monkey
     assert "known to be open" not in prompts[0]
     del prompts[1:]                                                            # the second look at its direction
     bx.reads = [card("ZEC", status="closed")]
-    ct.auto([], "Stop oldu, yeniden giriş için takipteyiz.", "trader_Beta", bx.said.append)
+    ct.auto(["a card"], "Stop oldu, yeniden giriş için takipteyiz.", "trader_Beta", bx.said.append)
     assert "- Beta: ZEC short, entry 100.00" in prompts[1] and "newest" in prompts[1]
     assert "işlemini kapattı" in bx.said[-1] and not ct._load()["signals"][0]["open"]
     bx.reads = []
-    ct.auto([], "Stop oldu.", "trader_Beta", bx.said.append)
+    ct.auto(["a card"], "Stop oldu.", "trader_Beta", bx.said.append)
     assert "known to be open" not in prompts[-1]                               # a closed one is not offered again
 
 
@@ -489,13 +489,13 @@ def test_after_an_outage_closes_count_and_new_trades_are_only_told(bx, monkeypat
     acts = []
     monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
     bx.reads = [card("UNIUSDT", entry="4.25", new=True)]
-    assert ct.auto([], "x", "alfa_tg", bx.said.append, late=ct.LATE + 1) == 0 and not bx.asked   # too old, nothing open: not even read
+    assert ct.auto(["a card"], "x", "alfa_tg", bx.said.append, late=ct.LATE + 1) == 0 and not bx.asked   # too old: not even read
     auto(bx, card("ZECUSDT", entry="100", new=True))
     bx.reads = [card("UNIUSDT", entry="4.25", new=True), card("ZECUSDT", status="closed")]
-    ct.auto([], "x", "alfa_tg", bx.said.append, late=3 * 3600)
+    ct.auto(["a card"], "x", "alfa_tg", bx.said.append, late=3 * 3600)
     assert [a[:2] for a in acts[1:]] == [("close", "ZEC-USDT")] and len(ct._load()["signals"]) == 2
     assert "UNI SHORT (3 saat önce atmış, o an okuyamadım)" in bx.said[-2]                        # 28 Dec: it was dropped without a word
-    ct.auto([], "x", "alfa_tg", bx.said.append, late=ct.LATE + 1)
+    ct.auto(["a card"], "x", "alfa_tg", bx.said.append, late=ct.LATE + 1)
     assert len(bx.said) == 3
 
 
@@ -533,15 +533,15 @@ def test_a_smaller_card_closes_nothing_until_a_second_reading_confirms_it(bx, mo
                                                      pnl_usdt=usd)]}))
     monkeypatch.setattr(ct, "_read", lambda parts, text, hint="", models=None, known="": reads.pop(0))
     reads[:] = [show("1000")]
-    ct.auto([], "", "alfa", bx.said.append)
+    ct.auto(["a card"], "", "alfa", bx.said.append)
     reads[:] = [show("100"), show("1000")]                       # one digit lost, the strong model sees it
-    ct.auto([], "", "alfa", bx.said.append)
+    ct.auto(["a card"], "", "alfa", bx.said.append)
     assert len(acts) == 1 and len(bx.said) == 1 and ct._load()["signals"][0]["size"] == pytest.approx(10000)
     reads[:] = [show("500"), []]
-    ct.auto([], "", "alfa", bx.said.append)
+    ct.auto(["a card"], "", "alfa", bx.said.append)
     assert len(acts) == 1
     reads[:] = [show("500"), show("500")]
-    ct.auto([], "", "alfa", bx.said.append)
+    ct.auto(["a card"], "", "alfa", bx.said.append)
     assert acts[1][0] == "reduce" and acts[1][3] == pytest.approx(0.5)
 
 
@@ -654,3 +654,111 @@ def test_numbers(raw, value):
                                       ("EVAUSDT", "EVAA-USDT"), ("$EVA", "EVAA-USDT"), ("OILWTI", "NCCOWTIOIL2USD-USDT")])
 def test_coin_names(bx, name, sym):
     assert ct._resolve(name) == sym
+
+
+# ---------------------------------------------------------------- a post about an older trade is no new trade
+CARRY = ("$ZEC işlemi 135$ stop yazıp paylaştım ama kendim stop koymadığımdan ekside taşımaya devam ediyorum. "
+         "Umarım daha da fazla tırmanmaz.")
+
+
+@pytest.fixture
+def past(bx, monkeypatch):
+    """Alfa and Beta each shorted ZEC at 96 with a stop at 135 yesterday; the price ran to 286 and nobody closed."""
+    get, bx.orders = bingx._get, []
+    monkeypatch.setattr(bingx, "_get", lambda path, params=None, signed=False: [
+        {"time": params["startTime"] + 9, "high": "286", "low": "90"}] if path.endswith("klines") else get(path, params, signed))
+    monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: bx.orders.extend(actions))
+    monkeypatch.setattr(ct.autotrade, "note", lambda: "auto")
+    monkeypatch.setattr(ct, "_talk", lambda *a: None)
+    bx.price["ZEC-USDT"] = 286.0
+    storage.save(ct.STATE, dict(ct._load(), signals=[
+        {"trader": who, "symbol": "ZEC-USDT", "side": "short", "open": True, "entry": 96.0, "size": None, "t": ct.time.time() - 21 * 3600,
+         "stop": 135.0, "src": "", "told": [""]} for who in ("Alfa", "Beta")]))
+
+    def post(text, *cards, who="trader_Beta", pictures=()):
+        bx.reads, bx.said[:], bx.orders[:] = list(cards), [], []
+        ct.auto(list(pictures), text, who, bx.said.append)
+        return "\n".join(bx.said)
+    bx.post = post
+    return bx
+
+
+def _open(who):
+    return [(s["side"], s["open"]) for s in ct._load()["signals"] if s["trader"] == who]
+
+
+@pytest.mark.parametrize("sender, who", [("trader_Beta", "Beta"), ("alfa", "Alfa")])
+@pytest.mark.parametrize("new", [None, True, False])
+def test_carrying_a_trade_past_its_stop_is_no_new_trade(past, sender, who, new):
+    """29 Dec 16:04: this post about yesterday's short was told as a new LONG. From the copied trader it could have been
+    opened with real money, had a second model made the same guess."""
+    said = past.post(CARRY, card("ZECUSDT", side="long", stop="135", new=new), who=sender)
+    assert past.orders == [] and "🆕" not in said and "LONG" not in said
+    if new is not False:                                      # (the model saying "not new" was always enough)
+        assert "ZEC SHORT işleminden bahsetmiş" in said and "yeni işlem değil" in said and "ekside taşımaya devam" in said
+        assert _open(who) == [("short", True)]                # he still has it, so his close will be understood ...
+        ct._expire()
+        assert _open(who) == [("short", True)]                # ... and the old stop does not take it off the list again
+        said = past.post("ZEC kapattım", card("ZECUSDT", status="closed"), who=sender)
+        assert who + " ZEC SHORT işlemini kapattı" in said and past.orders == [("close", "ZEC-USDT", "short", who)]
+
+
+def test_talk_does_not_open_a_finished_trade_again(past):
+    said = past.post("ZEC ne saçma coin", card("ZECUSDT"))                    # its stop was reached; he does not say he holds it
+    assert "ZEC SHORT işleminden bahsetmiş" in said and _open("Beta") == [("short", False)]
+    past.post(CARRY, card("ZECUSDT"))
+    past.post("ZEC kapattım", card("ZECUSDT", status="closed"))
+    assert "ZEC hakkında yazmış" in past.post(CARRY, card("ZECUSDT")) and _open("Beta") == [("short", False)]     # he closed it himself
+
+
+def test_a_post_without_a_picture_must_say_that_a_trade_is_opened(past):
+    for text, new, orders in [
+            ("UNI short", True, 1), ("UNI shortladım", None, 1), ("uni ahort açtım", None, 1), ("UNI shortu taşımaya devam", None, 0),
+            ("UNI short açmıştım, hâlâ tutuyorum", None, 0), ("UNI çok düşer bence", True, 0), ("UNI long", True, 0), ("UNI", None, 0)]:
+        storage.save(ct.STATE, dict(ct._load(), signals=[]))
+        said = past.post(text, card("UNIUSDT", new=new), who="alfa")
+        assert len(past.orders) == orders and ("🆕" in said) == bool(orders), text
+        assert orders or "UNI hakkında yazmış, *yeni işlem değil*" in said and text in said and not ct._load()["signals"], text
+
+
+def test_a_picture_with_an_older_trade_on_it(past):
+    old = card("ZECUSDT", entry="96", price="286")
+    said = past.post("Güncelleme", old, who="alfa", pictures=["card"])                       # the same card, far in the red
+    assert past.orders == [] and "yeni işlem değil" in said and _open("Alfa") == [("short", True)]
+    storage.save(ct.STATE, dict(ct._load(), signals=[dict(s, open=True, stop=135.0) for s in ct._load()["signals"]]))
+    past.post("", card("ZECUSDT", side="long"), who="alfa", pictures=["chart"])             # nothing on it tells the direction
+    assert past.orders == []
+
+
+def test_going_in_again_after_the_stop_is_a_new_trade(past):
+    past.post("ZEC short 320 stop", card("ZECUSDT", entry="285.5", price="286", stop="320"), who="alfa", pictures=["card"])
+    assert [a[0] for a in past.orders] == ["open"] and past.orders[0][1]["side"] == "short"
+
+
+def test_the_other_way_round_is_a_new_trade_when_the_post_says_so(past):
+    past.post("ZEC long", card("ZECUSDT", side="long", entry="285.5", price="286"), who="alfa", pictures=["card"])
+    assert [(a[0], a[1]["side"]) for a in past.orders] == [("open", "long")]
+
+
+def test_a_direction_nobody_confirmed_is_said_on_the_card(past, monkeypatch):
+    monkeypatch.setattr(ct, "_confirm_sides", lambda items, parts, text: [it.update(doubt=True) for it in items])
+    assert "Yönünden (long/short) emin değilim" in past.post("", card("UNIUSDT", entry="4.25"), pictures=["card"])
+
+
+def test_status_does_not_say_he_closed_what_only_reached_its_stop(past):
+    ct._expire()
+    assert brain.ask("trade durum", store=False).count("fiyat stopuna değdi") == 2
+
+
+def test_a_wrong_report_can_be_taken_off_the_list(past, monkeypatch):
+    ct._expire()
+    st = ct._load()
+    st["signals"].append({"trader": "Beta", "symbol": "ZEC-USDT", "side": "long", "open": True, "entry": 286.0, "t": ct.time.time()})
+    ct._save(st)
+    assert "Beta ZEC LONG kaydını" in brain.ask("trade unut zec", store=False)
+    assert _open("Beta") == [("short", False)]
+    assert "kaydı yok" in brain.ask("trade unut ZEC", store=False)
+    st["signals"][-1].update(side="short")
+    ct._save(st)
+    monkeypatch.setattr(ct.autotrade, "held", lambda: {"ZEC-USDT|short"})                   # a copy that is open is never forgotten
+    assert "kaydı yok" in brain.ask("trade unut ZEC", store=False) and _open("Beta")[-1] == ("short", True)

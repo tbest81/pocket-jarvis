@@ -39,6 +39,7 @@ DEFAULT_LEV = 10.0         # when the card shows no leverage
 KEEP = 60                  # signals remembered (to match closes and additions)
 LATE = 12 * 3600           # a trade posted while the server was down is still told this long afterwards
 OFFER = 24 * 3600          # a trade that was only reported can be entered on his word ("trade gir ARC") this long
+CARRIED = 30 * 24 * 3600   # so long a post without a new trade in it can be about an earlier one of the same coin
 MAX_MESSAGES = 5           # trades in one post that each get a message
 IMAGES = ("image/png", "image/jpeg", "image/webp")
 
@@ -388,6 +389,10 @@ def _equity():
     return bingx._num(b.get("equity")) or bingx._num(b.get("balance"))
 
 
+def _when(t):
+    return datetime.datetime.fromtimestamp(t, config.TZ).strftime("%d.%m %H:%M")
+
+
 def _their_stop(it):
     ref = it.get("their_entry") or it.get("seen")
     if it.get("stop") and not (ref and not 0.2 < it["stop"] / ref < 5):     # "0.036" for 0.0036: a typo, not a stop
@@ -493,6 +498,8 @@ def _card(it, sym, price, equity, st, head, enter=True):
         lines.append("💬 " + it["reason"])
     if it.get("misread"):
         lines.append("⚠️ Kartı tam okuyamadım, Telegram'dan bak")
+    if it.get("doubt"):
+        lines.append("⚠️ Yönünden (long/short) emin değilim, Telegram'dan bak")
     if autotrade.blocked(sym):
         return "\n".join(lines + _by_hand(it, sym, price, size if stop and equity else 0))
     return "\n".join(lines + ([autotrade.note()] if enter else []))
@@ -789,6 +796,15 @@ def _handle(items, prices, equity, auto_post, actions=None, post="", late=0, acc
                 continue
             if auto_post and it.get("new") is False:
                 continue
+            about = _about(st, it, sym) if auto_post and sym else None
+            if about is not None:
+                out.append("ℹ️ %s %s, *yeni işlem değil*. Yazdığı:\n«%s»" % (
+                    who, "%s %s işleminden bahsetmiş (açılışı %s)" % (name, about["side"].upper(), _when(about["t"])) if about
+                    else name + " hakkında yazmış", post.split("|", 1)[-1].strip()[:200]))
+                if about and not about["open"] and (it.get("carries") or not it.get("talk")):
+                    # he did not use the stop he had posted: the trade is open again, so that its close is understood and told
+                    about.update(open=True, stop=None, touched=False)
+                continue
             if sym and not price:
                 out.append("⚠️ %s %s: BingX fiyatı gelmedi" % (who, name))
                 continue
@@ -870,14 +886,45 @@ def _side_signs(it, text):
     return signs
 
 
+_SAYS = {"short": re.compile(r"\b(?:[sşa]h?ort|shrt)", re.I), "long": re.compile(r"\blong", re.I)}
+_CARRIES = re.compile(r"\b(?:taş[ıi]\w*|devam\w*|tut(?:uyor|maya)\w*|h[aâ]l[aâ]|güncelle\w*|update)\b", re.I)
+
+
+def _only_talk(it, parts, text):
+    """29 Dec: "I posted this coin with a stop at 1.35 but did not set it myself, I go on carrying it at a loss" (no picture, no
+    word about the direction) was read as a new LONG; it was his short of the day before. So a post without a picture is a new
+    trade only when it says so itself: the word short or long, and that it is being opened. All seven that opened one in
+    six months did."""
+    text = text or ""
+    opened = it.get("new") is True or DID.search(text) and not _CARRIES.search(text)
+    return not parts and not (opened and _SAYS[it["side"]].search(text))
+
+
+def _about(st, it, sym):
+    """The earlier trade this post is about when it opens no new one: the signal, {} when none is known; None for a new trade.
+    A trade whose posted stop was reached is off the list of open ones, but the trader may not have used that stop."""
+    last = next((s for s in reversed(st["signals"]) if s["symbol"] == sym and s["trader"] == it["trader"] and not s.get("over")
+                 and time.time() - s["t"] < CARRIED), None)
+    if it.get("talk"):
+        return last or {}
+    if not last or it.get("new") is True:
+        return None
+    if last["side"] != it["side"]:
+        return None if it.get("signs") else last              # nothing on the post tells the direction: it was a guess
+    entry, seen = it.get("their_entry"), it.get("seen")
+    same_card = entry and seen and last.get("entry") and abs(entry / last["entry"] - 1) < 0.01 and abs(seen / entry - 1) >= FRESH
+    return last if same_card or it.get("carries") else None
+
+
 def _confirm_sides(items, parts, text):
     """Long read as short would be the worst mistake of all (25 Dec; none in 317 old readings). A trade is opened only
     when everything else on the post agrees with its side; when nothing does, or something does not, other models read
     the post again and must see the same side. If they do not, or cannot be asked, it["doubt"] keeps the order back."""
     todo = []
-    for it in (it for it in items if _resolve(it["name"])):
-        signs = _side_signs(it, text)
-        if not it["closed"] and not it.get("part") and not (signs and all(signs)):
+    for it in (it for it in items if _resolve(it["name"]) and not it["closed"] and not it.get("part")):
+        signs = it["signs"] = _side_signs(it, text)
+        it["talk"], it["carries"] = _only_talk(it, parts, text), bool(_CARRIES.search(text or "")) and not DID.search(text or "")
+        if not it["talk"] and not (signs and all(signs)):
             todo.append(it)
     if not todo:
         return
@@ -913,7 +960,7 @@ def _expire():
                 st = _load()
                 for s in st["signals"]:
                     if (s["symbol"], s["side"], s["trader"], s["t"]) in gone:
-                        s["open"] = False
+                        s["open"], s["touched"] = False, True
                 _save(st)
     except Exception as e:
         log("copytrade", "stops not checked:", repr(e)[:120])
@@ -1215,6 +1262,22 @@ def _cmd_enter(text, m):
     return card
 
 
+def _cmd_forget(text, m):
+    """"trade unut MAGMA": a trade that was only reported and was read wrongly is taken off the list. Nothing is closed."""
+    word, held = m.group("sym"), autotrade.held()
+    with storage.lock(STATE):
+        st = _load()
+        s = next((s for s in reversed(st["signals"]) if s["open"] and _names(word) & _names(_short(s["symbol"]))
+                  and "%s|%s" % (s["symbol"], s["side"]) not in held), None)
+        if s:
+            st["signals"].remove(s)
+            _save(st)
+    if not s:
+        return "Silecek bir %s kaydı yok. İçinde olduğum işlemi unutmam, kapatmam için: trade kapat %s" % (word.upper(), word.upper())
+    return "🗑 %s %s %s kaydını (%s) sildim. Açık işlemlere dokunmadım." % (
+        s["trader"], _short(s["symbol"]), s["side"].upper(), _when(s["t"]))
+
+
 def _cmd_go(text, m):
     """He says it in his own words ("X'in işlemine girebilirsin"). Real money: nothing is opened on a sentence that
     could mean something else; the answer is the exact command, and no model gets to promise anything."""
@@ -1252,6 +1315,7 @@ def _cmd_help(text, m):
             "*Otomatik işlem* (Telegram'daki işlemleri kendim açarım)\n"
             "• trade deneme: hesaplar, BingX'e test emri yollarım, gerçek emir yok\n"
             "• trade gir ARC: sadece haber verdiğim bir işleme (son 24 saat) senin onayınla girerim\n"
+            "• trade unut ARC: yanlış okuduğum bir haberi listeden silerim, açık işlemlere dokunmam\n"
             "• trade kontrol: küçük bir gerçek işlem açıp hemen kapatırım, zincir çalışıyor mu görürsün\n"
             "• trade canlı: gerçek emir · trade dur: durdur\n"
             "• trade kapat: açtıklarımın hepsini kapat · trade kapat ARC: sadece onu")
@@ -1376,9 +1440,9 @@ def _cmd_status(text, m):
             mine = held.get("%s|%s" % (s["symbol"], s["side"]), {}).get("trader") == s["trader"]
             out.append("%s %s %s %s · onun girişi %s · %s" % (
                 "⚪" if not s["open"] else "🤖" if mine else "📰",
-                datetime.datetime.fromtimestamp(s["t"], config.TZ).strftime("%d.%m %H:%M"), s["trader"],
+                _when(s["t"]), s["trader"],
                 _short(s["symbol"]) + " " + s["side"].upper(), bingx._p(s["entry"]),
-                "o kapattı" if not s["open"] else "*ben de içindeyim*" if mine else
+                ("fiyat stopuna değdi" if s.get("touched") else "o kapattı") if not s["open"] else "*ben de içindeyim*" if mine else
                 "*sen elle girdin*" if hand else _ended(s) or "*ben girmedim*" + (
                     _way_in(s, prices) if id(s) in offered else "")))
     else:
@@ -1503,6 +1567,7 @@ COMMANDS = [
     (re.compile(r"^\W*%s\W+(?:durum\w*|status|rapor\w*)\W*$" % _T, re.I), _cmd_status),
     (re.compile(r"^\W*%s\W+(?:kontrol|check)\W*$" % _T, re.I), _cmd_check),
     (re.compile(r"^\W*%s\W+(?:gir|onay)(?:\W+(?P<sym>[A-Za-z0-9]{1,20}))?\W*$" % _T, re.I), _cmd_enter),
+    (re.compile(r"^\W*%s\W+unut\W+\$?(?P<sym>[A-Za-z0-9]{1,20})\W*$" % _T, re.I), _cmd_forget),
     (re.compile(r"^\W*%s\W+liq\W+(?P<x>\d+(?:[.,]\d+)?)\s*x?\W*$" % _T, re.I), _cmd_liq),
     (re.compile(r"^\W*%s\W+bire\s?bir\W*$" % _T, re.I), _cmd_exact),
     (re.compile(r"^\W*%s\W+(?:pay|oran|share)\W+%%?\s*(?P<pct>\d+(?:[.,]\d+)?)\s*%%?\W*$" % _T, re.I), _cmd_share),
