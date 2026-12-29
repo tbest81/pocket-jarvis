@@ -10,6 +10,7 @@ from collections import deque
 import numpy as np
 import sounddevice as sd
 
+import echo
 from common import HOME, SR, STATE, bubble, log
 from server_link import _fetch_wav
 from speech_text import _speakable, _tts_chunks, spoken_part
@@ -31,7 +32,7 @@ def open_stream():
             stream.close()
     except Exception:
         pass
-    stream = sd.InputStream(samplerate=SR, channels=1, dtype="float32", blocksize=BLOCK)
+    stream = echo.wrap(sd.InputStream(samplerate=SR, channels=1, dtype="float32", blocksize=BLOCK))
     stream.start()
 
 

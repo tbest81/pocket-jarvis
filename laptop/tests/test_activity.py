@@ -28,7 +28,7 @@ def m():
     ("claude.exe", "Jarvis handover - Claude", ("jarvis", "Jarvis")),
     ("claude.exe", "Gift ideas - Claude", ("claude", "Claude, a named chat")),
     ("powershell.exe", "root@server: ~", ("jarvis", "code")), ("powershell.exe", "root@jarvis: ~", ("jarvis", "Jarvis")),
-    ("Code.exe", "lab3.py - python course - Visual Studio Code", ("study", "lab3.py - python course - Visual Studio Code")),
+    ("Code.exe", "lab3.py - python course - Visual Studio Code", ("study", "python")),
     ("WhatsApp.Root.exe", "WhatsApp", ("chat", "WhatsApp")), ("Spotify.exe", "A - Song", ("music", "Spotify")),
     ("javaw.exe", "Minecraft 1.21", ("game", "Minecraft")), ("cs2.exe", "Counter-Strike 2", ("game", "a game")),
     ("pythonw.exe", "Jarvis", ("other", "the Jarvis window")), ("explorer.exe", "Downloads", ("other", "Windows")),
@@ -39,16 +39,30 @@ def test_what_is_in_front(m, program, title, want):
     assert m.kind(program, title) == want
 
 
-@pytest.mark.parametrize("title", ["Limits and continuity | Calculus 1 - YouTube", "Lecture 12.pdf", "(2) Moodle: week 5",
-                                   "Kimya mid-term 2 - Claude", "Chain rule derivative examples - Google Search"])
-def test_a_study_page_is_told_with_its_title(m, title):
-    k, name = m.kind("brave.exe", title + " - Brave")
-    assert k == "study" and name == title.replace("(2) ", "")
+@pytest.mark.parametrize("title, words", [
+    ("Limits and continuity | Calculus 1 - YouTube", "limits and, calculus"), ("Lecture 12.pdf", "lecture"),
+    ("(2) Moodle: week 5", "moodle"),
+    ("Kimya mid-term 2 - Claude", "kimya, mid-term"), ("Derivative examples, derivative rules - Google Search", "derivative")])
+def test_of_a_study_page_only_the_words_are_told(m, title, words):
+    assert m.kind("brave.exe", title + " - Brave") == ("study", words)
+
+
+@pytest.mark.parametrize("title", ["Teacher gives student an exam - Pornhub.com", "Python lessons with - XVIDEOS.COM", "Free porn videos",
+                                   "Private lecture | xHamster", "Exam room 18+", "NSFW : reddit.com", "Sexy slides - YouTube"])
+def test_adult_pages_are_not_recorded_at_all(m, title):
+    """29 Dec, he asked. Until then "an exam" in such a title would have made it study, with the whole title."""
+    assert m.kind("brave.exe", title + " - Brave") is None and m.kind("firefox.exe", title) is None
+    w = m.Watch()
+    w.look(0, "powershell.exe", "x", 0)
+    w.look(10, "powershell.exe", "x", 0)
+    for t in range(15, 300, 5):
+        w.look(t, "brave.exe", title + " - Brave", 0)
+    assert w.spans() == [[0, 15, "jarvis", "code"]] and not m.lines
 
 
 def test_his_subjects_come_from_the_server(m):
     assert m.kind("brave.exe", "Thermodynamics week 3 - Brave") == ("web", "a web page")
-    assert m.kind("brave.exe", "Thermodynamics week 3 - Brave", ("thermodynamics",)) == ("study", "Thermodynamics week 3")
+    assert m.kind("brave.exe", "Thermodynamics week 3 - Brave", ("thermodynamics",)) == ("study", "thermodynamics")
     assert m.kind("AcroRd32.exe", "Thermodynamics.pdf - Adobe", ("thermodynamics",))[0] == "study"
     assert m.kind("AcroRd32.exe", "contract.pdf - Adobe", ("thermodynamics",)) == ("document", "a PDF")
 
@@ -131,7 +145,8 @@ def run(m):
             if clock[0] > 1000 + seconds:
                 raise Stop
         m.time = types.SimpleNamespace(time=lambda: clock[0], sleep=sleep)
-        m.sys = types.SimpleNamespace(platform="win32")
+        m.sys = types.SimpleNamespace(platform="win32", stderr=None)
+        m.faulthandler = types.SimpleNamespace(enable=lambda f: None)
         m.front = lambda: looked.append(clock[0]) or front(clock[0])
 
         def call(path, body, timeout):
@@ -172,4 +187,47 @@ def test_stopping_ends_it_within_a_minute(run):
 
 def test_the_words_are_used(run):
     sent, _ = run([{"on": True, "words": ["thermodynamics"]}], 130, lambda t: ("brave.exe", "Thermodynamics - Brave", 0))
-    assert sent[-1][1][0][2:] == ["study", "Thermodynamics"]
+    assert sent[-1][1][0][2:] == ["study", "thermodynamics"]
+
+
+# ---------------------------------------------------------------- the Windows functions, faked
+def test_front_asks_windows_and_closes_what_it_opens(m, monkeypatch):
+    import ctypes
+    closed, loads = [], []
+
+    class Fn:
+        def __init__(self, do):
+            self.do = do
+
+        def __call__(self, *a):
+            return self.do(*a)
+
+    def last(p):
+        p._obj.time = 90_000
+        return 1
+
+    def title(hwnd, buf, n):
+        buf.value = "Lecture 12.pdf - Brave"
+        return 5
+
+    def path(handle, flags, buf, size):
+        buf.value = r"C:\Program Files\BraveSoftware\brave.exe"
+        return 1
+    user = types.SimpleNamespace(GetForegroundWindow=Fn(lambda: 7), InternalGetWindowText=Fn(title), GetLastInputInfo=Fn(last),
+                                 GetWindowThreadProcessId=Fn(lambda h, p: 1))
+    kernel = types.SimpleNamespace(OpenProcess=Fn(lambda *a: 55), QueryFullProcessImageNameW=Fn(path), CloseHandle=Fn(closed.append),
+                                   GetTickCount=Fn(lambda: 100_000))
+    monkeypatch.setattr(ctypes, "WinDLL", lambda name: loads.append(name) or {"user32": user, "kernel32": kernel}[name], raising=False)
+    m._windows.clear()
+    assert m.front() == m.front() == ("brave.exe", "Lecture 12.pdf - Brave", 10.0)
+    assert closed == [55, 55] and loads == ["user32", "kernel32"]
+    kernel.GetTickCount.do = lambda: 5_000                       # the counter starts again after 49 days
+    assert m.front()[2] == pytest.approx((5_000 + 2**32 - 90_000) / 1000)
+    user.GetForegroundWindow.do = lambda: None
+    assert m.front()[:2] == ("", "")
+    m._windows.clear()
+
+
+def test_the_log_shows_that_it_works(m, run):
+    run([{"on": True}], 200)
+    assert m.lines[:2] == ["activity: watching", "activity: first look: ('video', 'YouTube')"] and len(m.lines) == 2

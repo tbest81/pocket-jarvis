@@ -1,9 +1,10 @@
 """What he is doing on the laptop, for Jarvis (29 Dec: "he should know whether I study, look at the market or work on Jarvis").
 
 Every 5 seconds: which program is in front, and for a browser or Claude what kind of page, judged here from the window title.
-What leaves the laptop is a kind ("study"), a name ("YouTube") and the times. A page's own title goes along only when it was
-recognised as study; every other page is just its kind, and an unknown one just "a web page". No keys, no pictures, no texts.
+What leaves the laptop is a kind ("study"), a name ("YouTube") and the times, never a title: of a study page the words that made
+it one ("lecture, chemistry"), an unknown page is just "a web page". Adult pages are not recorded at all. No keys, no pictures.
 The server decides whether it wants to know (he can stop it with "takibi durdur"); until it says so nothing is looked at."""
+import faulthandler
 import re
 import sys
 import time
@@ -49,13 +50,15 @@ GAMES = ("steam", "steamwebhelper", "minecraft", "javaw", "epicgameslauncher", "
          "robloxplayerbeta", "gta5")
 PAPERS = {"acrobat": "a PDF", "acrord32": "a PDF", "sumatrapdf": "a PDF", "foxitpdfreader": "a PDF", "winword": "a document",
           "powerpnt": "slides", "excel": "a spreadsheet", "onenote": "notes", "notion": "notes", "obsidian": "notes"}
+ADULT = re.compile(r"porn|xvideos|xnxx|xhamster|redtube|youporn|tube8|spankbang|onlyfans|chaturbate|stripchat|brazzers|hentai|rule ?34|"
+                   r"\b(?:xxx|nsfw|sex|sexy|seks|nudes?|milf|erotic\w*|erotik\w*|camgirls?|escorts?)\b|(?<!\w)\+?18\+", re.I)
 AWAY = ("lockapp", "logonui", "")
 
 
 def kind(program, title, words=()):
-    """(kind, name) of what is in front, or None when that is nobody's work (the lock screen)."""
+    """(kind, name) of what is in front, or None when it is not recorded (the lock screen, adult pages)."""
     p, t = program.lower().removesuffix(".exe"), UNREAD.sub("", title or "").strip()
-    if p in AWAY:
+    if p in AWAY or ADULT.search(t):
         return None
     if p.startswith("python") or p == "pythonw":
         return ("other", "the Jarvis window") if "jarvis" in t.lower() else _page(t, words) or ("jarvis", "code")
@@ -88,8 +91,9 @@ def _page(title, words=()):
     for k, name, rx in PAGES:
         if rx.search(title):
             return k, name
-    if _rx(STUDY + "".join("|" + re.escape(w) for w in words)).search(title):
-        return "study", re.sub(r"\s+", " ", title)[:80]
+    found = _rx(STUDY + "".join("|" + re.escape(w) for w in words)).findall(title)
+    if found:
+        return "study", ", ".join(dict.fromkeys(w.lower() for w in found))[:60]      # the words, not the title
     for k, name, rx in AFTER:
         if rx.search(title):
             return k, name
@@ -97,13 +101,16 @@ def _page(title, words=()):
 
 
 # ---------------------------------------------------------------- Windows
-def front():
-    """(program, window title, seconds since the last key or mouse movement)."""
+_windows = []
+
+
+def _open_windows():
+    """The Windows functions, prepared once."""
     import ctypes
     from ctypes import wintypes as w
     user, kernel = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
     user.GetForegroundWindow.restype = w.HWND
-    user.GetWindowTextW.argtypes = (w.HWND, w.LPWSTR, ctypes.c_int)
+    user.InternalGetWindowText.argtypes = (w.HWND, w.LPWSTR, ctypes.c_int)      # unlike GetWindowText it never waits for the window
     user.GetWindowThreadProcessId.argtypes = (w.HWND, ctypes.POINTER(w.DWORD))
     kernel.OpenProcess.argtypes, kernel.OpenProcess.restype = (w.DWORD, w.BOOL, w.DWORD), w.HANDLE
     kernel.QueryFullProcessImageNameW.argtypes = (w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD))
@@ -112,6 +119,15 @@ def front():
 
     class LastInput(ctypes.Structure):
         _fields_ = [("size", w.UINT), ("time", w.DWORD)]
+    user.GetLastInputInfo.argtypes = (ctypes.POINTER(LastInput),)
+    return ctypes, w, user, kernel, LastInput
+
+
+def front():
+    """(program, window title, seconds since the last key or mouse movement)."""
+    if not _windows:
+        _windows.extend(_open_windows())
+    ctypes, w, user, kernel, LastInput = _windows
     last = LastInput(ctypes.sizeof(LastInput), 0)
     user.GetLastInputInfo(ctypes.byref(last))
     idle = ((kernel.GetTickCount() - last.time) & 0xFFFFFFFF) / 1000.0
@@ -119,7 +135,7 @@ def front():
     if not hwnd:
         return "", "", idle
     text, pid, program = ctypes.create_unicode_buffer(400), w.DWORD(), ""
-    user.GetWindowTextW(hwnd, text, 400)
+    user.InternalGetWindowText(hwnd, text, 400)
     user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     handle = kernel.OpenProcess(0x1000, False, pid.value)          # PROCESS_QUERY_LIMITED_INFORMATION
     if handle:
@@ -168,12 +184,21 @@ class Watch:
 
 
 def loop():
-    watch, on, sent, failed = Watch(), False, 0.0, 0
+    if sys.platform == "win32":
+        try:
+            faulthandler.enable(sys.stderr)            # a crash inside a Windows function leaves its place in voice.log
+        except Exception as e:
+            log("activity: no crash trace:", str(e)[:80])
+    watch, on, sent, failed, looked = Watch(), False, 0.0, 0, False
     while True:
         try:
             t = time.time()
             if on:
-                watch.look(t, *front())
+                seen = front()
+                if not looked:
+                    looked = True
+                    log("activity: first look:", kind(*seen[:2], watch.words) or "nothing recorded")
+                watch.look(t, *seen)
             if t - sent >= SEND * min(5, 1 + failed):
                 sent, n = t, len(watch.done)
                 got = server_call("/activity", {"spans": watch.spans()}, timeout=20)

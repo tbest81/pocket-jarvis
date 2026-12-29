@@ -131,9 +131,9 @@ different until 29 Dec, and is not any more:
 
 `laptop/activity.py` looks every 5 seconds which program is in front and since when no key was touched, and turns that into spans
 `[start, end, kind, name]`. The kind (study, jarvis, trading, video, game, chat, ...) is judged on the laptop from the window
-title. A title leaves the laptop only when it was recognised as study; any other page is only its kind, an unknown one
-"a web page". A private tab cannot be told from others by its title, which is why unknown pages are never named. No keys,
-no pictures. Once a minute the spans go to `POST /activity`; the answer says whether the server wants them (`takibi durdur`) and
+title. No title ever leaves the laptop: a study page is told by the words that made it one ("lecture, chemistry"), any other page
+by its kind, an unknown one as "a web page". Adult pages are not recorded at all. A private tab cannot be told from others by its
+title, which is why the rule is the same for all. No keys, no pictures. Once a minute the spans go to `POST /activity`; the answer says whether the server wants them (`takibi durdur`) and
 gives his subjects (from the saved exams, his plan and `ders kelimeleri`). Until the server says so nothing is looked at.
 
 `skills/activity.py` keeps two weeks and makes of it: one line in every prompt (kinds and minutes, no titles), the tool
@@ -142,6 +142,15 @@ day, 90 minutes apart, between 9 and 23 h, only while he is there: something els
 something else before an exam, praise after 90 minutes of study, a break after two and a half hours. Claude shows no topic in
 its window, so that time is given to study or Jarvis by what he said ("ders çalışıyorum"), what was open around it, or his plan;
 otherwise it stays "topic unknown" and is never held against him.
+
+### Loud music
+
+With music from the laptop's own loudspeaker "hey jarvis" was not heard: the call was drowned, so neither another gain nor
+knowing his voice would help (tried with the real model). `laptop/echo.py` therefore reads what goes to the loudspeaker
+(WASAPI loopback, package `soundcard`), learns with a frequency-domain Kalman filter how it reaches the microphone, and
+subtracts it before the wake word and the recording see it. In a computed room, music four times as loud as the voice, 18 of 20 calls
+are heard instead of none. Without the package, or when it fails, the microphone is used as before; `voice.log` says how many dB
+it takes away.
 
 ### Was he really called?
 
@@ -202,6 +211,7 @@ while WhatsApp is disconnected, text messages are queued.
 | file | what it does |
 |---|---|
 | `jarvis_app.py` | the main loop: wait for "hey jarvis", record, run a local command or ask the server, speak; starts the window |
+| `echo.py` | takes the laptop's own music out of the microphone sound |
 | `activity.py` | which kind of program is in front and for how long, for the server's `skills/activity.py` |
 | `talk.py` | what makes the window and WhatsApp one Jarvis: noting local commands, showing both conversations, files and pictures |
 | `audio.py` | microphone stream, recording a command, the openWakeWord "hey jarvis" detector (loaded without its training libraries, which made start-up slow), playing answers |
