@@ -762,3 +762,123 @@ def test_a_wrong_report_can_be_taken_off_the_list(past, monkeypatch):
     ct._save(st)
     monkeypatch.setattr(ct.autotrade, "held", lambda: {"ZEC-USDT|short"})                   # a copy that is open is never forgotten
     assert "kaydı yok" in brain.ask("trade unut ZEC", store=False) and _open("Beta")[-1] == ("short", True)
+
+
+# ---------------------------------------------------------------- updates (29 Dec: 287 real posts held against what was done)
+@pytest.fixture
+def mine(past, monkeypatch):
+    """Alfa's and Beta's trades of `past` are gone; he holds a copy of Alfa's UNI short and of Beta's CLO short."""
+    held = {"UNI-USDT|short": {"trader": "Alfa", "entries": 1}, "CLO-USDT|short": {"trader": "Beta", "entries": 1}}
+    monkeypatch.setattr(ct.autotrade, "_load", lambda: {"held": held, "mode": "live", "closing": {}})
+    monkeypatch.setattr(ct, "_expire", lambda: None)
+    old = ct.time.time() - 3 * 86400
+    past.price.update({"UNI-USDT": 4.25, "CLO-USDT": 0.0669})
+    storage.save(ct.STATE, dict(ct._load(), signals=[
+        {"trader": who, "symbol": sym, "side": "short", "open": True, "entry": e, "size": None, "t": old, "stop": None, "src": "",
+         "told": [""]}
+        for who, sym, e in (("Alfa", "UNI-USDT", 5.0), ("Beta", "CLO-USDT", 0.08), ("Alfa", "ZEC-USDT", 200.0))]))
+    past.held = held
+    return past
+
+
+def test_closing_the_rest_is_a_close_not_a_cut(mine):
+    """12 Nov: "I close the remaining 30% completely" closed 30% of the copy and left the rest open."""
+    done = dict(status="closed", closed_pct=30)
+    mine.post("UNI pozisyonumun kalan %30'unu da tamamen kapatıyorum.", card("UNIUSDT", **done), who="alfa")
+    assert mine.orders == [("close", "UNI-USDT", "short", "Alfa")]
+    mine.post("CLO güncelleme, komple kapattım", card("CLOUSDT", **done))
+    assert mine.orders == [("close", "CLO-USDT", "short", "Beta")]
+
+
+@pytest.mark.parametrize("text", ["UNI yarısını kapattım", "UNI yarısını kapattım, kalanını taşıyorum",
+                                  "UNI kalan yarısı duruyor. %50 kapattım"])
+def test_a_part_stays_a_part(mine, text):
+    mine.post(text, card("UNIUSDT", status="closed", closed_pct=50), who="alfa")
+    assert mine.orders == [("reduce", "UNI-USDT", "short", 0.5, "Alfa")]
+
+
+def test_a_turned_trade_told_twice_is_not_closed_again(mine):
+    """9 Sep: "I close the long and go short", posted twice; the second one closed the new short."""
+    turned = card("ZECUSDT", status="closed"), card("ZECUSDT", side="long", entry="286", price="286", new=True)
+    mine.post("ZEC shortu kapatıp long açtım", *turned, who="alfa", pictures=["card"])
+    assert [a[0] for a in mine.orders] == ["close", "open"]
+    mine.post("ZEC shortu kapatıp long açtım", *turned, who="alfa", pictures=["card"])
+    assert mine.orders == [] and _open("Alfa")[-1] == ("long", True)
+
+
+def test_a_first_target_with_the_rest_still_open_closes_nothing(mine):
+    """19 Aug: one card closed, one open, "I carry the rest to TP2": the whole copy was closed."""
+    said = mine.post("UNI TP1 geldi. Kalan pozisyonu TP2'ye kadar taşıyacağım.", card("UNIUSDT", entry="5"),
+                     card("UNIUSDT", entry="4.9", status="closed"), who="alfa", pictures=["a", "b"])
+    assert mine.orders == [] and "işlem sürüyor saydım, kapatmadım" in said and "trade kapat UNI" in said
+    mine.post("UNI kapattım, tekrar shortladım", card("UNIUSDT", status="closed"), card("UNIUSDT", entry="4.25", price="4.25", new=True),
+              who="alfa", pictures=["a", "b"])
+    assert [a[0] for a in mine.orders] == ["close", "open"]            # closed and opened anew is both
+
+
+def test_a_new_call_is_not_lost_behind_an_old_trade(mine):
+    """23 Dec: "INJ short, I write it here first" was passed over: an INJ short of November had never been told closed."""
+    said = mine.post("ZEC short arkadaşlar ilk buraya yazıyorum birazdan tweet atarım", card("ZECUSDT", new=True), who="alfa")
+    assert [(a[0], a[1]["symbol"]) for a in mine.orders] == [("open", "ZEC-USDT")] and "🆕" in said
+    assert _open("Alfa").count(("short", True)) == 2 and len(_open("Alfa")) == 3
+    mine.post("$zec short", card("ZECUSDT", new=True), who="alfa")                       # minutes later: the same call again
+    assert mine.orders == []
+    said = mine.post("UNI short, ilk size yazıyorum", card("UNIUSDT", new=True), who="alfa")
+    assert mine.orders == [] and "sende zaten açık, hiçbir şey yapmadım" in said          # the copy is still there: not doubled
+
+
+def test_talk_or_a_new_card_of_an_old_trade_goes_the_usual_way(mine):
+    mine.post("ZEC hakkında ilk buraya yazıyorum", card("ZECUSDT", new=True), who="alfa")        # no direction: not a call
+    assert mine.orders == [] and _open("Alfa").count(("short", True)) == 2
+    said = mine.post("", card("ZECUSDT", entry="285.5", price="286", new=True), who="alfa", pictures=["card"])
+    assert [a[0] for a in mine.orders] == ["again"] and "yeniden girmiş" in said
+
+
+def test_the_copy_of_the_other_trader_is_not_his_business(mine):
+    st = ct._load()
+    st["signals"].append(dict(st["signals"][0], trader="Beta"))                # both are short UNI, the copy is Alfa's
+    ct._save(st)
+    assert mine.post("UNI güzel gidiyor", card("UNIUSDT")) == ""
+
+
+def test_what_he_announces_is_new_whatever_the_reader_says(mine):
+    """14 Oct: "HYPE long with a stop at 77, I post it on X in a moment", with the entry of July from the list, "new": false."""
+    mine.post("240$ stoplu ZEC long. Birazdan X'te paylaşacağım.",
+              card("ZECUSDT", side="long", entry="200", stop="240", new=False), who="alfa")
+    (kind, p), = mine.orders
+    assert (kind, p["side"], p["stop"], p["their_entry"]) == ("open", "long", 240.0, None)
+    st = ct._load()
+    st["signals"][-1]["t"] -= 20 * 3600
+    st["signals"][-1]["moved"] -= 20 * 3600
+    ct._save(st)
+    mine.price["ZEC-USDT"] = 282.0
+    mine.held["ZEC-USDT|long"] = {"trader": "Alfa"}
+    mine.post("#zec long stop 230$", card("ZECUSDT", side="long", entry="282.5", price="282"), who="alfa", pictures=["card"])
+    assert mine.orders == []                                             # its card, a day later: no second position
+
+
+@pytest.mark.parametrize("text, cards, part", [
+    ("UNI stopunu girişe çekiyorum", [card("UNIUSDT", new=False)], "Stopunu değiştirdiyse ben değiştirmem"),
+    ("UNI güzel gidiyor", [card("UNIUSDT")], "Kapatma, küçültme ya da ekleme görmedim"),
+    ("UNI'ye ekleme yaptım", [card("UNIUSDT")], "ne kadar eklediği belli değil"),
+    ("$uni ne güzel düştü", [], "UNI SHORT hakkında yazdı"),
+    ("ZEC taşıyorum. UNI de öyle", [card("ZECUSDT")], "UNI SHORT hakkında yazdı"),
+    ("Bu işlem stop oldu, diğerleri devam", [], "bir şey kapatmış olabilir ama hangisi, anlayamadım")])
+def test_he_hears_it_when_a_post_about_an_open_copy_changed_nothing(mine, text, cards, part):
+    said = mine.post(text, *cards, who="alfa", pictures=["x"] if "ekleme" in text else ())
+    assert mine.orders == [] and part in said and text in said and "trade kapat UNI" in said and "CLO" not in said
+
+
+def test_he_is_not_told_what_does_not_concern_his_copies(mine):
+    assert mine.post("UNI güzel gidiyor", card("UNIUSDT"), who="alfa") and not mine.post("UNI güzel gidiyor", card("UNIUSDT"), who="alfa")
+    for text in ("$BTC stop oldu, piyasa kötü", "günaydın", "I go home", "Stop olmadan işlem almayın"):
+        assert mine.post(text, who="alfa") == "", text
+    assert mine.post("", card("UNIUSDT", entry="5"), who="alfa", pictures=["card"]) == ""              # the same card without a word
+
+
+def test_more_words_of_a_close_are_read_at_all(mine):
+    from jarvis.skills import telegram_watch as tw
+    for text in ("stoplandım", "TP1 geldi", "hedef geldi", "pozdan çıktım", "kârı aldım", "patladık", "likit oldum", "zararına sattım"):
+        assert tw.WORTH.search(text), text
+    assert not tw.WORTH.search("günaydın arkadaşlar") and ct.concerns("CLO ne yapıyor") and ct.concerns("#uni")
+    assert not ct.concerns("yakın clo") and not ct.concerns("BTC")

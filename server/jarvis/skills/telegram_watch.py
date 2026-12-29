@@ -24,8 +24,8 @@ TRIES = 5                               # a post that cannot be read (model busy
 KEEP_ON = 20 * 60                       # and at least this long, with growing pauses: it may be a close of real money
 STUCK = 15 * 60                         # reading one round of posts never takes this long
 MAX_IMAGE = 8 * 1024 * 1024
-WORTH = re.compile(r"\$[A-Za-z]|\b(?:short|long)\w*|\bkapat|\bkapan|\bkapad|\bkurtul|\bkar(?:la)? al|\bekle(?:di|me)|"
-                   r"\bstop\b|\b(?:pozisyon|[iİıI][sş]lem)", re.I)
+WORTH = re.compile(r"[$#][A-Za-z]|\b(?:short|long)\w*|\bkapat|\bkapan|\bkapad|\bkurtul|\bk[aâ]r\w*|\bekle(?:di|me)|"
+                   r"\bstop|\bpoz|\b[iİıI][sş]lem|\btp\s?\d?\b|\bhedef|\bçıkt[ıi]|\blikit|\bpatla|\bzarar|\brealize|\bsatt[ıi]", re.I)
 _info = {"state": "kurulu değil", "seen": 0.0, "told": False}
 _tries = {}
 
@@ -125,7 +125,8 @@ async def _handle(client, chat, post, notify):
         return False
     text = _words(post)
     images = [m for m in post if _is_image(m)]
-    if not images and not WORTH.search(text):
+    from . import copytrade
+    if not images and not WORTH.search(text) and not copytrade.concerns(text):
         return True
     age = time.time() - first.date.timestamp()
     late = {"late": int(age)} if age > FRESH else {}
@@ -140,7 +141,6 @@ async def _handle(client, chat, post, notify):
         if getattr(parent, "message", None):
             text += "\n(This is a reply to an earlier post: %s)" % parent.message[:500]
     sender = _sender(first, chat)
-    from . import copytrade
     try:
         n = await asyncio.to_thread(copytrade.auto, parts, text, sender, notify, src=str(chat["id"]), **late)
         log("telegram", "post %d read, %d trades" % (first.id, n))

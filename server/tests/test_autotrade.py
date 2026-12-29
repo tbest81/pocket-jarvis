@@ -500,7 +500,7 @@ def test_a_telegram_post_hands_the_plan_over_and_says_so(ex, monkeypatch):
     monkeypatch.setattr(copytrade, "_resolve", lambda name: "INJ-USDT")
     monkeypatch.setattr(copytrade, "_prices", lambda: {"INJ-USDT": 20.0})
     said = []
-    copytrade.auto([], "INJ short", "alfa", said.append)
+    copytrade.auto(["a card"], "INJ short", "alfa", said.append)
     assert said[0] == ("*🆕 Alfa: INJ SHORT*\n💵 Pozisyon 13.78 USDT (teminat 1.38) · 10x Cross\n📍 Giriş 20.0000 · şimdi 20.0000\n"
                        "🛡 Stop 21.0000 → -0.69 USDT (ROI -50%, bakiye -0.6%)\n"
                        "🎯 Hedef vermemiş; lehine her %10 → +1.38 USDT (ROI +100%)\n⚡ Giriyorum…")
@@ -690,7 +690,7 @@ def test_a_partial_close_post_is_passed_on(ex, monkeypatch):
                                                      "closed_pct": "50", "pnl_pct": "+100"}]}), "alfa")
     said = []
     monkeypatch.setattr(copytrade, "_read", lambda *a, **k: items)
-    copytrade.auto([], "yarısını kapattım", "alfa", said.append)
+    copytrade.auto(["a card"], "yarısını kapattım", "alfa", said.append)
     assert said == ["✂️ Alfa INJ SHORT pozisyonunun %50'ini kapattı (kart +100%)."]
     assert got == [("_reduce", ("INJ-USDT", "short", 0.5))]
     assert copytrade._load()["signals"][0]["open"]                  # still followed for the final close
@@ -974,7 +974,7 @@ def test_a_repost_of_the_copied_traders_trade_is_not_a_new_one(word):
     storage.save(copytrade.STATE, {"signals": [first, dict(first, trader="Beta")]})             # stored before the fix
     status = word.tell("trade durum")
     word.reads.update(status="closed")
-    copytrade.auto([], "DOGE kapattım", "trader_Alfa", word.said.append)
+    copytrade.auto(["a card"], "DOGE kapattım", "trader_Alfa", word.said.append)
     assert not any(s["open"] for s in copytrade._load()["signals"])                             # both ended, not only the first one's
     storage.save(copytrade.STATE, {"signals": [first, dict(first, trader="Beta")]})
     word.reads.update(status="open")
@@ -984,7 +984,7 @@ def test_a_repost_of_the_copied_traders_trade_is_not_a_new_one(word):
     assert "🆕 Beta" in word.said[-1] and len(copytrade._load()["signals"]) == 2                 # his own trade in the same coin
     storage.save(copytrade.STATE, {"signals": [dict(first, trader="Beta")]})
     word.reads["entry"] = "0.1"
-    copytrade.auto([], "DOGE long 2", "trader_Alfa", word.said.append)
+    copytrade.auto(["a card"], "DOGE long 2", "trader_Alfa", word.said.append)
     assert not any("aynı işlem" in x for x in word.said[-2:]) and len(copytrade._load()["signals"]) == 2
 
 
@@ -1101,9 +1101,9 @@ def test_the_copied_traders_order_does_not_wait_for_the_comment(word, monkeypatc
     order = []
     monkeypatch.setattr(at, "submit", lambda actions, notify: order.append([a[0] for a in actions]))
     monkeypatch.setattr(copytrade, "_talk", lambda fresh, notify: order.append(len(fresh)))
-    copytrade.auto([], "DOGE long", "trader_Alfa", word.said.append)
+    copytrade.auto(["a card"], "DOGE long", "trader_Alfa", word.said.append)
     assert order == [["open"], 1]
-    copytrade.auto([], "DOGE long", "trader_Alfa", word.said.append, talk=False)
+    copytrade.auto(["a card"], "DOGE long", "trader_Alfa", word.said.append, talk=False)
     assert len(order) == 3
 
 
@@ -1111,7 +1111,7 @@ def test_a_broken_comment_never_reaches_the_order(word, comments, monkeypatch):
     def broken(*a):
         raise ValueError("bug")
     monkeypatch.setattr(copytrade, "_comment", broken)
-    copytrade.auto([], "DOGE long", "trader_Alfa", word.said.append)
+    copytrade.auto(["a card"], "DOGE long", "trader_Alfa", word.said.append)
     assert len(word.entries()) == 1 and "DOGE-USDT|long" in at.held() and "açıldı" in word.said[-1]
 
 
@@ -1276,10 +1276,10 @@ def test_he_is_told_to_close_what_he_opened_by_hand(word):
                                                 "size": None, "t": at.time.time(), "stop": None}]})
     word.pos[("DOGE-USDT", "long")] = 50
     word.reads.update(status="open", closed_pct=50)
-    copytrade.auto([], "DOGE yarısını kapattım", "trader_Alfa", word.said.append)
+    copytrade.auto(["a card"], "DOGE yarısını kapattım", "trader_Alfa", word.said.append)
     assert "yarısı" not in word.said[-1] and "%50" in word.said[-1] and "sende elle açık" in word.said[-1]
     word.reads.update(status="closed", closed_pct=None)
-    copytrade.auto([], "DOGE kapattım", "trader_Alfa", word.said.append)
+    copytrade.auto(["a card"], "DOGE kapattım", "trader_Alfa", word.said.append)
     assert "Alfa DOGE LONG işlemini kapattı" in word.said[-1] and "🚨" in word.said[-1] and "sen kapat" in word.said[-1]
     assert word.pos[("DOGE-USDT", "long")] == 50 and not word.entries()
 
@@ -1342,7 +1342,7 @@ def test_a_target_on_the_wrong_side_does_not_stop_the_order(word):
 def test_a_message_that_fails_does_not_cost_the_order(word):
     def broken(text):
         raise OSError("bridge")
-    copytrade.auto([], "DOGE long", "trader_Alfa", broken)
+    copytrade.auto(["a card"], "DOGE long", "trader_Alfa", broken)
     assert len(word.entries()) == 1
 
 
@@ -1451,7 +1451,7 @@ def two(word, monkeypatch):
     def post(src, text="DOGE short", after=0, **kw):
         clock[0] += after
         word.reads.update(kw)
-        copytrade.auto([], text, "trader_Alfa", word.said.append, src=src)
+        copytrade.auto(["a card"], text, "trader_Alfa", word.said.append, src=src)
     word.where = post
     word.later = lambda seconds: clock.__setitem__(0, clock[0] + seconds)
     word.size = lambda: word.pos.get(("DOGE-USDT", "short"), 0)
@@ -1581,7 +1581,7 @@ def test_a_coin_closed_to_bots_is_said_at_once_with_the_quantity_for_doing_it_by
 
 def test_the_copied_traders_trade_in_such_a_coin_is_told_and_not_opened(shut):
     shut.reads.update(side="short", stop=None, target=None)
-    copytrade.auto([], "DOGE short", "trader_Alfa", shut.said.append)
+    copytrade.auto(["a card"], "DOGE short", "trader_Alfa", shut.said.append)
     assert "🔒" in shut.said[0] and "Alfa kapatınca" in shut.said[0] and "Giriyorum" not in shut.said[0]
     assert "açmadım, BingX bu kontratta" in shut.said[-1] and not shut.entries()
 
@@ -1693,8 +1693,8 @@ def test_the_whole_chain_from_two_telegram_chats_to_the_exchange(word, monkeypat
     assert opened and at.held() == {"DOGE-USDT|short"} and at._load()["held"]["DOGE-USDT|short"]["trader"] == "Alfa"
     assert say(group, "$DOGE short", "trader_Alfa", entry="0.1") == opened
     word.prices["DOGE-USDT"] = 0.11
-    more = say(group, "$DOGE ekledim", "trader_Alfa", entry="0.105", new=None)
-    assert more > opened and say(channel, "$DOGE ekledim", "gunluk", entry="0.105", new=None) == more
+    more = say(group, "$DOGE ekledim, ortalamam 0.105$", "trader_Alfa", entry="0.105", new=None)
+    assert more > opened and say(channel, "$DOGE ekledim, ortalamam 0,105", "gunluk", entry="0.105", new=None) == more
     half = say(channel, "$DOGE yarısını kapattım", "gunluk", closed_pct=50, new=None)
     assert half == pytest.approx(more / 2, rel=0.02)
     assert say(group, "$DOGE yarısını kapattım", "trader_Alfa", closed_pct=50, new=None) == half
@@ -1755,7 +1755,7 @@ def test_an_addition_shown_hours_later_in_the_other_chat_is_known(two):
     more = two.size()
     said = len(two.said)
     two.where("group", "DOGE durum", after=3 * 3600)
-    assert two.size() == more and len(two.entries()) == 2 and len(two.said) == said
+    assert two.size() == more and len(two.entries()) == 2 and len(two.said) == said + 1 and "hiçbir şey yapmadım" in two.said[-1]
 
 
 def _card(two, src, entry, size=None, after=0):
@@ -1799,11 +1799,11 @@ def test_trades_stored_before_two_chats_were_read_are_closed_and_cut_as_ever(wor
     storage.save(at.STATE, dict(at._load(), held={"DOGE-USDT|short": {"entries": 1, "notional": 24.0, "trader": "Beta", "stop": 0.2}}))
     word.pos[("DOGE-USDT", "short")] = 240.0
     word.reads = {"symbol": "DOGE", "side": "short", "status": "open", "entry": "0.1", "leverage": "10", "new": None}
-    copytrade.auto([], "DOGE hala açık", "trader_Beta", word.said.append, src="-100")
+    copytrade.auto(["a card"], "DOGE hala açık", "trader_Beta", word.said.append, src="-100")
     assert not word.entries() and word.pos[("DOGE-USDT", "short")] == 240.0
     word.reads.update(closed_pct=50, entry=None)
-    copytrade.auto([], "DOGE yarısını kapattım", "trader_Beta", word.said.append, src="-100")
+    copytrade.auto(["a card"], "DOGE yarısını kapattım", "trader_Beta", word.said.append, src="-100")
     assert word.pos[("DOGE-USDT", "short")] == 120.0
     word.reads.update(closed_pct=None, status="closed")
-    copytrade.auto([], "DOGE kapattım", "trader_Beta", word.said.append, src="-100")
+    copytrade.auto(["a card"], "DOGE kapattım", "trader_Beta", word.said.append, src="-100")
     assert not word.pos[("DOGE-USDT", "short")] and not at.held() and "ben de çıktım" in word.said[-1]

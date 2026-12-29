@@ -167,6 +167,24 @@ He is told "no new trade" with the trader's own words. Checked on the 287 posts 
 three old positions that had been told as new ones are no longer. `trade unut COIN` takes a report that was read wrongly off the
 list; it closes nothing.
 
+### What a trader writes about a trade that is open
+
+The 287 posts of six months were held one by one against what the code would have done. What the words say for certain is now
+decided by code after the model has read the post (`_by_the_words`, `_closed_match`, `_handle` in `skills/copytrade.py`):
+
+- "I close the remaining 30% completely" closes all of the copy (it closed 30%).
+- One closed and one open card of the same coin ("TP1 is there, I carry the rest") closes nothing, and he is told.
+- "I closed the long and went short", posted twice, no longer closes the new short.
+- "INJ short, I write it here first" is a new trade although an old one was never told closed, when no copy of that is open.
+  With an open copy nothing is doubled.
+- A post without a picture cannot have an entry that is not in its words: the model had copied it from the list of open trades.
+- Words first, card up to a day later: one trade.
+
+Carried out by itself: opening (the followed trader), additions with a card, part closes, closes. Not carried out: a stop or target
+moved later. So that he never has to guess, every post about an open copy that led to nothing is told him with the trader's words
+and the command for getting out (`_nothing_done`); so is a post that sounds like a close without saying of what (`_unread`).
+A post changed afterwards in Telegram is not seen.
+
 ### Was he really called?
 
 The "hey jarvis" detector on the laptop is small and the microphone quiet: real calls score 0.34-0.93, and on 29 Dec talk in the
