@@ -614,7 +614,7 @@ def _by_hand(it, sym, price, size):
         out.append("⚠️ Fiyat onun girişinden %%%.1f uzaklaşmış; bota açık olsaydı da girmezdim." % (away * 100))
     if size:
         out.append("✋ Elle açarsan: *%s adet %s*, stopu emirle birlikte koy. Ona dokunmam; %s kapatınca sana yazarım." % (
-            autotrade._fmt(autotrade._qty(size, price, autotrade._rule(sym)), 12), _short(sym), it["trader"]))
+            autotrade._plain(autotrade._qty(size, price, autotrade._rule(sym))), _short(sym), it["trader"]))
     return out
 
 

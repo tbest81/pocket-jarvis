@@ -68,8 +68,19 @@ class Ex:
                             "positionSide": side.upper() if self.hedge else "BOTH", "markPrice": self.prices[sym]})
         return out
 
+    def _numbers(self, o):
+        """No number has more decimals than the contract allows, and none is written like 7e-05."""
+        rule = next((c for c in copytrade._contract_rows() if c["symbol"] == o["symbol"]), {})
+        prices = [o[k] for k in ("price", "stopPrice") if o.get(k) is not None] + [
+            re.search(r'"stopPrice":([^,}]+)', o[k]).group(1) for k in ("stopLoss", "takeProfit") if k in o]
+        for number, places in [(o["quantity"], "quantityPrecision")] + [(px, "pricePrecision") for px in prices]:
+            number = str(number).rstrip("0").rstrip(".") if "." in str(number) else str(number)
+            assert re.fullmatch(r"\d+(?:\.\d+)?", number), (number, places, o)
+            assert len(number.partition(".")[2]) <= int(rule.get(places, 12)), (number, places, o)
+
     def _rules(self, o):
         """What BingX's documentation asks of an order. A malformed one is a mistake here; one that does not fit is refused."""
+        self._numbers(o)
         way, typ = ("LONG", "SHORT") if self.hedge else ("BOTH",), o["type"]
         assert o["side"] in ("BUY", "SELL") and o["positionSide"] in way and float(o["quantity"]) > 0, o
         assert typ in ("LIMIT", "MARKET", "STOP_MARKET") and ("price" in o) == (typ == "LIMIT") and ("stopPrice" in o) == (
@@ -2482,7 +2493,7 @@ def test_the_price_is_the_one_of_the_moment_the_order_goes_out(ex):
     assert "%5.0 uzaklaşmış" in run(plan(post="b"))[0] and not ex.entries()
     ex.prices["INJ-USDT"] = 19.9
     run(plan(post="c"))
-    assert ex.entries()[0]["price"] == "19.9" and ex.entries()[0]["quantity"] == 6.2
+    assert ex.entries()[0]["price"] == "19.9" and ex.entries()[0]["quantity"] == "6.2"
 
 
 def test_a_second_entry_far_from_the_price_is_not_copied_while_he_is_still_in(ex):
@@ -3057,3 +3068,45 @@ def test_a_new_trade_never_begins_beside_the_stop_of_an_older_one(ex, monkeypatc
     at._run(at._open, "INJ-USDT", said.append, plan(), said.append)
     assert [float(o["stopPrice"]) for o in ex.stops("INJ-USDT")] == ([21.0] if opened else [20.4])
     assert ("açıldı" in said[-1]) is opened and len(said) == 1 and len(ex.entries()) == int(opened)
+
+
+# ---------------------------------------------------------------- 29 Dec, late: every kind of contract BingX has
+@pytest.mark.parametrize("hedge", [False, True])
+@pytest.mark.parametrize("side", ["short", "long"])
+@pytest.mark.parametrize("coins,digits,price", [                               # decimals of the amount and of the price, the price itself
+    (1, 6, .001215), (2, 6, .00081), (3, 6, .0021), (0, 7, .0002799), (0, 8, .00006935), (0, 9, .0000021), (1, 6, .013064), (1, 5, .04641),
+    (2, 3, 4.198), (2, 2, 70.42), (4, 1, 48193.9), (5, 0, 187600.0), (8, 4, 4335.9)])
+def test_every_kind_of_contract_is_opened_halved_and_closed(ex, monkeypatch, coins, digits, price, side, hedge):
+    """Each order is judged by the fake BingX (_numbers): until that evening a coin cheaper than 0.003 that is traded in fractions got a
+    closing order for 19753.099999999998 coins, which it need not have taken."""
+    rule = {"symbol": "X-USDT", "quantityPrecision": coins, "pricePrecision": digits, "tradeMinQuantity": 10 ** -coins, "tradeMinUSDT": 2}
+    monkeypatch.setattr(copytrade, "_contract_rows", lambda: [rule])
+    ex.hedge, ex.prices, ex.equity, step = hedge, {"X-USDT": price}, 216.04, 10 ** -coins
+    monkeypatch.setattr(at, "_book", lambda sym: (price, price))
+    key = ("X-USDT", side)
+    for i, equity in enumerate((216.04, 216.31, 219.77, 224.9, 233.33)):       # five sizes: not every amount showed it
+        ex.equity, said = equity, []
+        stop = price * (1.777 if side == "short" else .333)
+        at._run(at._open, "X-USDT", said.append, plan("X-USDT", side, stop=stop, entry=price, weight=1 / 9, cap=2 / 9, post="x%d" % i,
+                                                      target=price * (.4 if side == "short" else 1.9)), said.append)
+        amount = ex.pos[key]
+        assert "açıldı" in said[-1] and equity / 9 - step * price * 1.01 <= amount * price <= equity / 9 * 1.0001
+        assert len(ex.stops("X-USDT")) == 1 and not any("e-" in t for t in said)
+        at._run(at._reduce, "X-USDT", said.append, "X-USDT", side, .5, said.append)
+        assert abs(ex.pos[key] - amount / 2) <= step * 1.001 and "✂️" in said[-1] and not re.search(r"\d\.\d{9}", said[-1])
+        at._run(at._close, "X-USDT", said.append, "X-USDT", side, said.append, "x")
+        assert not ex.pos[key] and not at.held() and not ex.stops("X-USDT") and "kapatıldı" in said[-1]
+
+
+def test_numbers_are_written_the_way_bingx_writes_them():
+    assert [at._plain(x) for x in (8192.2, 26378.51, 9878.3, 516.0, .00005, 0.02434059, 1e16, 6.2, "745.3")] == [
+        "8192.2", "26378.51", "9878.3", "516", "0.00005", "0.02434059", "10000000000000000", "6.2", "745.3"]
+    assert not [i for i in range(0, 5 * 10 ** 6, 7) if at._plain(i / 100) != ("%d.%02d" % divmod(i, 100)).rstrip("0").rstrip(".")]
+    rule = {"pricePrecision": 8}
+    for px in (21.0, 0.09292, 48193.9, 4.65):                                  # what BingX has taken so far stays exactly as it was
+        assert at._trigger("STOP_MARKET", px, rule) == json.dumps({"type": "STOP_MARKET", "stopPrice": px, "workingType": "MARK_PRICE"},
+                                                                  separators=(",", ":"))
+    assert '"stopPrice":0.00006935,' in at._trigger("STOP_MARKET", .00006935, rule)
+    assert at._px(47271.35, {"pricePrecision": 0}) == "47271" and at._px(1.2345, {"pricePrecision": "2"}) == "1.23"
+    assert [at._px(1.23456789, r) for r in ({}, {"pricePrecision": None}, {"pricePrecision": ""})] == ["1.234568"] * 3
+    assert [bingx._p(x) for x in (.00006935, .013064, .5, 0, 4.65, 48193.9)] == ["0.00006935", "0.013064", "0.5", "0", "4.6500", "48193.90"]

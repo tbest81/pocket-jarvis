@@ -18,6 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
+from decimal import Decimal
 
 from .. import config, storage
 from ..claims import claim, live
@@ -72,7 +73,7 @@ def _p(x):
         return "%.2f" % x
     if x >= 1:
         return "%.4f" % x
-    return "%.6g" % x
+    return format(Decimal("%.6g" % x), "f")                   # never as 7e-05
 
 
 def _usd(x):

@@ -41,6 +41,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from decimal import Decimal
 
 from .. import config, storage
 from ..log import log
@@ -213,6 +214,13 @@ def _fmt(x, places):
     return ("%.*f" % (places, x)).rstrip("0").rstrip(".") if places else "%d" % round(x)
 
 
+def _plain(x):
+    """A number as BingX writes it itself. "%.12f" made 8192.200000000001 of 8192.2 (from about 8000 coins on, in every second amount with
+    a fraction), which a closing order must not have, and str() writes 0.00007 as 7e-05."""
+    s = format(Decimal(repr(round(float(x), 10))), "f")
+    return s.rstrip("0").rstrip(".") if "." in s else s
+
+
 def _step(rule):
     return 10 ** -int(bingx._num(rule.get("quantityPrecision")))
 
@@ -225,7 +233,15 @@ def _qty(notional, price, rule):
 
 
 def _px(x, rule):
-    return _fmt(x, int(bingx._num(rule.get("pricePrecision")) or 6))
+    places = rule.get("pricePrecision")
+    return _fmt(x, 6 if places in (None, "") else int(bingx._num(places)))
+
+
+def _trigger(kind, px, rule):
+    """The stop or the target that goes along with an entry. BingX wants its price as a JSON number; json.dumps writes a small one as
+    7e-05."""
+    px = _px(px, rule)
+    return '{"type":"%s","stopPrice":%s,"workingType":"MARK_PRICE"}' % (kind, px if "." in px else px + ".0")
 
 
 def _cid(p, n):
@@ -309,7 +325,7 @@ def _covers(orders, amount):
 
 def _closing(sym, side, hedge, qty, price_type="MARKET", stop=None, rule=None):
     """An order that can only make this position smaller."""
-    p = {"symbol": sym, "side": "BUY" if side == "short" else "SELL", "type": price_type, "quantity": qty,
+    p = {"symbol": sym, "side": "BUY" if side == "short" else "SELL", "type": price_type, "quantity": _plain(qty),
          "positionSide": side.upper() if hedge else "BOTH"}
     if price_type == "MARKET":                    # BingX takes a clientOrderId only on market and limit orders
         p["clientOrderId"] = "jc%d_%d" % (time.time() * 1000, next(_seq))       # unique even within one ms
@@ -410,14 +426,12 @@ def _sized(notional, rule, price):
 
 def _entry_order(p, sym, qty, price_px, cid, hedge, rule, market=False):
     o = {"symbol": sym, "side": "SELL" if p["side"] == "short" else "BUY", "positionSide": p["side"].upper() if hedge
-         else "BOTH", "type": "MARKET" if market else "LIMIT", "quantity": qty, "clientOrderId": cid,
-         "stopLoss": json.dumps({"type": "STOP_MARKET", "stopPrice": float(_px(p["stop"], rule)),
-                                 "workingType": "MARK_PRICE"}, separators=(",", ":"))}
+         else "BOTH", "type": "MARKET" if market else "LIMIT", "quantity": _plain(qty), "clientOrderId": cid,
+         "stopLoss": _trigger("STOP_MARKET", p["stop"], rule)}
     if not market:
         o.update({"price": price_px, "timeInForce": "PostOnly"})
     if p.get("target"):
-        o["takeProfit"] = json.dumps({"type": "TAKE_PROFIT_MARKET", "stopPrice": float(_px(p["target"], rule)),
-                                      "workingType": "MARK_PRICE"}, separators=(",", ":"))
+        o["takeProfit"] = _trigger("TAKE_PROFIT_MARKET", p["target"], rule)
     return o
 
 
@@ -621,7 +635,7 @@ def _open(p, notify):
     lev, price = _leverage(sym, side.upper() if hedge else "BOTH", side, int(p["lev"]), held, dry), p["price"]
     order = _entry_order(p, sym, qty, _px(price, rule), cid, hedge, rule)
     plan = "%gx Cross · %s adet (~%.2f USDT, teminat ~%.2f) · limit %s · stop %s%s" % (
-        lev, _fmt(qty, 12), qty * price, qty * price / lev, _px(price, rule), _px(p["stop"], rule),
+        lev, _plain(qty), qty * price, qty * price / lev, _px(price, rule), _px(p["stop"], rule),
         (" · hedef %s" % _px(p["target"], rule)) if p.get("target") else "")
     if dry:
         try:
@@ -708,14 +722,14 @@ def _after_fill(p, sym, side, hedge, rule, qty, notify, name, held):
         extra = _qty(amount - allowed, 1.0, rule)
         if extra > 0:
             _place(_closing(sym, side, hedge, extra))
-            notify("⚠️ %s beklenenden büyük açıldı, fazlası (%s adet) kapatıldı." % (name, _fmt(extra, 12)))
+            notify("⚠️ %s beklenenden büyük açıldı, fazlası (%s adet) kapatıldı." % (name, _plain(extra)))
             amount, mark = _position(sym, side)
     if not _protected(sym, side, hedge, amount):
-        stop_order = _closing(sym, side, hedge, _fmt(amount, 12), "STOP_MARKET", p["stop"], rule)
+        stop_order = _closing(sym, side, hedge, amount, "STOP_MARKET", p["stop"], rule)
         _place(stop_order)
         time.sleep(1)
         if not _protected(sym, side, hedge, amount):
-            _place(_closing(sym, side, hedge, _fmt(amount, 12)))
+            _place(_closing(sym, side, hedge, amount))
             notify("🚨 %s: stop konulamadı, pozisyonu kapattım." % name)
             return
     with storage.lock(STATE):
@@ -732,7 +746,7 @@ def _after_fill(p, sym, side, hedge, rule, qty, notify, name, held):
     except Exception as e:                        # only for the list of what he can still be let into
         log("autotrade", "not marked as entered:", repr(e)[:100])
     notify("✅ *%s açıldı*\n💵 %.2f USDT · %s adet · %d. giriş\n🛡 Stop %s, BingX'te yerinde" % (
-        name, amount * mark, _fmt(amount, 12), h["entries"], _px(p["stop"], rule)))
+        name, amount * mark, _plain(amount), h["entries"], _px(p["stop"], rule)))
 
 
 def _recover(notify):
@@ -808,7 +822,7 @@ def _fit(key, sym, side, hedge, amount, orders):
     price = (min if side == "short" else max)(px for px, _ in sized)
     if sum(q for _, q in sized) <= amount * 1.001 or all(abs(q / amount - 1) <= 0.001 for px, q in sized if px == price):
         return                                    # it fits, or the first one to be reached closes everything (perhaps his own, by hand)
-    order = _closing(sym, side, hedge, _fmt(amount, 12), "STOP_MARKET", price, _rule(sym) or {})
+    order = _closing(sym, side, hedge, amount, "STOP_MARKET", price, _rule(sym) or {})
     order.pop("reduceOnly", None)
     oid, why = _place(dict(order, closePosition="true"))
     _fitted[key] = (amount, 3 if oid else n + 1)
@@ -843,7 +857,7 @@ def _sync(notify):
                     has = sum(bingx._num(o.get("origQty")) for o in filter(_is_stop, orders))
                     notify("🚨 *%s*: %s" % (key.replace("-USDT|", " ").upper(), (
                         "BingX'teki stop pozisyonun hepsini kapsamıyor (%s / %s adet). Elle eklediysen kalanına da stop koy." % (
-                            _fmt(has, 12), _fmt(amount, 12))) if has else
+                            _plain(has), _plain(amount))) if has else
                         "BingX'te bunun stopu görünmüyor. Sen kaldırdıysan sorun yok, kaldırmadıysan BingX'ten stop koy."))
                 continue
             _missing[key] = _missing.get(key, 0) + 1
@@ -960,7 +974,7 @@ def _close_now(sym, side, notify, why):
         raise Unsure("BingX pozisyonu göstermiyor ama stopu duruyor")       # never cancel a stop on a bad answer
     money = _upnl(sym, side) if amount else None
     if amount:
-        oid, err = _place(_closing(sym, side, hedge, _fmt(amount, 12)))
+        oid, err = _place(_closing(sym, side, hedge, amount))
         if not oid:
             raise RuntimeError("BingX'ten cevap gelmedi" if err == "UNKNOWN" else err)
         for _ in range(5):
@@ -1004,7 +1018,7 @@ def _reduce(sym, side, share, notify):
     if part <= 0:
         notify("🤖 %s: kapatılacak kısım BingX'in en küçük adımından küçük, dokunmadım." % name)
         return
-    oid, err = _place(_closing(sym, side, hedge, _fmt(part, 12)))
+    oid, err = _place(_closing(sym, side, hedge, part))
     if not oid:
         notify("⚠️ %s kısmen kapatılamadı: %s. %%%g'ini elle kapat." % (
             name, "BingX'ten cevap gelmedi, önce bir bak" if err == "UNKNOWN" else err, round(share * 100, 1)))
@@ -1017,7 +1031,7 @@ def _reduce(sym, side, share, notify):
             h["risk"] = h.get("risk", 0) * (1 - share)
         _save(st)
     notify("✂️ *%s · %%%g kapatıldı*\n💵 %s adet kapandı, %s adet devam\n🛡 Stop yerinde" % (
-        name, round(share * 100, 1), _fmt(part, 12), _fmt(rest, 12)))
+        name, round(share * 100, 1), _plain(part), _plain(rest)))
 
 
 # ---------------------------------------------------------------- entry points

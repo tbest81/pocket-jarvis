@@ -119,7 +119,8 @@ once a minute.
 ## How it is tested
 
 - `test_autotrade.py`: a fake BingX that refuses what the real one's documentation forbids (side and position side, prices with an order
-  type, closing more than there is, the shape of a `clientOrderId`).
+  type, closing more than there is, the shape of a `clientOrderId`, a number with more decimals than the contract allows), and every
+  kind of contract is opened, halved and closed on it.
 - `test_which_trade.py`: every rule that says which trade a post is about, by itself, with its limits.
 - `test_two_chats.py`: a made-up trader whose real positions are known, half of everything told twice.
 - `test_faults.py`: calls fail at random and the process ends anywhere; after ten calm minutes no order may be left waiting, no position
