@@ -161,5 +161,6 @@ def hint():
     except Exception:
         coins = []
     return (" He may also say one of his trade commands, always written like this: 'trade durum', 'trade gir COIN', 'trade kapat COIN', "
-            "'trade kapat', 'trade dur'.%s Write these only if that is really what he said." % (
+            "'trade kapat', 'trade dur'.%s Write these only if that is really what he said, never for a noise or a word you cannot make "
+            "out." % (
                 " Coins he may name now: %s." % ", ".join(dict.fromkeys(copytrade._short(c) for c in coins[:12])) if coins else ""))

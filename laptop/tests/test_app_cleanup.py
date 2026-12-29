@@ -6,6 +6,8 @@ import sys
 import time
 import types
 
+import pytest
+
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.dirname(HERE)
@@ -334,6 +336,10 @@ def test_a_microphone_that_is_not_ready_is_tried_again():
     m.STATE["listening"] = False
     logged = []
     m.log = lambda *a: logged.append(" ".join(map(str, a)))
+
+    def flush():                                  # the loop runs in a thread of its own: end it, or the test run never does
+        raise SystemExit
+    m.flush = flush
     m.voice_loop()
     end = time.time() + 5
     while time.time() < end and not any("ready (cloud voice" in x for x in logged):
@@ -357,7 +363,7 @@ def _one_command(name, local, playing=False):
     m.wait_for_wake = lambda: bool(heard) or (_ for _ in ()).throw(Stop())
     windows = []
     m.listen = lambda *a, **k: heard.pop() if heard else windows.append(1) or (_ for _ in ()).throw(Stop())
-    m.transcribe = lambda audio: "play some music" if local else "what time is it"
+    m.transcribe = lambda audio, wake=False: "play some music" if local else "what time is it"
     m.lc.handle = lambda text: local
     m.lc._spotify = lambda *a: {"is_playing": playing}
     m.think = lambda text, spoken=False: "It is noon, sir."
@@ -404,7 +410,7 @@ def test_a_short_yes_to_his_question_is_heard():
     said = ["Trade gir doge.", "Yeah."]
     m.wait_for_wake = lambda: len(said) == 2 or (_ for _ in ()).throw(Stop())
     m.listen = lambda *a, **k: np.full(8000, 0.2, dtype=np.float32)
-    m.transcribe = lambda audio: said.pop(0)
+    m.transcribe = lambda audio, wake=False: said.pop(0)
     m.lc._spotify = lambda *a: {"is_playing": False}
     sent = []
     m.think = lambda text, spoken=False: sent.append((text, spoken)) or ("Yes or no?" if len(sent) == 1 else "Done, sir.")
@@ -414,3 +420,90 @@ def test_a_short_yes_to_his_question_is_heard():
     except Stop:
         pass
     assert sent == [("Trade gir doge.", True), ("Yeah.", True)]
+
+
+# ---------------------------------------------------------------- was he really called?
+def _loop(m, waves, answers, gap=130):
+    """Runs the listening loop: waves are what the microphone catches one after the other, answers what the server makes of it.
+    Returns (what was sent, what was asked of the server)."""
+    import numpy as np
+
+    class Stop(BaseException):
+        pass
+    m.ensure_tunnel = m.open_stream = lambda: None
+    m.audio_mod.wake_model_class = lambda: lambda **k: types.SimpleNamespace(
+        reset=lambda: None, predict=lambda frame: {"hey_jarvis": 0.49 if abs(frame).max() > 3000 else 0.0})
+    m.audio_mod.wake_model_present = lambda: True
+    quiet = [0.0001] * 60
+    blocks = iter(quiet + [v for wave in waves for v in wave + [0.0001] * gap])
+
+    def read(n):
+        try:
+            return np.full((n, 1), next(blocks), dtype=np.float32), None
+        except StopIteration:
+            raise Stop from None
+    m.audio_mod.stream = types.SimpleNamespace(read=read, read_available=0)
+    m.STATE.update(listening=True, busy=False, follow=False)
+    sent, asked = [], []
+    m.transcribe = lambda audio, wake=False: sent.append((audio, wake)) or answers.pop(0)
+    m.think = lambda text, spoken=False: asked.append(text) or "It is noon, sir."
+    m.say = lambda text: None
+    m.lc.handle = lambda text: None
+    m.lc._spotify = lambda *a: {"is_playing": False}
+    try:
+        m.voice_loop()
+    except Stop:
+        pass
+    return sent, asked
+
+
+CALL, GAP, WORDS = [0.05] * 12, [0.0001] * 4, [0.2] * 20
+
+
+def test_the_seconds_that_woke_him_go_along_with_the_command():
+    import numpy as np
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_called")
+    sent, asked = _loop(m, [CALL + GAP + WORDS], ["Jarvis, what time is it?"])
+    audio, wake = sent[0]
+    assert wake is True and asked == ["what time is it?"]
+    first = audio[:int(2.0 * m.audio_mod.SR)]
+    assert np.max(np.abs(first)) > 0.35                       # the call itself, made louder: 0.05 -> 0.4
+    assert np.max(np.abs(audio)) == np.float32(0.9)           # and the command, which was louder already
+    assert len(audio) > 2.0 * m.audio_mod.SR + 16 * m.audio_mod.BLOCK
+
+
+def test_talk_in_the_room_that_only_sounded_like_the_call_is_not_answered():
+    """29 Dec 14:27: the detector gave 0.49, somebody said "süzül", and Jarvis answered it."""
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_not_called")
+    sent, asked = _loop(m, [CALL + GAP + WORDS, CALL + GAP + WORDS], ["", "Jarvis, trade durum"])
+    assert [w for _, w in sent] == [True, True] and asked == ["trade durum"]
+
+
+def test_only_the_name_opens_the_window_for_the_question():
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_only_name")
+    sent, asked = _loop(m, [CALL + GAP + WORDS, WORDS], ["Jarvis.", "saat kaç"], gap=40)
+    assert [w for _, w in sent] == [True, False] and asked == ["saat kaç"]
+
+
+def test_an_old_call_is_not_sent_again():
+    import numpy as np
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_old_call")
+    m.audio_mod.oww = types.SimpleNamespace(reset=lambda: None, predict=lambda frame: {"hey_jarvis": 0.9})
+    m.audio_mod.stream = types.SimpleNamespace(read=lambda n: (np.full((n, 1), 0.05, dtype=np.float32), None))
+    m.audio_mod._woken_by.extend([np.full(800, 0.3, dtype=np.float32)] * 40)
+    m.STATE["listening"] = True
+    m.wait_for_wake()
+    assert len(m.audio_mod._woken_by) < 5 and max(float(b.max()) for b in m.audio_mod._woken_by) < 0.06
+
+
+@pytest.mark.parametrize("answer, wake, text", [
+    ({"called": True, "text": "Jarvis, hi"}, True, "Jarvis, hi"), ({"called": False, "text": ""}, True, ""),
+    ({"text": "hello there"}, True, "hello there"), ({"text": "hello there"}, False, "hello there")])
+def test_the_server_is_asked_whether_he_was_called(monkeypatch, answer, wake, text):
+    import numpy as np
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_ask_called")
+    sent, lines = [], []
+    monkeypatch.setattr(m.server_link, "server_call", lambda path, payload, timeout: sent.append(payload) or answer)
+    monkeypatch.setattr(m.server_link, "log", lambda *a: lines.append(" ".join(map(str, a))))
+    assert m.server_link.transcribe(np.zeros(8000, dtype=np.float32), wake=wake) == text
+    assert sent[0]["wake"] is wake and any("not called" in line for line in lines) == (answer.get("called") is False)

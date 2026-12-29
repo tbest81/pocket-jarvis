@@ -287,6 +287,19 @@ def test_transcribe_returns_words_and_drops_noise():
         llm.call = saved
 
 
+@pytest.mark.parametrize("answer, called, text", [
+    ("JARVIS: what time is it?", True, "Jarvis, what time is it?"), ("JARVIS: trade kapat HOME", True, "Jarvis, trade kapat HOME"),
+    ("Hey Jarvis, saat kaç?", True, "Jarvis, saat kaç?"), ("JARVIS:", True, "Jarvis."), ("JARVIS: [silence]", True, "Jarvis."),
+    ("NOT CALLED", False, ""), ("Not called.", False, ""), ("", False, ""), ("süzül", False, ""), ("home", False, ""),
+    ("I told you about Jarvis yesterday", False, "")])
+def test_a_wake_up_counts_only_when_he_was_really_called(monkeypatch, answer, called, text):
+    """29 Dec: the small detector took talk in the room for "hey jarvis" and Jarvis answered it."""
+    fake = _fake_call(answer)
+    monkeypatch.setattr(llm, "call", fake)
+    assert voice._route_transcribe({"audio_b64": "T0dH", "wake": True}) == {"called": called, "text": text}
+    assert "NOT CALLED" in fake.contents[1] and "trade durum" in fake.contents[1] and "Servis" not in fake.contents[1]
+
+
 # ================================================================ usage report and warnings
 def test_usage_report_and_each_warning_only_once():
     saved = usage.eleven, usage.tavily, usage.gmail, llm.usage_today

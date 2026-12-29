@@ -88,7 +88,10 @@ def listen(threshold, max_wait, long_ok=False):
 # Hearing and speaking now happen on the server: Gemini transcribes (much better
 # with Turkish names than local Whisper), ElevenLabs speaks with the same voice as
 # WhatsApp (set there with /voice). Locally only the tiny "hey jarvis" detector runs.
-WAKE_THRESHOLD = 0.3   # his 'hey jarvis' scores 0.2-0.5; other sounds stay at 0.00-0.03
+WAKE_THRESHOLD = 0.3   # his 'hey jarvis' scores 0.34-0.93; talk in the room mostly 0.00-0.03, but 29 Dec also 0.35 and 0.49
+# So the detector alone cannot tell them apart. What woke it is kept and sent with the command, and the server says whether
+# "Jarvis" was really called in it (transcribe(..., wake=True)); if not, nothing is answered.
+_woken_by = deque(maxlen=int(2.0 * SR / BLOCK))
 # The laptop mic records very quietly (speech peaks ~0.03-0.1), and the wake model expects
 # normal levels, so the audio is boosted before it. Tunable in jarvis-data/wake_gain.txt.
 WAKE_GAIN = 8.0
@@ -156,9 +159,16 @@ def _wake_gain():
         return WAKE_GAIN
 
 
+def with_wake(audio):
+    """The two seconds that woke him, then the command; each brought to a normal level, the call is often quieter."""
+    parts = [np.concatenate(list(_woken_by)), audio] if _woken_by else [audio]
+    return np.concatenate([(p * min(8.0, 0.9 / max(float(np.max(np.abs(p))), 1e-6))).astype("float32") for p in parts])
+
+
 def wait_for_wake():
     """Block until 'hey jarvis' is heard (True) or listening is switched off (False)."""
     oww.reset()
+    _woken_by.clear()
     gain = _wake_gain()
     buf = np.zeros(0, dtype=np.int16)
     best, best_t, peak = 0.0, time.time(), 0.0
@@ -166,6 +176,7 @@ def wait_for_wake():
         if not STATE["listening"]:
             return False
         block = stream.read(BLOCK)[0][:, 0]
+        _woken_by.append(block.copy())
         if not STATE["busy"]:
             STATE["ui"] = "idle"
             STATE["level"] = 0.0

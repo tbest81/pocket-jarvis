@@ -89,16 +89,21 @@ def _wav_b64(audio):
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def transcribe(audio):
+def transcribe(audio, wake=False):
+    """What was said. wake: the audio starts with the seconds that sounded like "hey jarvis"; if he was not called in it,
+    the answer is empty. A server that does not know the question yet answers as before."""
     t0 = time.time()
-    payload = {"audio_b64": _wav_b64(audio), "mime": "audio/wav"}
+    payload = {"audio_b64": _wav_b64(audio), "mime": "audio/wav", "wake": wake}
     # Gemini usually answers in ~1.3 s but sometimes stalls for 5-8 s. If the first request is slow,
     # send the same audio again and take whichever answer arrives first.
     results = queue.Queue()
 
     def attempt():
         try:
-            results.put(("ok", server_call("/transcribe", payload, timeout=30).get("text", "")))
+            got = server_call("/transcribe", payload, timeout=30)
+            if wake and got.get("called") is False:
+                log("not called: the room only sounded like \"hey jarvis\"")
+            results.put(("ok", got.get("text", "")))
         except Exception as e:
             results.put(("err", e))
 

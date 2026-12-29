@@ -115,6 +115,14 @@ BingX's minimum are left out.
    the answer is short and speakable. Notices (cards, closes) are read with `recent_alerts` on both.
 6. The answer and question are kept in the history (and an archive that the nightly learning reads when `JARVIS_AUTO_MEMORY=1`; it is off by default).
 
+### Was he really called?
+
+The "hey jarvis" detector on the laptop is small and the microphone quiet: real calls score 0.34-0.93, and on 29 Dec talk in the
+room scored 0.35 and 0.49, so no threshold tells them apart. The two seconds that woke him are therefore sent along with the
+command (`transcribe(..., wake=True)`), and the server answers `called: false` unless the name is clearly heard in them
+(`WAKE_PROMPT` in `skills/voice.py`, which expects nothing, unlike the prompt for voice notes). Then nothing is said, and
+`voice.log` has the line "not called". This is one request, as before.
+
 ### Trade commands said aloud
 
 A microphone can mishear, so `spoken.py` stands in front of every spoken message: "trade kapat HOME", but also "close HOME" or

@@ -40,14 +40,30 @@ TRANSCRIBE_PROMPT = (
     "whole sentence is clearly Turkish, so prefer an English reading when the audio is ambiguous. The assistant is "
     "named Jarvis, so a name at the start that sounds like Jarvis (e.g. Servis, Carvis) is 'Jarvis'. Output only "
     "the transcript. If it is silent or unintelligible, output nothing.")
+# The microphone on the laptop is always on and its small "hey jarvis" detector is often wrong. On 29 Dec it took talk in the
+# room for a call twice, and TRANSCRIBE_PROMPT, which expects the name, wrote "Jarvis." for a bump. So here nothing is expected.
+WAKE_PROMPT = (
+    "This is from a microphone that is always on in a student's room. A small detector thinks somebody just called the "
+    "assistant with 'Hey Jarvis', but it is often wrong: it may be people talking to each other, a song, a video, a cough or a "
+    "bump. Decide only by what you really hear. If somebody clearly calls the assistant by its name ('Hey Jarvis' or 'Jarvis', "
+    "maybe with a Turkish accent), output 'JARVIS: ' and then exactly what is said to it after the name, in the original language "
+    "(English or Turkish; nothing if only the name was said). Leave out what was said before the name. If the name is not clearly "
+    "there, output only 'NOT CALLED'. When in doubt, output 'NOT CALLED'. Never guess the name from the words that follow.")
+CALLED = re.compile(r"^\W*(?:hey\W+)?jarvis\b[\s:,.!?-]*(?P<said>.*)$", re.I | re.S)
 
 
 # ---------------------------------------------------------------- transcription
 def _route_transcribe(req):
     audio = base64.b64decode(req.get("audio_b64", ""))
     part = llm.types.Part.from_bytes(data=audio, mime_type=(req.get("mime") or "audio/ogg").split(";")[0])
-    resp = llm.call([part, TRANSCRIBE_PROMPT + spoken.hint()], models=config.FAST_MODELS + config.STRONG_MODELS, deadline_s=25)
+    wake = bool(req.get("wake"))
+    resp = llm.call([part, (WAKE_PROMPT if wake else TRANSCRIBE_PROMPT) + spoken.hint()],
+                    models=config.FAST_MODELS + config.STRONG_MODELS, deadline_s=25)
     text = llm.text_of(resp)
+    if wake:
+        m = CALLED.match(text)
+        said = m.group("said").strip() if m else ""
+        return {"called": bool(m), "text": "" if not m else "Jarvis." if NONSPEECH.match(said) else "Jarvis, " + said}
     return {"text": "" if NONSPEECH.match(text) else text}
 
 

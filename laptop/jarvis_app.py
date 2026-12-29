@@ -106,7 +106,7 @@ def voice_loop():
             if STATE["follow"] and time.time() < STATE.get("follow_until", 0):
                 # follow-up: answer without the wake word for a few seconds after a reply
                 audio = listen(threshold, max(0.5, STATE["follow_until"] - time.time()))
-                min_words = max(1, STATE.get("follow_min", 2))
+                min_words, woken = max(1, STATE.get("follow_min", 2)), False
                 STATE["follow"] = False
                 if audio is None:
                     continue
@@ -117,7 +117,7 @@ def voice_loop():
                 STATE["ui"] = "listening"
                 STATE["ack"] = time.time()
                 audio = listen(threshold, 5.0, long_ok=True)
-                min_words = 1
+                min_words, woken = 1, True
                 if audio is None:
                     log("wake word, but no command followed")
                     continue
@@ -134,7 +134,7 @@ def voice_loop():
                 log("follow-up capture too quiet (%.3f), ignored" % peak)
                 STATE["ui"] = "idle"
                 continue
-            text = transcribe(audio)
+            text = transcribe(audio_mod.with_wake(audio), wake=True) if woken else transcribe(audio)
             raw = text
             if WAKE_RE.search(raw[:25] or ""):
                 min_words = 1          # "hey jarvis, ..." inside the follow-up window is a fresh command
