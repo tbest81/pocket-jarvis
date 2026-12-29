@@ -128,19 +128,19 @@ def voice_loop():
                 continue
             peak = float(np.max(np.abs(audio)))
             log("captured: %.1fs peak=%.3f" % (len(audio) / SR, peak))
-            if peak > 0.0:
-                audio = (audio * min(8.0, 0.9 / peak)).astype("float32")
+            audio = (audio * min(8.0, 0.9 / max(peak, 1e-6))).astype("float32")
             STATE["ui"] = "thinking"
             STATE["level"] = 0.0
             if min_words > 1 and peak < 0.045:
                 log("follow-up capture too quiet (%.3f), ignored" % peak)
                 STATE["ui"] = "idle"
                 continue
-            text = transcribe(audio_mod.with_wake(audio), wake=True) if woken else transcribe(audio)
+            text = transcribe(audio_mod.with_wake(audio), audio_mod.unsure()) if woken else transcribe(audio)
             raw = text
             if WAKE_RE.search(raw[:25] or ""):
-                min_words = 1          # "hey jarvis, ..." inside the follow-up window is a fresh command
-            text = re.sub(r"^\s*(?:hey|hi|ok|okay)?[\s,]*" + WAKE_RE.pattern + r"[\s,.:;!?-]*", "", text, flags=re.I).strip()
+                min_words = 1          # "hey jarvis, ..." in the follow-up window is a new command
+            before = r"^.{0,60}?" if woken else r"^\s*(?:hey|hi|ok|okay)?[\s,]*"     # what was said just before the call goes too
+            text = re.sub(before + WAKE_RE.pattern + r"[\s,.:;!?-]*", "", text, flags=re.I).strip()
             if not text and WAKE_RE.search(raw or ""):
                 # only "hey jarvis" was caught: keep listening for the actual question
                 log("heard only the wake word, waiting for the question")

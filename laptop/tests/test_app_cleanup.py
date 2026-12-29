@@ -424,7 +424,7 @@ def test_a_short_yes_to_his_question_is_heard():
 
 
 # ---------------------------------------------------------------- was he really called?
-def _loop(m, waves, answers, gap=130):
+def _loop(m, waves, answers, gap=130, score=0.49):
     """Runs the listening loop: waves are what the microphone catches one after the other, answers what the server makes of it.
     Returns (what was sent, what was asked of the server)."""
     import numpy as np
@@ -433,7 +433,7 @@ def _loop(m, waves, answers, gap=130):
         pass
     m.ensure_tunnel = m.open_stream = lambda: None
     m.audio_mod.wake_model_class = lambda: lambda **k: types.SimpleNamespace(
-        reset=lambda: None, predict=lambda frame: {"hey_jarvis": 0.49 if abs(frame).max() > 3000 else 0.0})
+        reset=lambda: None, predict=lambda frame: {"hey_jarvis": score if abs(frame).max() > 3000 else 0.0})
     m.audio_mod.wake_model_present = lambda: True
     quiet = [0.0001] * 60
     blocks = iter(quiet + [v for wave in waves for v in wave + [0.0001] * gap])
@@ -486,6 +486,15 @@ def test_only_the_name_opens_the_window_for_the_question():
     assert [w for _, w in sent] == [True, False] and asked == ["saat kaç"]
 
 
+def test_a_clear_call_is_believed_without_asking_the_server():
+    """29 Dec 15:47: he called twice, the detector gave 0.94 and 0.92, the server said "not called" and Jarvis stayed silent."""
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_clear_call")
+    said = ["Yes, I know. Hey Jarvis, what time is it?", "Hey, what time is it?", "Jarvis."]
+    sent, asked = _loop(m, [CALL + GAP + WORDS] * 3, said, score=0.92)
+    assert [w for _, w in sent] == [False] * 3 and asked == ["what time is it?", "Hey, what time is it?"]
+    assert len(sent[0][0]) > 2.0 * m.audio_mod.SR + 16 * m.audio_mod.BLOCK      # the call goes along all the same
+
+
 def test_an_old_call_is_not_sent_again():
     import numpy as np
     m = load(os.path.join(APP, "jarvis_app.py"), "app_old_call")
@@ -498,7 +507,7 @@ def test_an_old_call_is_not_sent_again():
 
 
 @pytest.mark.parametrize("answer, wake, text", [
-    ({"called": True, "text": "Jarvis, hi"}, True, "Jarvis, hi"), ({"called": False, "text": ""}, True, ""),
+    ({"called": True, "text": "Jarvis, hi"}, True, "Jarvis, hi"), ({"called": False, "text": "", "heard": "x y"}, True, ""),
     ({"text": "hello there"}, True, "hello there"), ({"text": "hello there"}, False, "hello there")])
 def test_the_server_is_asked_whether_he_was_called(monkeypatch, answer, wake, text):
     import numpy as np

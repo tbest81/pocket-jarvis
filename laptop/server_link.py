@@ -102,7 +102,7 @@ def transcribe(audio, wake=False):
         try:
             got = server_call("/transcribe", payload, timeout=30)
             if wake and got.get("called") is False:
-                log("not called: the room only sounded like \"hey jarvis\"")
+                log("not called: the room only sounded like \"hey jarvis\", heard:", got.get("heard", "?"))
             results.put(("ok", got.get("text", "")))
         except Exception as e:
             results.put(("err", e))

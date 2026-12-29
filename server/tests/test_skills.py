@@ -290,14 +290,19 @@ def test_transcribe_returns_words_and_drops_noise():
 @pytest.mark.parametrize("answer, called, text", [
     ("JARVIS: what time is it?", True, "Jarvis, what time is it?"), ("JARVIS: trade kapat HOME", True, "Jarvis, trade kapat HOME"),
     ("Hey Jarvis, saat kaç?", True, "Jarvis, saat kaç?"), ("JARVIS:", True, "Jarvis."), ("JARVIS: [silence]", True, "Jarvis."),
-    ("NOT CALLED", False, ""), ("Not called.", False, ""), ("", False, ""), ("süzül", False, ""), ("home", False, ""),
-    ("I told you about Jarvis yesterday", False, "")])
+    ("Hey, Carvis what time is it", True, "Jarvis, what time is it"), ("Bak kanka. Hey Çarvis, saat kaç?", True, "Jarvis, saat kaç?"),
+    ("yes I know hey jervis play music", True, "Jarvis, play music"), ("Hey Servis", True, "Jarvis."),
+    ("", False, ""), ("süzül", False, ""), ("home", False, ""), ("Dirty deeds! Hey! There we go!", False, ""),
+    ("servis geldi mi", False, ""), ("hey, I have never seen this", False, ""), ("I told you about Jarvis yesterday", False, "")])
 def test_a_wake_up_counts_only_when_he_was_really_called(monkeypatch, answer, called, text):
     """29 Dec: the small detector took talk in the room for "hey jarvis" and Jarvis answered it."""
     fake = _fake_call(answer)
     monkeypatch.setattr(llm, "call", fake)
-    assert voice._route_transcribe({"audio_b64": "T0dH", "wake": True}) == {"called": called, "text": text}
-    assert "NOT CALLED" in fake.contents[1] and "trade durum" in fake.contents[1] and "Servis" not in fake.contents[1]
+    want = {"called": True, "text": text} if called else {"called": False, "text": "", "heard": answer}
+    assert voice._route_transcribe({"audio_b64": "T0dH", "wake": True}) == want
+    # the model writes down, it does not judge: told "when in doubt, not called" it refused two clear calls in a row
+    asked = fake.contents[1]
+    assert "Hey Jarvis" in asked and "trade durum" in asked and "NOT CALLED" not in asked and "Servis" not in asked
 
 
 # ================================================================ usage report and warnings

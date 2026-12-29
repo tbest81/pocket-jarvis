@@ -90,8 +90,11 @@ def listen(threshold, max_wait, long_ok=False):
 # with Turkish names than local Whisper), ElevenLabs speaks with the same voice as
 # WhatsApp (set there with /voice). Locally only the tiny "hey jarvis" detector runs.
 WAKE_THRESHOLD = 0.3   # his 'hey jarvis' scores 0.34-0.93; talk in the room mostly 0.00-0.03, but 29 Dec also 0.35 and 0.49
-# So the detector alone cannot tell them apart. What woke it is kept and sent with the command, and the server says whether
-# "Jarvis" was really called in it (transcribe(..., wake=True)); if not, nothing is answered.
+# So a weak score alone cannot tell them apart. What woke it is kept and sent with the command, and below SURE the server says
+# whether "Jarvis" was called in it (transcribe(..., wake=True)); if not, nothing is answered. From SURE on he is believed
+# without asking: on 29 Dec the server refused two clear calls (0.94 and 0.92) and Jarvis seemed broken.
+SURE = 0.6
+_score = [0.0]
 _woken_by = deque(maxlen=int(2.0 * SR / BLOCK))
 # The laptop mic records very quietly (speech peaks ~0.03-0.1), and the wake model expects
 # normal levels, so the audio is boosted before it. Tunable in jarvis-data/wake_gain.txt.
@@ -160,6 +163,11 @@ def _wake_gain():
         return WAKE_GAIN
 
 
+def unsure():
+    """True when the last wake-up was so weak that the server should look for the name."""
+    return _score[0] < SURE
+
+
 def with_wake(audio):
     """The two seconds that woke him, then the command; each brought to a normal level, the call is often quieter."""
     parts = [np.concatenate(list(_woken_by)), audio] if _woken_by else [audio]
@@ -188,6 +196,7 @@ def wait_for_wake():
             score = max(oww.predict(frame).values())
             best = max(best, score)
             if score >= WAKE_THRESHOLD:
+                _score[0] = float(score)
                 log("wake word (%.2f, gain %.0f)" % (score, gain))
                 return True
         if time.time() - best_t >= 3.0:          # diagnostics: something was said but not enough

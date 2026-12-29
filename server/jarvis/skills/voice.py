@@ -42,14 +42,20 @@ TRANSCRIBE_PROMPT = (
     "the transcript. If it is silent or unintelligible, output nothing.")
 # The microphone on the laptop is always on and its small "hey jarvis" detector is often wrong. On 29 Dec it took talk in the
 # room for a call twice, and TRANSCRIBE_PROMPT, which expects the name, wrote "Jarvis." for a bump. So here nothing is expected.
+# It only writes down; whether he was called is decided here by the name in the first words. (The first version let the model
+# decide, "when in doubt: not called", and it refused two clear calls in a row.)
 WAKE_PROMPT = (
-    "This is from a microphone that is always on in a student's room. A small detector thinks somebody just called the "
-    "assistant with 'Hey Jarvis', but it is often wrong: it may be people talking to each other, a song, a video, a cough or a "
-    "bump. Decide only by what you really hear. If somebody clearly calls the assistant by its name ('Hey Jarvis' or 'Jarvis', "
-    "maybe with a Turkish accent), output 'JARVIS: ' and then exactly what is said to it after the name, in the original language "
-    "(English or Turkish; nothing if only the name was said). Leave out what was said before the name. If the name is not clearly "
-    "there, output only 'NOT CALLED'. When in doubt, output 'NOT CALLED'. Never guess the name from the words that follow.")
-CALLED = re.compile(r"^\W*(?:hey\W+)?jarvis\b[\s:,.!?-]*(?P<said>.*)$", re.I | re.S)
+    "Write down everything that is said in this recording from its very first second, word for word, in the original language "
+    "(English or Turkish, spoken with a Turkish accent). It is from a microphone that is always on in a room. Often it begins "
+    "with a call to an assistant, 'Hey Jarvis', and a request follows; it can also be other talk, a song or only a noise. Do not "
+    "leave out the call, and do not add it where nothing like it is said. Output only the words; if nothing is said, output "
+    "nothing.")
+# The name first, after "hey", or at the start of a sentence; "I told you about Jarvis" is no call. Written as it is heard with
+# his accent (Carvis, Jervis, Çarvis); real words like "servis" only count after "hey".
+CALLED = re.compile(
+    r"^(?:\W*|.{0,80}?[.!?,]\s*|.{0,80}?\b(?P<hey>(?:h?ey|hay|hi|ok|okay)\W+))"
+    r"(?:jarv\w*|[jcgçh]h?[aeı]r?v[ie][sşz]h?|(?(hey)(?:servis|service|travis|jairus|charles)|jairus))\b[\s:,.!?-]*(?P<said>.*)$",
+    re.I | re.S)
 
 
 # ---------------------------------------------------------------- transcription
@@ -63,7 +69,9 @@ def _route_transcribe(req):
     if wake:
         m = CALLED.match(text)
         said = m.group("said").strip() if m else ""
-        return {"called": bool(m), "text": "" if not m else "Jarvis." if NONSPEECH.match(said) else "Jarvis, " + said}
+        if not m:
+            return {"called": False, "text": "", "heard": text[:80]}
+        return {"called": True, "text": "Jarvis." if NONSPEECH.match(said) else "Jarvis, " + said}
     return {"text": "" if NONSPEECH.match(text) else text}
 
 
