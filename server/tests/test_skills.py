@@ -347,6 +347,23 @@ def test_usage_direct_command_needs_no_model():
 
 
 # ================================================================ HUD: exactly the fields the laptop draws
+def test_the_tests_cannot_reach_the_internet(no_internet):
+    with pytest.raises(OSError):
+        bingx._get("/openApi/swap/v2/quote/premiumIndex", {"symbol": "ETH-USDT"})
+    assert no_internet == ["open-api.bingx.com"]
+    no_internet.clear()
+
+
+def test_the_laptop_screen_asks_bingx_nothing_for_a_position(monkeypatch):
+    """It looks every second; the mark price BingX may leave out is asked for by the watcher only."""
+    p = {"symbol": "ETH-USDT", "positionSide": "SHORT", "positionAmt": "-1", "leverage": "5", "unrealizedProfit": "-2.5"}
+    asked = []
+    monkeypatch.setattr(bingx, "_get", lambda path, params=None: asked.append(path) or {"markPrice": "1562"})
+    assert bingx._numbers(p, ask=False)["margin"] == 0 and asked == []
+    assert bingx._numbers(p)["margin"] == pytest.approx(312.4) and len(asked) == 1
+    assert bingx._numbers(dict(p, markPrice="1562"), ask=False)["margin"] == pytest.approx(312.4) and len(asked) == 1
+
+
 def test_hud_status_matches_what_the_laptop_draws():
     saved = bingx._creds, bingx._balance, bingx._positions, dict(market._board)
     bingx._creds = lambda: ("k", "s")

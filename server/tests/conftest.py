@@ -1,6 +1,7 @@
 """Loaded by pytest before any test file: every test run uses empty temporary folders for data and secrets,
 so tests can never read real keys or change real data, whichever test file is imported first."""
 import os
+import socket
 import tempfile
 
 os.environ["JARVIS_DATA"] = tempfile.mkdtemp(prefix="jarvis-test-data-")
@@ -9,7 +10,26 @@ os.environ["JARVIS_TRADERS"] = "Alfa=alfa;Beta=beta"
 os.environ.pop("GEMINI_API_KEY", None)
 os.environ["JARVIS_HEARTBEAT_URL"] = ""          # a test run must never look like the real server's sign of life
 
+for name in [k for k in os.environ if k.lower().endswith("_proxy")]:
+    del os.environ[name]                         # a proxy would hide from no_internet() who is asked
+
 import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def no_internet(monkeypatch):
+    """A test must give the same result where BingX can be reached and where it cannot. On 29 Dec one asked for the real price of ETH: it
+    passed on the computer it was written on and failed on the server. Now a test that asks anybody outside fails everywhere."""
+    asked, find = [], socket.getaddrinfo
+
+    def look_up(host, *a, **k):
+        if host in (None, "", "localhost", "::1") or str(host).startswith("127."):
+            return find(host, *a, **k)
+        asked.append(host)
+        raise OSError("no internet in the tests: %s" % host)
+    monkeypatch.setattr(socket, "getaddrinfo", look_up)
+    yield asked
+    assert not asked, "this test asked the real internet: %s" % asked
 
 
 @pytest.fixture(autouse=True)

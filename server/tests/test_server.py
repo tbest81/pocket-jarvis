@@ -1,6 +1,7 @@
 """Start the whole server offline (fake Gemini, no network) and check wiring, schemas and endpoints."""
 import json
 import os
+import socket
 import sys
 import tempfile
 import threading
@@ -16,7 +17,9 @@ from google.genai import types  # noqa: E402
 
 from jarvis import api, config, llm, registry  # noqa: E402
 
-config.API_PORT = 18765
+with socket.create_server(("127.0.0.1", 0)) as free:              # any free port: two test runs at once must not talk to each other
+    config.API_PORT = free.getsockname()[1]
+API = "http://127.0.0.1:%d" % config.API_PORT
 registry.load()
 
 
@@ -32,7 +35,7 @@ time.sleep(0.5)
 
 def post(path, body):
     llm._client = pytypes.SimpleNamespace(models=FakeModels())
-    req = urllib.request.Request("http://127.0.0.1:18765" + path, data=json.dumps(body).encode(),
+    req = urllib.request.Request(API + path, data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
     return json.loads(urllib.request.urlopen(req, timeout=10).read())
 
@@ -75,14 +78,14 @@ def test_ask_endpoint_and_commands():
 
 
 def test_status_endpoint_shape():
-    d = json.loads(urllib.request.urlopen("http://127.0.0.1:18765/status", timeout=10).read())
+    d = json.loads(urllib.request.urlopen(API + "/status", timeout=10).read())
     assert set(d) == {"bingx", "market", "exams", "tasks", "talk", "alerts"}
 
 
 def test_what_the_laptop_did_by_itself_is_noted():
     assert post("/note", {"user": "play jazz", "reply": "Playing jazz.", "via": "pc"}) == {}
     api._status["body"] = None
-    d = json.loads(urllib.request.urlopen("http://127.0.0.1:18765/status", timeout=10).read())
+    d = json.loads(urllib.request.urlopen(API + "/status", timeout=10).read())
     assert (d["talk"][-1]["u"], d["talk"][-1]["a"], d["talk"][-1]["via"]) == ("play jazz", "Playing jazz.", "pc")
 
 

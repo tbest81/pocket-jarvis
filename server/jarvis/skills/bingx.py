@@ -209,10 +209,11 @@ def side_of(p):
     return side if side in ("long", "short") else "long" if _num(p.get("positionAmt")) > 0 else "short"
 
 
-def _numbers(p):
-    """One position in numbers; the mark price and the margin are worked out when BingX leaves them out."""
+def _numbers(p, ask=True):
+    """One position in numbers; the mark price and the margin are worked out when BingX leaves them out. ask=False: without a question to
+    BingX, for the laptop screen, which looks every second."""
     amt, mark, lev = abs(_num(p.get("positionAmt"))), _num(p.get("markPrice")), _num(p.get("leverage"))
-    if not mark:
+    if not mark and ask:
         try:
             mark = _num(_first(_get("/openApi/swap/v2/quote/premiumIndex", {"symbol": p.get("symbol")})).get("markPrice"))
         except Exception:
@@ -652,7 +653,8 @@ def _status():
     except Exception:
         return None
     positions = [{"symbol": n["symbol"], "side": n["side"], "leverage": int(n["lev"]), "pnl": round(n["upnl"], 2),
-                  "pnl_pct": round(n["upnl"] / n["margin"] * 100, 1) if n["margin"] else 0.0} for n in map(_numbers, pos)]
+                  "pnl_pct": round(n["upnl"] / n["margin"] * 100, 1) if n["margin"] else 0.0}
+                 for n in (_numbers(p, ask=False) for p in pos)]
     return {"balance": round(_num(bal.get("availableMargin")), 2),
             "equity": round(_num(bal.get("equity")) or _num(bal.get("balance")), 2),
             "positions": positions}

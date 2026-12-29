@@ -56,7 +56,7 @@ parts I find most interesting:
 ## Tests
 
 More than 1,000 offline tests and a lint check (ruff), run on every push by GitHub Actions (badge above). They use a fake Gemini, fake voices
-and a fake WhatsApp, so they need no keys and touch no real data:
+and a fake WhatsApp, so they need no keys and touch no real data; a test that asks anybody on the internet fails:
 
 - the brain: tool loop, racing, busy and slow models, honesty checks, commands
 - every skill: PC confirmations, voice-credit guard, mail filtering, reminders and alerts that are retried if
