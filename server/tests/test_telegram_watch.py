@@ -38,7 +38,9 @@ class Client:
     def __init__(self, *messages):
         self.messages = list(messages)
 
-    async def get_messages(self, entity, limit):
+    async def get_messages(self, entity, limit=None, ids=None):
+        if ids is not None:
+            return [next((m for m in self.messages if m.id == i), None) for i in ids]
         return sorted(self.messages, key=lambda m: -m.id)[:limit]
 
     async def iter_messages(self, entity, min_id, limit):
@@ -52,20 +54,22 @@ class Client:
 @pytest.fixture
 def seen(monkeypatch):
     storage.save(tw.STATE, {"-100": 0})
+    storage.save(tw.POSTS, {})
     tw._tries.clear()
-    calls, lates, chats, uids = [], [], [], []
+    calls, lates, chats, uids, shown_ = [], [], [], [], []
 
-    def auto(parts, text, sender, notify, late=False, src="", uid=""):
+    def auto(parts, text, sender, notify, late=False, src="", uid="", shown=()):
         if seen_error[0]:
             raise seen_error[0]
         calls.append((len(parts), text, sender))
+        shown_.append(len(shown))
         lates.append(late)
         chats.append(src)
         uids.append(uid)
         return 1
     seen_error = [None]
     monkeypatch.setattr(copytrade, "auto", auto)
-    return pytypes.SimpleNamespace(calls=calls, late=lates, chats=chats, uids=uids, error=seen_error, said=[])
+    return pytypes.SimpleNamespace(calls=calls, late=lates, chats=chats, uids=uids, shown=shown_, error=seen_error, said=[])
 
 
 def check(client, seen, admins=frozenset({ADMIN}), chat=CHAT):
@@ -153,7 +157,34 @@ def test_topics_are_offered_only_for_a_group_that_has_them(monkeypatch):
 
 def test_a_reply_brings_the_post_it_answers(seen):
     check(Client(msg(5, "kapattım", reply=msg(1, "$UNI Short"))), seen)
-    assert "earlier post: $UNI Short" in seen.calls[0][1]
+    assert seen.calls[0][1] == "kapattım" + copytrade.REPLY % "$UNI Short" and seen.shown == [0]
+    assert copytrade._own(seen.calls[0][1]) == "kapattım"
+
+
+def test_an_answer_under_a_card_without_words_brings_the_card(seen):
+    """In a trader's own channel "kapattım" stands under the picture of the trade; without it, his newest trade would be closed."""
+    check(Client(msg(5, "kapattım", reply=msg(1, "", photo=True)), msg(6, "UNI kapattım", photo=True, reply=msg(1, "", photo=True))), seen)
+    assert [c[0] for c in seen.calls] == [0, 1] and seen.shown == [1, 0]                    # one with its own picture needs no other
+    assert "only the picture" in seen.calls[0][1]
+
+
+def test_few_words_under_the_post_of_an_open_copy_are_read(seen, monkeypatch):
+    monkeypatch.setattr(copytrade.autotrade, "held", lambda: {"UNI-USDT|short"})
+    check(Client(msg(5, "bitti bu iş", reply=msg(1, "$UNI Short")), msg(6, "bitti bu iş", reply=msg(2, "$ARC Short")),
+                 msg(7, "bitti bu iş")), seen)
+    assert len(seen.calls) == 1 and "UNI" in seen.calls[0][1]
+
+
+def test_an_ordinary_post_in_a_topic_answers_nothing(seen):
+    """Telegram marks every message in a topic as an answer to the first one of it."""
+    m = msg(5, "$UNI Short", topic=40)
+    m.is_reply, asked = True, []
+
+    async def parent():
+        asked.append(1)
+    m.get_reply_message = parent
+    check(Client(m), seen, chat=dict(CHAT, topics=[40]))
+    assert seen.calls[0][1] == "$UNI Short" and not asked
 
 
 def test_first_run_starts_from_now_and_old_posts_are_skipped(seen):
@@ -196,6 +227,73 @@ def test_a_failed_post_is_tried_again_in_order_then_reported(seen, monkeypatch):
         check(c, seen)
         clock[0] += tw.POLL
     assert clock[0] - start < 120
+
+
+def _open_copy(coin="UNI", who="Beta"):
+    storage.save(copytrade.autotrade.STATE, {"mode": "live", "held": {coin + "-USDT|short": {"entries": 1, "notional": 9, "trader": who}}})
+
+
+def test_a_post_that_cannot_be_read_is_told_with_its_words_and_the_way_out(seen, monkeypatch):
+    """It may be a close of real money, and he may be on his way with only the phone."""
+    clock = [time.time()]
+    monkeypatch.setattr(tw, "time", pytypes.SimpleNamespace(time=lambda: clock[0]))
+    _open_copy()
+    seen.error[0] = llm.LLMUnavailable("quota")
+    c = Client(msg(1, "UNI kapattım", reply=msg(9, "$UNI short")))
+    while last() < 1:
+        check(c, seen)
+        clock[0] += 60
+    for said in seen.said:
+        assert "«UNI kapattım»" in said and "Ondan açık olanların: UNI SHORT" in said and "*trade kapat UNI*" in said
+    assert len(seen.said) == 2 and "henüz okuyamadım" in seen.said[0]
+    storage.save(copytrade.autotrade.STATE, None)
+
+
+def test_a_spoken_message_is_told_when_a_copy_of_his_is_open(seen):
+    def spoken(i):
+        m = msg(i)
+        m.voice = object()
+        return m
+    check(Client(spoken(1)), seen)
+    assert not seen.said and last() == 1                                 # nothing at stake: no noise
+    _open_copy()
+    check(Client(spoken(1), spoken(2)), seen)
+    assert len(seen.said) == 1 and "dinleyemiyorum" in seen.said[0] and "trade kapat UNI" in seen.said[0] and not seen.calls
+    storage.save(copytrade.autotrade.STATE, None)
+
+
+def look_again(client, seen):
+    seen.said.clear()
+    asyncio.run(tw._changed(client, CHAT, None, seen.said.append))
+    return seen.said
+
+
+def test_a_post_changed_or_deleted_after_it_was_read_is_told_once(seen):
+    """A wrong side put right, or "kapattım" written into the old post, was never noticed: only new messages are read."""
+    _open_copy()
+    c = Client(msg(1, "$UNI Short"), msg(2, "$ZEC Short https://x.com/a/1"), msg(3, "", photo=True), msg(4, "günaydın"))
+    check(c, seen)
+    assert sorted(storage.load(tw.POSTS, {})) == ["-100/1", "-100/2", "-100/3"] and not look_again(c, seen)
+    c.messages[0].message = "$UNI Long"
+    c.messages[1].message = "$ZEC  Short"                                # only the link is gone
+    c.messages[2].message = "kapattım"                                   # words put under a picture
+    said = look_again(c, seen)
+    assert len(said) == 2 and "Önce: «$UNI Short»\nŞimdi: «$UNI Long»" in said[0] and "trade kapat UNI" in said[0]
+    assert "Şimdi: «kapattım»" in said[1]
+    assert not look_again(c, seen)                                       # once
+    del c.messages[1]
+    said = look_again(c, seen)
+    assert len(said) == 1 and "sildi" in said[0] and "«$ZEC Short»" in said[0] and "Beta" in said[0]
+    assert not look_again(c, seen) and len(seen.calls) == 3              # and nothing was done by itself
+    del c.messages[:]
+    assert not look_again(c, seen)                                       # everything gone at once: Telegram did not answer
+    storage.save(copytrade.autotrade.STATE, None)
+
+
+def test_only_the_newest_posts_are_kept_for_looking_again(seen, monkeypatch):
+    monkeypatch.setattr(tw, "KEEP_POSTS", 3)
+    check(Client(*[msg(i, "$UNI Short", age=100 - i) for i in range(1, 6)]), seen)
+    assert sorted(storage.load(tw.POSTS, {})) == ["-100/3", "-100/4", "-100/5"]
 
 
 def test_without_a_login_it_does_nothing():
@@ -339,11 +437,12 @@ def test_reading_a_group_and_a_channel_says_whose_channel_it_is(monkeypatch):
             return True
 
         async def iter_dialogs(self):
-            for n in (1, 2):
+            for n in member:
                 yield pytypes.SimpleNamespace(id=n, entity=n, is_group=n == 1)
 
         def add_event_handler(self, *a):
             pass
+    member, said = [1, 2], []
     telethon = pytypes.ModuleType("telethon")
     telethon.TelegramClient, telethon.events = Client, pytypes.SimpleNamespace(NewMessage=lambda **k: None)
     telethon.sessions = pytypes.ModuleType("telethon.sessions")
@@ -363,12 +462,53 @@ def test_reading_a_group_and_a_channel_says_whose_channel_it_is(monkeypatch):
 
     async def admins(client, entity):
         return {7}
+
+    async def changed(client, chat, entity, notify):
+        again.append(chat["title"])
+        raise RuntimeError("no answer")                       # looking at old posts must not stop the reading of new ones
+    again = []
     monkeypatch.setattr(tw, "_check", check)
     monkeypatch.setattr(tw, "_admins", admins)
+    monkeypatch.setattr(tw, "_changed", changed)
     monkeypatch.setattr(tw, "POLL", 0.01)
+    monkeypatch.setattr(tw, "LOOK_BACK", -1)
     login = {"session": "x", "api_id": 1, "api_hash": "h",
              "chats": [{"id": 1, "title": "Group"}, {"id": 2, "title": "News", "trader": "Alfa"}]}
     with pytest.raises(Stop):
         asyncio.run(tw._session(login, None))
-    assert looked == [("Group", {7}), ("News", None)]
+    assert looked == [("Group", {7}), ("News", None)] and again == ["Group", "News"]
     assert tw.status_line().startswith("Telegram: 2 kaynak okunuyor (kanal: Alfa), son kontrol")
+
+    def session():
+        looked[:] = [(0, 0)]                                  # one round, then Stop
+        said.clear()
+        with pytest.raises(Stop):
+            asyncio.run(tw._session(login, said.append))
+        return [title for title, _ in looked[1:]], list(said)
+    member[:] = [1]                                           # thrown out of the channel: its trades would be missing without a word
+    seen, told = session()
+    assert seen == ["Group"] and len(told) == 1 and "*News* artık görünmüyor" in told[0]
+    assert session() == (["Group"], [])                       # once
+    member[:] = [1, 2]
+    assert session() == (["Group"], [])
+    member[:] = [1]
+    assert len(session()[1]) == 1                             # and again when it happens again
+
+
+def _passed_on(m, **first):
+    m.forward = pytypes.SimpleNamespace(**dict(dict(from_name=None, post_author=None, sender=None, chat=None), **first))
+    return m
+
+
+def test_a_post_that_is_only_passed_on_belongs_to_who_wrote_it(seen):
+    """In a trader's own channel every post counts as his, so passing on someone else's trade would have opened it."""
+    his = dict(CHAT, title="Alfa", trader="alfa")
+
+    def user(name):
+        return pytypes.SimpleNamespace(username=None, first_name=name)
+    posts = [_passed_on(msg(1, "$UNI Short"), from_name="Somebody"), _passed_on(msg(2, "$UNI Short"), sender=user("trader_Beta")),
+             _passed_on(msg(3, "$UNI Short"), sender=user("alfa the trader")),
+             _passed_on(msg(4, "$UNI Short"), chat=pytypes.SimpleNamespace(title="Signals 100x")),
+             _passed_on(msg(5, "$UNI Short")), msg(6, "$UNI Short")]          # 5: Telegram does not say whose it is
+    check(Client(*posts), seen, admins=None, chat=his)
+    assert [copytrade._who(None, t, s) for _, t, s in seen.calls] == ["?", "Beta", "Alfa", "?", "Alfa", "Alfa"]

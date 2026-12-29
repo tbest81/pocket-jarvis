@@ -10,8 +10,8 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from jarvis import brain, config, events, registry  # noqa: E402
-from jarvis.skills import bingx, health, market  # noqa: E402
+from jarvis import brain, config, events, registry, storage  # noqa: E402
+from jarvis.skills import autotrade, bingx, health, market  # noqa: E402
 
 
 class Ctx:
@@ -50,6 +50,18 @@ def _st():
 
 
 NOON = datetime.datetime(2026, 12, 17, 12, 0, tzinfo=config.TZ).timestamp()
+
+
+def test_a_damaged_file_is_kept_and_he_is_told(clean):
+    """The copies he holds stand in such a file: beginning anew without a word would mean that nobody closes them."""
+    with open(config.data_path("some.json"), "w") as f:
+        f.write('{"held": {"ARC-USDT|sho')
+    assert storage.load("some.json", {}) == {} and storage.load("other.json", 5) == 5
+    with open(config.data_path("some.json.broken")) as f:
+        assert f.read().startswith('{"held"')
+    ctx = Ctx()
+    health._step(ctx, _st(), NOON)
+    assert [t for t in ctx.sent if "some.json was damaged" in t and "some.json.broken" in t] and "other" not in str(ctx.sent)
 
 
 def test_silent_when_all_is_well(clean):
@@ -112,6 +124,32 @@ def test_bingx_unreadable(clean):
     assert "BingX" in health.problems()["bingx"]
     bingx.status = lambda: {"equity": 1}
     assert "bingx" not in health.problems()
+
+
+def test_a_trading_key_that_is_no_longer_taken_is_found_before_the_next_trade(clean, monkeypatch):
+    refused = autotrade.BingXError(100413, "Incorrect apiKey")
+    answer, asked = [refused], []
+
+    def call(method, path, params):
+        asked.append((method, path))
+        if isinstance(answer[0], Exception):
+            raise answer[0]
+        return answer[0]
+    monkeypatch.setattr(autotrade, "_call_once", call)
+    monkeypatch.setattr(autotrade.time, "sleep", lambda s: None)
+    monkeypatch.setattr(health, "_refusals", [0])
+    storage.save(autotrade.STATE, {"mode": "off"})
+    assert health.problems() == {} and asked == []                             # nothing depends on it now
+    storage.save(autotrade.STATE, {"mode": "live"})
+    assert "orders" not in health.problems()                                   # once can be BingX having a bad moment
+    assert "Incorrect apiKey" in health.problems()["orders"] and set(asked) == {("GET", "/openApi/swap/v1/positionSide/dual")}
+    answer[0] = {"dualSidePosition": "true"}
+    assert "orders" not in health.problems()
+    answer[0] = OSError("no connection")                                       # that is no answer about the key
+    assert "orders" not in health.problems() and "orders" not in health.problems()
+    answer[0] = refused
+    monkeypatch.setattr(bingx, "busy_for", lambda: 60.0)                       # asked too often: that is told elsewhere
+    assert "orders" not in health.problems() and "orders" not in health.problems()
 
 
 def test_model_outage_needs_three_failures_and_clears_on_success(clean):

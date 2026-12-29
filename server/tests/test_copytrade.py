@@ -446,6 +446,27 @@ def test_a_position_whose_stop_was_reached_is_no_longer_offered(bx, monkeypatch)
     assert ct._load()["signals"][0]["open"]
 
 
+def test_when_the_first_models_have_no_quota_left_the_others_read(monkeypatch):
+    """Each model has its own free quota; until 29 Dec a post was tried with the same three for 20 minutes and then given up."""
+    asked = []
+
+    def call(contents, models, **kw):
+        asked.append(models)
+        if len(asked) < 2 or tired:
+            raise llm.LLMUnavailable("429")
+        return pytypes.SimpleNamespace(text=json.dumps({"trades": [card("UNI", status="closed")]}), candidates=[])
+    tired = False
+    monkeypatch.setattr(llm, "call", call)
+    assert ct._read([], "UNI kapattım")[0]["closed"] and not set(asked[0]) & set(asked[1])
+    assert set(asked[0]) | set(asked[1]) == set(ct.config.STRONG_MODELS + ct.config.FAST_MODELS)
+    tired = True
+    with pytest.raises(llm.LLMUnavailable):
+        ct._read([], "UNI kapattım")
+    with pytest.raises(llm.LLMUnavailable):
+        ct._read([], "UNI kapattım", models=ct.config.STRONG_MODELS + ct.config.FAST_MODELS)
+    assert len(asked) == 5                                               # nobody left to ask the last time
+
+
 def test_the_strong_models_read_first_and_others_look_again(bx):
     auto(bx, card("ZECUSDT", entry="100", new=True))
     assert bx.asked[0][0] == ct.config.STRONG_MODELS[0]
@@ -453,9 +474,18 @@ def test_the_strong_models_read_first_and_others_look_again(bx):
     assert bx.asked[-2][0] == ct.config.STRONG_MODELS[0] and ct.config.STRONG_MODELS[0] not in bx.asked[-1]
 
 
-def test_a_members_card_in_the_topic_is_ignored(bx):
-    assert auto(bx, card("ZECUSDT", trader="ali", entry="100", new=True), sender="ali veli Group") == 0
-    assert bx.said == [] and ct._load()["signals"] == []
+def test_a_members_card_in_the_topic_is_ignored(bx, monkeypatch):
+    def post(sender):
+        auto(bx, card("ZECUSDT", trader="ali", entry="100", new=True), sender=sender)
+        said, bx.said[:] = list(bx.said), []
+        return said
+    told = post("ali veli Group")
+    assert len(told) == 1 and "tanımadığım biri işlem paylaştı: *ali veli Group*" in told[0]      # it may be one of them under a new name
+    assert ct._load()["signals"] == []
+    assert post("ali veli Group") == [] and post("ayse Group") == []            # each name once, and at most one a day
+    now = ct.time.time()
+    monkeypatch.setattr(ct.time, "time", lambda: now + 90000)
+    assert post("ali veli Group") == [] and len(post("ayse Group")) == 1
 
 
 def test_a_close_without_a_coin_is_understood_from_the_open_positions(bx, monkeypatch):
@@ -986,7 +1016,28 @@ def test_an_addition_told_in_both_chats_is_one(chats):
     assert chats.post("A", "ZEC ekleme yaptım", hours=2, price=320, entry="310") == ["add"]
     assert chats.post("B", "ZEC short", hours=3, entry="300.5") == []                                  # the opening, late
     assert chats.post("B", "ZEC ekleme yaptım", entry="309") == []                                     # and the addition
+    assert "aynı işlemi başka yerde" in chats.said[0]
     assert chats.post("A", "ZEC ekleme yaptım", hours=30, price=322, entry="311") == ["add"]           # a small step, but he says so
+
+
+@pytest.mark.parametrize("kw", [dict(entry="310"), dict(card_=False)])
+def test_the_same_addition_in_the_other_chat_is_named_as_such(chats, kw):
+    """They write everything in the group and in their own channel; the second time it said "how much he added is not
+    clear, I did nothing", although the addition had just been made."""
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    assert chats.post("A", "ZEC ekleme yaptım", hours=2, price=320, entry="310") == ["add"]
+    assert chats.post("B", "ZEC ekleme yaptım", hours=.1, **kw) == []
+    assert len(chats.said) == 1 and "son eklemesini burada da yazmış saydım, ikinci kez eklemedim" in chats.said[0]
+    chats.held.clear()                                                                                 # nothing at stake: no noise
+    assert chats.post("B", "ZEC ekledim", hours=.1, **kw) == [] and not chats.said
+
+
+def test_an_addition_to_the_trade_before_this_one_is_told_not_made(chats):
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    chats.post("A", "ZEC kapattım", hours=1, price=280, status="closed")
+    chats.post("A", "ZEC short", hours=1, price=290, entry="290", new=True)
+    assert chats.post("B", "ZEC ekleme yaptım", hours=.2, price=291, entry="301") == []
+    assert len(chats.said) == 1 and "önceki işlemin" in chats.said[0] and "eklemesini bu kanalda da yazmış" in chats.said[0]
 
 
 def test_an_addition_to_a_trade_that_is_over_opens_nothing(chats):
@@ -1111,3 +1162,215 @@ def test_the_diary_does_not_grow(chats, monkeypatch):
     for i in range(4):
         chats.post("A", "post %d" % i, hours=1, card_=False)
     assert [r["text"] for r in storage.load(ct.DIARY, [])] == ["«post 2»", "«post 3»"]
+
+
+def test_whole_numbers_with_a_thousands_comma_are_read_right(chats, mine):
+    """"Entry 7,643 / Last 7,650" was read as 7.643 and 7.65: nothing on the card tells, only the price on BingX."""
+    assert chats.post("A", "ZEC short, stop 1,320$", price=1212.0, entry="1,211", stop="1,320", new=True) == ["open"]
+    s = ct._load()["signals"][-1]
+    assert s["entry"] == 1211 and s["stop"] == 1320 and "uymuyor" not in chats.said[0]
+
+
+def test_a_typed_trade_in_thousands(bx):
+    bx.prices = None
+    items = [{"name": "ZEC", "their_entry": 1.25, "seen": None, "stop": 1.32, "target": 990.0}]
+    ct._to_scale(items, {"ZEC-USDT": 1240.0})
+    assert items[0]["their_entry"] == 1250 and items[0]["stop"] == 1320 and items[0]["target"] == 990
+    ct._to_scale(items, {})
+    assert items[0]["their_entry"] == 1250
+
+
+# ---------------------------------------------------------------- an order of his that only waits
+LIMIT = "Yeni limit işlem $ZEC Short limit 480$ Stop 560$"
+
+
+def test_a_limit_order_he_only_announces_is_entered_when_it_is_his_trade(chats):
+    """He may never get in: then nobody would tell the end of it (one such post in six months, by the second trader)."""
+    said, post = chats.said, chats.post
+    assert post("a", LIMIT, price=470, entry="480", stop="560", leverage=None, new=True) == []
+    assert "limit emri koymuş, daha girmemiş olabilir" in said[0].lower() and "Girmemi istersen yaz: *trade gir ZEC*" in said[0]
+    assert "Giriyorum" not in said[0] and len(said) == 1
+    assert post("b", LIMIT, price=472, entry="480", stop="560", leverage=None, new=True) == [] and said == []     # in the other chat too
+    for words in ("ZEC'te sabır", "480$ limit girişli ZEC'in stopunu girişe çektim"):          # is he in by now? He is asked, not left out
+        assert post("a", words, 2, card_=False, new=None) == [] and "*trade gir ZEC*" in said[0] and words in said[0] and len(said) == 1
+    assert post("a", "ZEC short", 5, price=481, entry="480") == ["open"] and "🆕" in said[0]                        # now it is his
+    assert post("a", "ZEC shortu kapattım", 5, status="closed") == ["close"]
+
+
+@pytest.mark.parametrize("text,opens", [
+    ("$ZEC short limit 480", False), ("ZEC short emir koydum 480", False), ("ZEC short, emrim 480'de bekliyor", False),
+    ("ZEC short limitle girdim 480", True), ("ZEC short limitim doldu 480", True), ("ZEC short açtım 480", True)])
+def test_the_words_tell_a_waiting_order_from_a_trade(chats, text, opens):
+    assert chats.post("a", text, price=480, card_=False, entry="480", new=True) == ["open"] * opens
+    assert ("daha girmemiş olabilir" in chats.said[0]) != opens
+
+
+def test_an_update_shows_that_the_order_was_filled(chats):
+    """The real one: "I move the stop of the position we got into with a limit entry at 4.65 to the entry", with a card."""
+    chats.post("a", LIMIT, price=470, entry="480", stop="560", leverage=None, new=True)
+    assert chats.post("a", "ZEC short güncelleme: 480$ limit entry yaptığımız pozisyonun stopunu girişe çekiyorum", 5, price=478,
+                      entry="480", pnl_pct="+8.4", new=False) == ["open"]
+
+
+def test_a_card_shows_that_he_is_in_whatever_the_words_say(chats):
+    assert chats.post("a", "ZEC short limit 480", price=479, entry="480", pnl_pct="+4.2") == ["open"]
+
+
+def test_a_waiting_order_he_let_me_into_is_not_opened_again_by_its_card(chats):
+    assert chats.post("a", LIMIT, price=470, entry="480", stop="560", leverage=None, new=True) == []
+    chats.held["ZEC-USDT|short"] = {"trader": "Alfa"}
+    assert chats.post("a", "ZEC short", 3, price=481, entry="480") == []
+    assert chats.post("a", "ZEC shortu kapattım", 5, status="closed") == ["close"]
+
+
+# ---------------------------------------------------------------- 29 Dec: lines whose loss no test had noticed
+def test_a_picture_that_does_not_tell_the_direction_is_about_his_older_trade(chats):
+    assert chats.post("a", "ZEC long", price=500, side="long", entry="500") == ["open"]
+    chats.held.clear()                                                         # its stop was hit; he never wrote that it is over
+    assert chats.post("a", "ZEC ne güzel gidiyor", 30, price=520, side="short", entry="510") == []
+    assert "ZEC LONG işleminden bahsetmiş" in chats.said[0] and "yeni işlem değil" in chats.said[0]
+    assert chats.post("a", "ZEC short", 30, price=520, side="short", entry="520") == ["open"]                   # the word tells it
+
+
+def test_i_opened_is_enough_for_a_new_trade_after_one_he_never_ended(chats):
+    chats.post("a", "ZEC short", price=500, entry="500")
+    chats.held.clear()
+    assert chats.post("a", "ZEC short açtım", 30, price=500, card_=False, new=None) == ["open"]
+    chats.held.clear()
+    assert chats.post("a", "ZEC shortumu açtım açalı taşıyorum", 30, price=500, card_=False, new=None) == []      # he carries it
+
+
+def test_a_cut_seen_on_the_card_tells_him_to_cut_what_he_opened_by_hand(chats, monkeypatch):
+    chats.post("a", "ZEC short", price=450, entry="500", pnl_usdt="+100", pnl_pct="+100", leverage="10")
+    chats.held.clear()
+    monkeypatch.setattr(ct, "_account", lambda: [{"symbol": "ZEC-USDT", "positionSide": "SHORT", "positionAmt": "1"}])
+    assert chats.post("a", "ZEC", 30, price=450, entry="500", pnl_usdt="+50", pnl_pct="+100", leverage="10") == ["reduce"]
+    assert "%50 küçültmüş" in chats.said[0] and "Bu sende elle açık" in chats.said[0]
+
+
+def test_his_own_share_counts_with_the_liquidation_rule_too(bx):
+    st = dict(ct._load(), exact=False, liq=10)
+    w = ct._weight({"trader": "Alfa", "share": .4}, 100.0, 50.0, 20, st)
+    assert w["weight"] == .4 and w["exact"]                                    # not cut down to what costs 5% at the stop
+
+
+def test_a_go_in_other_words_is_no_matter_while_it_is_switched_off(chats, monkeypatch):
+    storage.save(ct.STATE, dict(ct._load(), follow=["Beta"]))
+    chats.post("a", "ZEC short", price=500, entry="500")
+    monkeypatch.setattr(ct.autotrade, "mode", lambda: "live")
+    assert "trade gir ZEC" in ct._cmd_go("Alfa'nın işlemine gir", None)
+    monkeypatch.setattr(ct.autotrade, "mode", lambda: "off")
+    assert ct._cmd_go("Alfa'nın işlemine gir", None) is None
+
+
+def _signals(*rows):
+    """(trader, coin, side, entry) that are open, an hour old."""
+    storage.save(ct.STATE, dict(ct._load(), signals=[
+        {"trader": who, "symbol": coin + "-USDT", "side": side, "open": True, "entry": entry, "size": None, "t": ct.time.time() - 3600 - i,
+         "stop": None, "src": "A", "told": ["A"], "in": ["A"]} for i, (who, coin, side, entry) in enumerate(rows)]))
+
+
+def _still_open():
+    return [(s["trader"], ct._short(s["symbol"]), s["side"]) for s in ct._load()["signals"] if s["open"]]
+
+
+def test_a_close_ends_that_trade_and_no_other_one(chats):
+    others = [("Alfa", "UNI", "short", 4.25), ("Beta", "ZEC", "short", 480.0), ("Alfa", "ZEC", "long", 470.0)]
+    _signals(("Alfa", "ZEC", "short", 500.0), *others)
+    assert chats.post("A", "ZEC shortu kapattım", status="closed") == ["close"]
+    assert _still_open() == [o[:3] for o in others]
+    _signals(("Alfa", "ZEC", "short", 500.0), ("Beta", "ZEC", "short", 500.0), ("Beta", "UNI", "short", 4.25),
+             ("Alfa", "UNI", "short", 4.25))
+    chats.post("A", "ZEC shortu kapattım", status="closed")                    # Beta only showed the same trade: over with it
+    assert _still_open() == [("Beta", "UNI", "short"), ("Alfa", "UNI", "short")]
+
+
+def test_only_the_coin_he_names_is_taken_off_the_list(chats):
+    _signals(("Beta", "ZEC", "short", 500.0), ("Beta", "UNI", "short", 4.25))
+    assert "ZEC SHORT kaydını" in brain.ask("trade unut zec", store=False) and _still_open() == [("Beta", "UNI", "short")]
+
+
+def test_a_filled_order_uses_up_only_its_own_offer(chats):
+    _signals(("Alfa", "ZEC", "short", 500.0), ("Alfa", "UNI", "short", 500.0), ("Beta", "ZEC", "short", 500.0))
+    st = ct._load()
+    for s in st["signals"]:
+        s["offer"] = dict(ct._offer({"their_entry": 500.0, "side": "short", "trader": s["trader"]}, "add"))
+    st["signals"].append(dict(st["signals"][0], open=False))
+    ct._save(st)
+    p = {"symbol": "ZEC-USDT", "side": "short", "trader": "Alfa", "their_entry": 510.0}
+    ct.entered(p)                                                              # he has added once more since: that offer stands
+    assert [s["offer"]["kind"] for s in ct._load()["signals"]] == ["add"] * 4
+    ct.entered(dict(p, their_entry=500.0))
+    assert [s["offer"]["kind"] for s in ct._load()["signals"]] == ["open", "add", "add", "add"]
+
+
+def test_a_whole_number_on_a_card_is_read_right_on_the_way_to_the_order(mine):
+    mine.price["ZEC-USDT"] = 45021.0
+    mine.reads = [card("ZECUSDT", entry="45,025", price="45,021", leverage="10", stop="50,000", new=True)]
+    ct.auto(["card"], "ZEC short", "alfa", mine.said.append)
+    p = mine.orders[0][1]
+    assert (p["their_entry"], p["stop"]) == (45025.0, 50000.0) and "uymuyor" not in mine.said[0]
+
+
+def test_a_number_without_its_zero(chats, mine):
+    assert [ct._number(x) for x in (".45", "$.45", "stop .45", ".45$", "0.45", "45", "1.45", "TP1.")] == [.45] * 5 + [45, 1.45, 1]
+    mine.price["INIT-USDT"] = .24
+    mine.reads = [card("INITUSDT", entry=".24", stop=".31", new=True)]
+    ct.auto([], "INIT short açtım .24, stop .31", "alfa", mine.said.append)
+    assert (mine.orders[-1][1]["their_entry"], mine.orders[-1][1]["stop"]) == (.24, .31)
+    assert "Stop: 0.31 (onların)" in brain.ask("trade INIT short giriş .24 stop .31", store=False)
+
+
+def test_a_coin_of_one_letter_is_named_only_with_its_sign():
+    for text, named in [("$H düşer", True), ("#H", True), ("H gibi bir şey", False), ("$HYPE", False), (None, False)]:
+        assert ct._named("H", text) is named, text
+    assert ct._named("ARC", "ARC'ı") and ct._named("ARC", "$arc") and ct._named("ARC", "ARCUSDT") and not ct._named("ARC", "arc düşer")
+
+
+def test_what_was_decided_is_written_down_before_the_post_counts_as_done(chats, monkeypatch):
+    steps, save = [], ct._save
+    monkeypatch.setattr(ct.autotrade, "begin", lambda actions: steps.append([a[0] for a in actions]))
+    monkeypatch.setattr(ct, "_save", lambda st: steps.append("saved") or save(st))
+    chats.post("A", "ZEC short", price=500, entry="500", new=True)
+    assert steps[-2:] == [["open"], "saved"]
+
+
+@pytest.mark.parametrize("text", ["ZEC'e ekledim", "ZEC short ekleme yaptım"])
+def test_an_addition_to_a_trade_that_is_not_on_the_list_opens_nothing(chats, text):
+    assert chats.post("A", text, price=500, entry="495", new=None) == [] and "listemde açık değil, girmedim" in chats.said[0]
+
+
+def test_he_says_he_added_but_the_card_does_not_fit(chats):
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    assert chats.post("A", "ZEC'e ekledim", hours=2, price=301, entry="298.5") == []        # not between the old average and the price
+    assert "ne kadar eklediği belli değil" in chats.said[0]
+    assert chats.post("A", "ZEC'e ekledim", hours=2, price=303, entry="300.9") == ["add"]
+
+
+def test_an_opening_in_words_counts_as_the_older_one_in_the_other_chat_for_six_hours(chats):
+    """His stop was hit and the copy is gone. The same chat: he goes in again. The other chat: it still tells the first time."""
+    def after(chat, hours):
+        storage.save(ct.STATE, dict(ct._load(), signals=[]))
+        chats.held.clear()
+        chats.post("A", "ZEC short", price=500, entry="500", new=True)
+        chats.held.clear()
+        return chats.post(chat, "ZEC short açtım", hours, price=500, card_=False, new=None)
+    assert [after("A", .4), after("A", .6)] == [[], ["open"]] and [after("B", 5), after("B", 7)] == [[], ["open"]]
+
+
+@pytest.mark.parametrize("late,kinds", [(ct.LATE - 60, ["🆕", "✅", "✂️"]), (ct.LATE + 60, ["✅", "✂️"])])
+def test_an_old_post_still_tells_what_he_closed(chats, mine, late, kinds):
+    _signals(("Alfa", "ZEC", "short", 500.0), ("Alfa", "UNI", "short", 4.25))
+    mine.price.update({"INIT-USDT": .24})
+    mine.reads = [card("INITUSDT", entry=".24", price=".24", leverage="20", new=True), card("ZECUSDT", status="closed"),
+                  card("UNIUSDT", closed_pct=50)]
+    mine.said.clear()
+    mine.orders.clear()
+    ct.auto(["card"], "INIT short. ZEC short kapattım, UNI shortun yarısını", "alfa", mine.said.append, late=late, src="A")
+    assert [k for k in ("🆕", "✅", "✂️") if any(k in t for t in mine.said)] == kinds and [a[0] for a in mine.orders] == ["close", "reduce"]
+
+
+def test_a_waiting_order_that_is_called_off_opens_nothing(chats):
+    chats.post("a", LIMIT, price=470, entry="480", stop="560", leverage=None, new=True)
+    assert chats.post("a", "ZEC limitimi iptal ettim, kapattım", 5, card_=False, status="closed") == ["close"] and not _still_open()
+

@@ -203,6 +203,26 @@ def _balance():
     return {}
 
 
+def side_of(p):
+    """"long" or "short" for a position of BingX's list: it names the direction, or (one-way mode) only the sign of the amount tells."""
+    side = str(p.get("positionSide", "")).lower()
+    return side if side in ("long", "short") else "long" if _num(p.get("positionAmt")) > 0 else "short"
+
+
+def _numbers(p):
+    """One position in numbers; the mark price and the margin are worked out when BingX leaves them out."""
+    amt, mark, lev = abs(_num(p.get("positionAmt"))), _num(p.get("markPrice")), _num(p.get("leverage"))
+    if not mark:
+        try:
+            mark = _num(_first(_get("/openApi/swap/v2/quote/premiumIndex", {"symbol": p.get("symbol")})).get("markPrice"))
+        except Exception:
+            mark = 0.0
+    return {"symbol": p.get("symbol", "?"), "side": side_of(p).upper(), "amt": amt, "mark": mark, "lev": lev,
+            "entry": _num(p.get("avgPrice")) or _num(p.get("entryPrice")), "upnl": _num(p.get("unrealizedProfit")),
+            "liq": _num(p.get("liquidationPrice")),
+            "margin": _num(p.get("initialMargin")) or _num(p.get("margin")) or (amt * mark / lev if lev else 0.0)}
+
+
 def _positions():
     d = _get("/openApi/swap/v2/user/positions", signed=True)
     if isinstance(d, dict):
@@ -309,26 +329,10 @@ def bingx_trade_status() -> str:
     from . import autotrade                           # it imports this module
     mine = autotrade.held()
     for p in pos:
-        sym = p.get("symbol", "?")
-        amt = _num(p.get("positionAmt"))
-        side = str(p.get("positionSide", "")).upper()
-        if side not in ("LONG", "SHORT"):
-            side = "LONG" if amt > 0 else "SHORT"
-        entry = _num(p.get("avgPrice")) or _num(p.get("entryPrice"))
-        mark = _num(p.get("markPrice"))
-        if not mark:
-            try:
-                mark = _num(_first(_get("/openApi/swap/v2/quote/premiumIndex", {"symbol": sym})).get("markPrice"))
-            except Exception:
-                mark = 0.0
-        lev = _num(p.get("leverage"))
-        upnl = _num(p.get("unrealizedProfit"))
-        margin = _num(p.get("initialMargin")) or _num(p.get("margin"))
-        if not margin and mark and lev:
-            margin = abs(amt) * mark / lev
+        n = _numbers(p)
+        sym, side, entry, mark, liq = (n[k] for k in ("symbol", "side", "entry", "mark", "liq"))
         move = ((mark / entry - 1) * 100 * (1 if side == "LONG" else -1)) if entry and mark else 0.0
-        roe = upnl / margin * 100 if margin else 0.0
-        liq = _num(p.get("liquidationPrice"))
+        roe = n["upnl"] / n["margin"] * 100 if n["margin"] else 0.0
         liq_txt = "none"
         if liq > 0:
             liq_txt = _p(liq) + ((" (%.1f%% from the current price)" % (abs(liq - mark) / mark * 100)) if mark else "")
@@ -341,7 +345,7 @@ def bingx_trade_status() -> str:
             "%s %s (%s): entry %s, now %s (%+.2f%% price move), unrealized %+.2f USDT "
             "(%+.1f%% on margin), leverage %gx %s, liquidation %s%s."
             % (sym, side.lower(), "opened by you as a copy" if "%s|%s" % (sym, side.lower()) in mine else
-               "opened by him by hand, NOT by you", _p(entry), _p(mark), move, upnl, roe, lev,
+               "opened by him by hand, NOT by you", _p(entry), _p(mark), move, n["upnl"], roe, n["lev"],
                "isolated" if str(p.get("isolated", "")).lower() == "true" else "cross", liq_txt, tps))
     if not lines:
         lines.append("No open positions.")
@@ -437,31 +441,10 @@ def _write_state(d):
 def _snapshot():
     out = {}
     for p in _positions():
-        sym = p.get("symbol", "?")
-        amt = _num(p.get("positionAmt"))
-        side = str(p.get("positionSide", "")).upper()
-        if side not in ("LONG", "SHORT"):
-            side = "LONG" if amt > 0 else "SHORT"
-        mark = _num(p.get("markPrice"))
-        if not mark:
-            try:
-                mark = _num(_first(_get("/openApi/swap/v2/quote/premiumIndex", {"symbol": sym})).get("markPrice"))
-            except Exception:
-                mark = 0.0
-        lev = _num(p.get("leverage"))
-        margin = _num(p.get("initialMargin")) or _num(p.get("margin"))
-        if not margin and lev and mark:
-            margin = abs(amt) * mark / lev
-        levels = _levels_of(sym, side, amt)
-        tpsl = levels or (0.0, 0.0)
-        out["%s|%s" % (sym, side)] = {
-            "symbol": sym, "side": side, "amt": abs(amt),
-            "entry": _num(p.get("avgPrice")) or _num(p.get("entryPrice")),
-            "mark": mark, "margin": margin,
-            "upnl": _num(p.get("unrealizedProfit")),
-            "liq": _num(p.get("liquidationPrice")),
-            "tp": tpsl[0], "sl": tpsl[1], "lev": lev, "unread": levels is None,
-        }
+        n = _numbers(p)
+        levels = _levels_of(n["symbol"], n["side"], n["amt"])
+        tp, sl = levels or (0.0, 0.0)
+        out["%s|%s" % (n["symbol"], n["side"])] = dict(n, tp=tp, sl=sl, unread=levels is None)
     for key in set(_levels) - set(out):
         _levels.pop(key)                            # opened again with the same amount, it is a new position
     return out
@@ -668,16 +651,8 @@ def _status():
         bal, pos = _recent("balance", SCREEN_BALANCE, _balance), _recent("positions", SLOW + 3, _positions)
     except Exception:
         return None
-    positions = []
-    for p0 in pos:
-        amt = _num(p0.get("positionAmt"))
-        side = str(p0.get("positionSide", "")).upper()
-        if side not in ("LONG", "SHORT"):
-            side = "LONG" if amt > 0 else "SHORT"
-        upnl = _num(p0.get("unrealizedProfit"))
-        margin = _num(p0.get("initialMargin")) or _num(p0.get("margin"))
-        positions.append({"symbol": p0.get("symbol", "?"), "side": side, "leverage": int(_num(p0.get("leverage"))),
-                          "pnl": round(upnl, 2), "pnl_pct": round(upnl / margin * 100, 1) if margin else 0.0})
+    positions = [{"symbol": n["symbol"], "side": n["side"], "leverage": int(n["lev"]), "pnl": round(n["upnl"], 2),
+                  "pnl_pct": round(n["upnl"] / n["margin"] * 100, 1) if n["margin"] else 0.0} for n in map(_numbers, pos)]
     return {"balance": round(_num(bal.get("availableMargin")), 2),
             "equity": round(_num(bal.get("equity")) or _num(bal.get("balance")), 2),
             "positions": positions}

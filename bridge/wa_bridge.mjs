@@ -44,6 +44,17 @@ let owner = { jid: null, lid: null }
 try { owner = { ...owner, ...JSON.parse(fs.readFileSync(OWNER_FILE, 'utf8')) } } catch { }
 function saveOwner() { try { fs.writeFileSync(OWNER_FILE, JSON.stringify(owner)) } catch { } }
 
+// The ids of the last messages: WhatsApp hands one over again when our receipt for it got lost, and "trade gir" must not run twice.
+const SEEN_FILE = path.join(DIR, 'seen.json')
+let seen = []
+try { seen = [].concat(JSON.parse(fs.readFileSync(SEEN_FILE, 'utf8'))) } catch { }
+function isNew(id) {
+  if (seen.includes(id)) return false
+  seen = [...seen, id].slice(-300)
+  try { fs.writeFileSync(SEEN_FILE, JSON.stringify(seen)) } catch { }
+  return true
+}
+
 const digits = (jid) => (jid || '').split('@')[0].split(':')[0]
 function isOwner(key) {
   for (const j of [key.remoteJid, key.remoteJidAlt]) {
@@ -123,15 +134,18 @@ async function download(msg) {
   return downloadMediaMessage(msg, 'buffer', {}, { logger: pino({ level: 'warn' }), reuploadRequest: sock.updateMediaMessage })
 }
 
-// one message at a time, in order
-let chain = Promise.resolve()
+// One message at a time, in order. His trade commands have their own line: "trade dur" must not wait for the answer to a long question.
+const TRADE = /^\W*(?:trades?|[iİıI][sşSŞ]lem(?:ler)?)(?:[^\wşŞıİ]|$)/i
+const textOf = (msg) => msg.message?.conversation || msg.message?.extendedTextMessage?.text || ''
+const lines = { chat: Promise.resolve(), trade: Promise.resolve() }
 function handleIncoming(msg) {
-  chain = chain.then(async () => {
+  const line = TRADE.test(textOf(msg)) ? 'trade' : 'chat'
+  lines[line] = lines[line].then(async () => {
     const jid = msg.key.remoteJid
     const m = msg.message || {}
     const docMsg = m.documentMessage || m.documentWithCaptionMessage?.message?.documentMessage
     const img = m.imageMessage
-    let text = m.conversation || m.extendedTextMessage?.text || ''
+    const text = textOf(msg)
 
     // /voice  -> list voices;  /voice thomas -> switch and play a sample
     if (/^\/voice\b/i.test(text.trim())) {
@@ -262,15 +276,39 @@ async function onOpen() {
   }
 }
 
+// What he writes while the bridge is cut off (a restart, a lost connection) comes after the reconnect, marked 'append' instead of
+// 'notify'. Until 29 Dec it was dropped without a word, a "trade kapat ARC" too. What is older than FRESH is not carried out any
+// more: he may have done it by hand meanwhile. He is told instead.
+const FRESH = 10 * 60, KNOWN = 2 * 86400          // seconds
+let late = [], lateTimer = null
+function tooLate(msg, age) {
+  late.push('• ' + (age < 7200 ? Math.round(age / 60) + ' dk' : Math.round(age / 3600) + ' saat') + ' önce: ' +
+    (textOf(msg).slice(0, 200) || '(ses, resim ya da dosya)'))
+  clearTimeout(lateTimer)
+  lateTimer = setTimeout(tellLate, 3000)
+}
+async function tellLate() {
+  clearTimeout(lateTimer)
+  const rows = late.splice(0)
+  if (!rows.length) return
+  try {
+    await sendToOwner('⏰ Bağlantım kopukken yazdıkların şimdi geldi. Eski oldukları için hiçbirini yapmadım, hâlâ istiyorsan tekrar yaz:\n' +
+      rows.slice(-10).join('\n'))
+  } catch (e) { log('late messages not told:', e?.message) }
+}
+
 // only the owner's private messages reach Jarvis; groups, status, channels and strangers are ignored
 function onUpsert({ messages, type }) {
-  if (type !== 'notify') return
   for (const msg of messages) {
     const jid = msg.key.remoteJid || ''
     if (msg.key.fromMe || jid.endsWith('@g.us') || jid === 'status@broadcast' || jid.endsWith('@newsletter')) continue
+    const age = type === 'notify' ? 0 : Date.now() / 1000 - Number(msg.messageTimestamp || 0)
+    if (!msg.message || age > KNOWN) continue                  // not readable yet (it comes again), or old history
     if (!isOwner(msg.key)) { log('ignored message from a non-owner'); continue }
     if (owner.jid !== jid) { owner.jid = jid; saveOwner() }
-    handleIncoming(msg)
+    if (!isNew(msg.key.id)) { log('the same message again, ignored'); continue }
+    if (age > FRESH) tooLate(msg, age)
+    else handleIncoming(msg)
   }
 }
 
@@ -307,7 +345,7 @@ http.createServer((req, res) => {
 
 // the tests drive the bridge with a fake WhatsApp socket instead of connecting
 export const __test = {
-  onUpsert, onOpen, idle: () => chain, owner: () => owner, outbox,
+  onUpsert, onOpen, idle: () => Promise.all(Object.values(lines)), owner: () => owner, outbox, tellLate,
   setSock(s) { sock = s }, disconnect() { connected = false },
 }
 if (process.env.WA_TEST !== '1') start()

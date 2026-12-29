@@ -68,7 +68,7 @@ def _order(text):
         if handler is autotrade._cmd_close:
             return _close(m.group("sym"))
         if handler is copytrade._cmd_enter:
-            return _enter(m.group("sym"))
+            return _enter(m.group("sym"), m.group("more") or "")
         if handler is autotrade._cmd_mode:
             word = m.group("w").lower()
             return text, ("open trades with real money from now on" if word.startswith(("canl", "live")) else
@@ -89,7 +89,7 @@ def _order(text):
     if len(text) > 80 or "?" in text and not re.search(r"\b(?:can|could) you\b", text, re.I):
         return None, None
     if _CLOSE.search(text):
-        held = [k.split("|")[0] for k in autotrade.held()]
+        held = [k.split("|")[0] for k in autotrade.mine()]
         coins = _coins(text, held)
         if len(coins) == 1:
             return _close(coins[0])
@@ -125,13 +125,13 @@ def _coins(text, symbols):
 def _close(word):
     """The close he means, with the open result in the question."""
     from .skills import autotrade, bingx, copytrade
-    keys = [k for k in autotrade.held()
+    keys = [k for k in autotrade.mine()
             if not word or copytrade._names(word) & copytrade._names(copytrade._short(k.split("|")[0]))]
     command = "trade kapat" + (" " + word if word else "")
     if not keys:
         return command, None
     t, rows = bingx._last.get("positions", (0, []))
-    now = {(p.get("symbol"), copytrade._side(p)): p.get("unrealizedProfit") for p in rows} if time.time() - t < 60 else {}
+    now = {(p.get("symbol"), bingx.side_of(p)): p.get("unrealizedProfit") for p in rows} if time.time() - t < 60 else {}
     named = []
     for sym, side in sorted(k.split("|") for k in keys):
         upnl = now.get((sym, side))
@@ -140,18 +140,18 @@ def _close(word):
     return command, "close " + (named[0] if len(named) == 1 else "ALL %d trades I opened: %s" % (len(named), "; ".join(named)))
 
 
-def _enter(word):
+def _enter(word, more=""):
     """The trade he wants in on. Which one it is must be clear, otherwise the command lists them and opens nothing."""
     from .skills import autotrade, copytrade
-    command = "trade gir" + (" " + word if word else "")
+    command = "trade gir" + (" " + word + more if word else "")
     if autotrade.mode() == "off":
         return command, None
-    found = copytrade._offers(copytrade._load(), word)
+    st = copytrade._load()
+    found = copytrade._offers(st, word, more)
     if len({(s["symbol"], s["side"], s["trader"]) for s, _ in found}) != 1:
         return command, None
-    s = found[0][0]
-    name = copytrade._short(s["symbol"])
-    return "trade gir " + name, None if autotrade.blocked(s["symbol"]) else "open %s's %s %s%s" % (
+    s, name = found[0][0], copytrade._short(found[0][0]["symbol"])
+    return copytrade._command(s, copytrade._offers(st, name)), None if autotrade.blocked(s["symbol"]) else "open %s's %s %s%s" % (
         s["trader"], name, s["side"], " with real money" if autotrade.mode() == "live" else " as a test order")
 
 
@@ -162,7 +162,7 @@ _MENTIONS = re.compile(r"\b(?:tr[ea]{1,2}[iy]?[dt]e?s?|trading|durum\w*|po[sz]i[
 def _known():
     from .skills import autotrade, copytrade
     try:
-        return [k.split("|")[0] for k in autotrade.held()] + [s["symbol"] for s, _ in copytrade._offers(copytrade._load())]
+        return [k.split("|")[0] for k in autotrade.mine()] + [s["symbol"] for s, _ in copytrade._offers(copytrade._load())]
     except Exception:
         return []
 

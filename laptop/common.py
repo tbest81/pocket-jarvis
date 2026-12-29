@@ -4,16 +4,18 @@ import time
 
 
 HOME = os.path.expanduser("~")
-LOG = os.path.join(HOME, "jarvis-data", "voice.log")
-API = "http://127.0.0.1:8765/ask"
+DATA = os.path.join(HOME, "jarvis-data")
+LOG = os.path.join(DATA, "voice.log")
+BOT_URL = "http://127.0.0.1:8765"
+API = BOT_URL + "/ask"
 
 
-def _setting(name, default=""):
+def setting(name, default=""):
     """A setting from the environment or ~/jarvis-data/laptop.env (personal values never live in the code)."""
     if os.environ.get(name):
         return os.environ[name]
     try:
-        with open(os.path.join(HOME, "jarvis-data", "laptop.env"), encoding="utf-8-sig") as f:
+        with open(os.path.join(DATA, "laptop.env"), encoding="utf-8-sig") as f:
             for line in f:
                 k, _, v = line.strip().partition("=")
                 if k.strip() == name and v.strip():
@@ -23,16 +25,13 @@ def _setting(name, default=""):
     return default
 
 
-SERVER = _setting("JARVIS_SERVER")          # e.g. root@203.0.113.10 (the server Jarvis runs on)
+SERVER = setting("JARVIS_SERVER")          # e.g. root@203.0.113.10 (the server Jarvis runs on)
 
 STATE = {"ui": "starting", "level": 0.0, "listening": True, "follow": False, "follow_min": 3, "busy": False, "follow_until": 0.0}
 
 
 def log(*a):
     print(time.strftime("%m-%d %H:%M:%S"), *a, flush=True)     # with the date: voice.log spans many days
-
-
-BOT_URL = "http://127.0.0.1:8765"
 
 
 BRIDGE = None

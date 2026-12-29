@@ -88,6 +88,19 @@ def _check_bingx():
     return {}
 
 
+_refusals = [0]                                   # checks in a row in which BingX refused the trading key
+
+
+def _check_orders():
+    """The trading key is used only when there is something to do: that it is no longer taken would come out at the next trade."""
+    from . import autotrade
+    why = autotrade.trouble() if autotrade.mode() != "off" else ""
+    _refusals[0] = _refusals[0] + 1 if why else 0
+    if _refusals[0] > 1:                          # one refusal can be BingX having a bad moment
+        return {"orders": "BingX does not take my trading key (%s), so I can neither open nor close trades" % why}
+    return {}
+
+
 def _check_telegram():
     """Copying depends on it: with a dead reader no new trade and no close of the traders would be seen."""
     from . import telegram_watch
@@ -109,10 +122,8 @@ def _check_model():
 
 
 def _check_bugs():
-    bugs = events.since(EVERY * 2, "bug")
-    if bugs:
-        return {"bug": "something in my set-up is broken: " + bugs[-1][2]}
-    return {}
+    bugs, files = events.since(EVERY * 2, "bug"), events.since(24 * 3600, "file")
+    return dict({"bug": "something in my set-up is broken: " + bugs[-1][2]} if bugs else {}, **{"file": files[-1][2]} if files else {})
 
 
 def _check_server():
@@ -135,7 +146,7 @@ def _check_watch():
     return {}
 
 
-CHECKS = [_check_jobs, _check_prices, _check_bingx, _check_telegram, _check_model, _check_bugs, _check_server, _check_watch]
+CHECKS = [_check_jobs, _check_prices, _check_bingx, _check_orders, _check_telegram, _check_model, _check_bugs, _check_server, _check_watch]
 
 
 def problems():

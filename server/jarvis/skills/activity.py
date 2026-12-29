@@ -227,7 +227,7 @@ def NOW():
 
 
 # ---------------------------------------------------------------- speaking up by himself
-def _exam_words(now):
+def _exam_words():
     e = next(iter(_exams()), None)
     return "" if not e or e["days"] > 21 else " En yakın sınav: %s, %s." % (
         e["title"], "bugün" if not e["days"] else "yarın" if e["days"] == 1 else "%d gün kaldı" % e["days"])
@@ -254,13 +254,13 @@ def nudge(st, now):
         key = "plan " + _clock(plan[0])
         if key not in said and k in DOING and sum(w.values()) >= 14 * 60 and w.get("study", 0) < 0.2 * sum(w.values()):
             return key, "📚 Planına göre şu an *%s* saati (%s-%s), ama %s.%s" % (
-                plan[2], _clock(plan[0]), _clock(plan[1]), DOING[k], _exam_words(now))
+                plan[2], _clock(plan[0]), _clock(plan[1]), DOING[k], _exam_words())
     today = totals(rows)
     w = window(110)
     if "study" not in said and w.get("study", 0) >= 90 * 60:
         return "study", "👏 Neredeyse %s ders çalıştın. 10 dakika ara ver, sonra devam." % _long(w["study"])
     k = next(iter(w))
-    exam = _exam_words(now)
+    exam = _exam_words()
     if exam and k in DOING and "long " + k not in said and w[k] >= 90 * 60:
         return "long " + k, "⏳ Son 2 saatin çoğunda %s. Bugün ders: %s.%s" % (DOING[k], _long(today.get("study", 0)), exam)
     since = _since(rows, now)
@@ -279,13 +279,13 @@ def _tick(ctx, now):
         _change(note)
         log("activity", "nudge:", got[0])
     if st["on"] and st.get("evening") != today and datetime.datetime.fromtimestamp(now, config.TZ).strftime("%H:%M") >= EVENING:
-        if sum(totals(spans(today, st)).values()) >= 30 * 60 and ctx.notify("🌙 " + day_text(today) + _exam_line(now)) is False:
+        if sum(totals(spans(today, st)).values()) >= 30 * 60 and ctx.notify("🌙 " + day_text(today) + _exam_line()) is False:
             return
         _change(lambda s: s.update(evening=today))
 
 
-def _exam_line(now):
-    words = _exam_words(now).strip()
+def _exam_line():
+    words = _exam_words().strip()
     return "\n" + words if words else ""
 
 

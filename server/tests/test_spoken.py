@@ -243,3 +243,29 @@ def test_no_skill_no_trouble(monkeypatch):
     monkeypatch.setattr(registry, "COMMANDS", [])
     monkeypatch.setattr(brain, "answer", lambda *a: "Hello, sir.")
     assert brain.ask("hello there", store=False, via="pc-voice") == "Hello, sir."
+
+
+def test_an_error_on_the_way_never_lets_a_spoken_order_through(mic, monkeypatch):
+    mic.post()
+    monkeypatch.setattr(spoken, "_order", lambda text: 1 / 0)
+    assert "type it" in mic.say("trade gir doge") and "type it" in mic.say("trade gir doge", via="wa-voice") and not mic.entries()
+    monkeypatch.setattr(spoken, "before", lambda text, via: 1 / 0)
+    assert "👍" in mic.say("trade gir DOGE", via=None) and len(mic.entries()) == 1           # what he types goes on
+
+
+def test_one_of_two_trades_in_a_coin_can_be_said(mic):
+    storage.save(copytrade.STATE, {"signals": [
+        {"trader": "Beta", "symbol": "DOGE-USDT", "side": side, "open": True, "entry": .1, "size": None, "t": at.time.time(), "stop": stop}
+        for side, stop in (("long", .08), ("short", .12))]})
+    assert "trade gir DOGE long" in mic.say("trade gir doge") and "trade gir DOGE short" in mic.say("enter the doge trade")
+    assert asks(mic.say("trade gir doge short")) and "DOGE short" in mic.say("trade gir doge short") and not mic.entries()
+    mic.say("yes")
+    assert at.held() == {"DOGE-USDT|short"}
+
+
+def test_calling_off_an_entry_on_its_way_is_asked_too(mic, monkeypatch):
+    mic.post()
+    monkeypatch.setattr(at, "_spawn", lambda *a: None)
+    mic.tell("trade gir doge")
+    assert asks(mic.say("close doge")) and "DOGE long" in mic.say("trade kapat doge")
+    assert "girmiyorum" in mic.say("yes")

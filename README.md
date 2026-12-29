@@ -20,7 +20,7 @@ Gemini tier). It is published to show how it works, not as a ready-to-install ap
 | **Daily life** | Reminders and tasks, exam and appointment countdowns, weather, news, web search, Gmail (read, plus drafts I approve before they are sent; bank cash-withdrawal mails forwarded at once, day or night), Calendar, a morning briefing |
 | **My day at the PC** | Sees which kind of program is in front (study, code, markets, videos, games, messages), never keys, pictures or page titles, and adult pages not at all: "what did I do today", a summary in the evening, and at most three nudges a day ("this is your maths hour, but ..."); one message stops or deletes it |
 | **Studying** | "quiz me on <topic>": multiple-choice questions from the slides I sent (or the topic), one at a time on WhatsApp, graded in code, results kept; "review my mistakes" quizzes me again on what I got wrong |
-| **Copy trading** | Jarvis reads the traders' Telegram topics and channels by itself (`telegram_login.py`, `ekle` adds one more; a trade told in two of them is opened once) and, the moment a trade is posted, tells me on WhatsApp what to do on BingX: their leverage, cross, their stop and target, and the size: each trade is opened with 1/9 of my balance, so that the price would have to go 10x to liquidate it (`trade liq 10`, the default and the trader's own advice), or with the share they write in the post; `trade birebir` copies their share of their account instead, `trade pay 5` cuts that to what costs 5% at the stop; additions, cuts and closes too. When I switch it on (`trade deneme` to rehearse with BingX's test endpoint, `trade canlı` for real orders, `trade dur` to stop, `trade gir COIN` to enter one trade of a trader who is only reported, on my word, `trade kapat COIN` to close one; `trade kontrol` to open and close one real trade from a made-up post), it places the trade itself with a separate trading-only key: post-only limit entry, the stop attached to the order and checked on BingX after the fill, at most 3 entries per coin, all open copies together at most 40% at their stops (only with `trade pay`) and all positions at most 3x the balance, the same share closed when they take partial profit, the position closed when they close (a close that fails is retried until it is done, also after a restart; when BingX refuses the account for some minutes, orders wait and are measured again); when they close something I opened by hand, it tells me to close mine. Each new trade comes with what its stop and target would bring (USDT, ROI, share of the balance), followed by a one- or two-sentence comment. An order is held back when long/short is not confirmed twice. When a post about an open copy changes nothing, I am told so with the trader's own words; `trade unut COIN` removes a report that was read wrongly, and `trade günlük` lists the last posts with what was read in each and what was decided. A trade command that is not written exactly is answered in code, never by the model; one that is spoken ("close HOME", on the laptop or in a voice note) is said back first and done only after a plain "yes". `trade takip <name>` / `ikisi` chooses whose trades are opened (default: only the first one in `JARVIS_TRADERS`, the other is just reported) |
+| **Copy trading** | Jarvis reads the traders' Telegram topics and channels by itself and, the moment a trade is posted, opens the same trade on my BingX account in my size (`trade liq 10`: 1/9 of the balance each, so that alone it is liquidated only at 10x the price), with their leverage and stop; their additions, part closes and closes are carried out too, a trade told in two chats is opened once. It does so only after I switch it on (`trade deneme` rehearses with BingX's test endpoint, `trade canlı` places real orders, `trade dur` stops), with a separate key that can only trade. A trader I do not follow is only reported: `trade gir COIN` lets Jarvis in. `trade kapat` closes everything it opened, or one coin, and calls off an entry that is still on its way. Nothing is opened when long or short is not confirmed twice, the price has run away, or a limit is reached, and I am told the reason; a close that fails is repeated until it is done, also after a restart. Every post about an open trade that led to nothing reaches me with the trader's own words. A spoken command is said back first and done only after a plain "yes". How it decides and what happens when something fails: [docs/copy-trading.md](docs/copy-trading.md) |
 | **Measuring the traders** | `server/trader_history.py` reads the old posts of the chosen topics and measures how they really trade (sizes, stops, additions, how far trades went against them) and what copying them would have done to a small account with different settings, every entry measured from its own price and compared with the same trade in BTC; research only, it cannot place orders |
 | **Memory** | Remembers a fact only when I ask it to ("remind me" or "do you remember" is not asking); with `JARVIS_AUTO_MEMORY=1` it also learns lasting facts from the day's chats once a night |
 | **Self-knowledge** | Knows what it did by itself and why (`recent_alerts`) and how its copy trading works, from the live settings; the same Jarvis on the laptop and on WhatsApp |
@@ -39,7 +39,8 @@ flowchart LR
     skills -- reverse tunnel --> laptop
 ```
 
-More detail in [docs/architecture.md](docs/architecture.md). The parts I find most interesting:
+More detail in [docs/architecture.md](docs/architecture.md) and, for the trading, [docs/copy-trading.md](docs/copy-trading.md). The
+parts I find most interesting:
 
 - **Racing models instead of waiting.** The free Gemini tier is often slow or "busy". Each request starts on the
   first model; if it has not answered within 2.5 s the next model joins, and the first good answer wins. A model
@@ -54,20 +55,22 @@ More detail in [docs/architecture.md](docs/architecture.md). The parts I find mo
 
 ## Tests
 
-More than 400 offline tests and a lint check (ruff), run on every push by GitHub Actions (badge above). They use a fake Gemini, fake voices and
-a fake WhatsApp, so they need no keys and touch no real data:
+More than 1,000 offline tests and a lint check (ruff), run on every push by GitHub Actions (badge above). They use a fake Gemini, fake voices
+and a fake WhatsApp, so they need no keys and touch no real data:
 
 - the brain: tool loop, racing, busy and slow models, honesty checks, commands
 - every skill: PC confirmations, voice-credit guard, mail filtering, reminders and alerts that are retried if
   WhatsApp is down, the HUD data format, the self-check
 - **the real WhatsApp bridge code**, driven end to end against the real API (who may talk to Jarvis, voice notes,
-  PDFs, messages queued while offline)
+  PDFs, messages queued while offline, messages I wrote while it was cut off)
 - the laptop's command parser (English, Turkish, misheard speech)
 - copy-trade instructions and the Telegram reader (their size from the card, limits, additions, cuts, closes, fake cards, albums, topics)
 - the trader history tool (positions rebuilt from old posts, simulation against hand-worked examples)
 - automatic orders against a fake BingX (coin quantities and rounding, the size limit, the stop check, unfilled and
-  lost orders, the same post twice, additions, partial and full closes, the off switch); key lines are broken on purpose to check
-  that a test fails
+  lost orders, the same post twice, additions, partial and full closes, the off switch); its lines are broken one by one to see
+  that a test notices
+- a made-up trader whose real positions are known, posting in two chats, while calls fail and the process ends anywhere: the copies
+  must follow him
 - trade commands said aloud: always asked first, and anything but a plain yes does nothing
 - BingX refusing the account for minutes (a fake BingX that counts the questions): orders wait, nothing is sent twice or forgotten
 - the research backtests in `tools/` (hand-made candles, so every fill and fee can be checked by hand)
@@ -83,7 +86,7 @@ bridge/     WhatsApp bridge + its end-to-end test         (Node, runs on the ser
 laptop/     Windows app: wake word, HUD, local commands   (Python + Qt)
 tools/      research only: pump-short and funding backtests on BingX data (no orders)
 examples/   settings templates (no real values)
-docs/       architecture notes
+docs/       architecture notes; how the copy trading decides
 deploy.sh   install / switch / rollback on the server
 ```
 

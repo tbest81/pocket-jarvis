@@ -2,7 +2,6 @@ import time as _t0mod; _T0 = _t0mod.time()  # launch timestamp, for startup timi
 """Jarvis on the laptop: the main loop (wake word -> command -> local action or server -> spoken answer) and the
 window. The parts live in common, speech_text, server_link, audio and bubble; the HUD in jarvis_hud."""
 import os
-import queue
 import re
 import socket
 import sys
@@ -16,11 +15,10 @@ os.makedirs(os.path.dirname(LOG), exist_ok=True)
 sys.stdout = sys.stderr = open(LOG, "a", encoding="utf-8", buffering=1)
 
 import numpy as np  # noqa: E402  (after the log redirect, so import errors land in voice.log)
-from PySide6.QtCore import QObject, Qt, Signal  # noqa: E402
-from PySide6.QtGui import QGuiApplication  # noqa: E402
+from PySide6.QtCore import QObject, Signal  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-import audio as audio_mod  # noqa: E402  (not "audio": the main loop has a local variable of that name)
+import audio as audio_mod  # noqa: E402
 import activity  # noqa: E402
 import server_link  # noqa: E402
 from audio import BLOCK, NOISE, flush, listen, open_stream, say, wait_for_wake  # noqa: E402,F401
@@ -39,8 +37,6 @@ except Exception as e:
     lc = None
     print("local_commands failed:", e, flush=True)
 FOLLOW_UP = 5  # seconds after a reply in which a follow-up needs no 'hey jarvis'
-VOICE_SUBTITLES = False
-SPEAK_LOCAL = False
 
 
 def run_text(text):
@@ -62,7 +58,8 @@ def run_text(text):
     STATE["ui"] = "idle"
 
 
-def voice_loop():
+def _get_ready():
+    """Tunnel, wake-word model, microphone. False when something of it is not there yet."""
     steps, t = [], time.time()
 
     def step(name):
@@ -86,12 +83,104 @@ def voice_loop():
         step("wake model")
         open_stream()
         levels = [float(np.sqrt(np.mean(audio_mod.stream.read(BLOCK)[0] ** 2))) for _ in range(20)]
-        threshold = max(0.005, float(np.mean(levels)) * 2.5)
         NOISE["floor"] = max(0.002, float(np.mean(levels)))
         step("microphone")
         log("start-up steps:", ", ".join(steps))
+        return True
     except Exception as e:
         log("startup error", e)
+        return False
+
+
+def _next_sound():
+    """Waits for "hey jarvis", or right after an answer for his next words: (sound, words it must have, was he called?) or None."""
+    if not STATE["listening"]:
+        STATE["ui"] = "paused"
+        STATE["level"] = 0.0
+        flush()
+        time.sleep(0.5)
+        return None
+    if STATE["follow"] and time.time() < STATE.get("follow_until", 0):
+        sound = listen(max(0.5, STATE["follow_until"] - time.time()))
+        need = max(1, STATE.get("follow_min", 2))
+        STATE["follow"] = False
+        return None if sound is None else (sound, need, False)
+    STATE["follow"] = False
+    if not wait_for_wake():
+        return None
+    STATE["ui"] = "listening"
+    STATE["ack"] = time.time()
+    sound = listen(5.0, long_ok=True)
+    if sound is None:
+        log("wake word, but no command followed")
+        return None
+    return sound, 1, True
+
+
+def _understood(sound, need, called):
+    """(what he said, the goodbye if it ends the talk), or None when it was nothing for him to do."""
+    if len(sound) < 6400 or STATE["busy"]:
+        return None
+    peak = float(np.max(np.abs(sound)))
+    log("captured: %.1fs peak=%.3f" % (len(sound) / SR, peak))
+    sound = (sound * min(8.0, 0.9 / max(peak, 1e-6))).astype("float32")
+    STATE["ui"] = "thinking"
+    STATE["level"] = 0.0
+    if need > 1 and peak < 0.045:
+        log("follow-up capture too quiet (%.3f), ignored" % peak)
+        STATE["ui"] = "idle"
+        return None
+    raw = transcribe(audio_mod.with_wake(sound), audio_mod.unsure()) if called else transcribe(sound)
+    if WAKE_RE.search(raw[:25] or ""):
+        need = 1                   # "hey jarvis, ..." in the follow-up window is a new command
+    before = r"^.{0,60}?" if called else r"^\s*(?:hey|hi|ok|okay)?[\s,]*"     # what was said just before the call goes too
+    text = re.sub(before + WAKE_RE.pattern + r"[\s,.:;!?-]*", "", raw, flags=re.I).strip()
+    if not text and WAKE_RE.search(raw or ""):
+        # only "hey jarvis" was caught: keep listening for the actual question
+        log("heard only the wake word, waiting for the question")
+        STATE["follow"] = True
+        STATE["follow_min"] = 1
+        STATE["follow_until"] = time.time() + FOLLOW_UP
+        STATE["ui"] = "listening"
+        return None
+    said = text.strip(" .,!?")
+    short_ok = (SHORT_CMD_RE.fullmatch(said)                                # "pause", "next", "durdur"... in follow-up
+                or STATE.get("asked") and YES_NO_RE.fullmatch(said))        # or the answer to Jarvis's own question
+    over = farewell(text)          # "okay, thank you": answered, and then he waits to be called again
+    if not over and (not text or not short_ok and (
+            len(text.split()) < need or re.sub(r"[^a-z ]", "", text.lower()).strip() in HALLUC)):
+        log("heard: <nothing useful>", text[:40])
+        STATE["ui"] = "idle"
+        return None
+    log("heard:", text)
+    command = _fix_misheard(text)
+    return "close doc" if CLOSE_DOC_RE.match(command) else command, over
+
+
+def _carry_out(command, over):
+    """Does it here or asks the server, says the answer, and listens on for a moment."""
+    recent("You: " + command)
+    local = over if over and not STATE.get("asked") else lc.handle(command) if lc else None
+    if local is not None:
+        reply = talk.note(command, local)
+    else:
+        t0 = time.time()
+        reply = think(command, spoken=True)
+        log("reply (%.1fs):" % (time.time() - t0), reply)
+    recent("Jarvis: " + reply)
+    STATE["asked"] = reply.rstrip().endswith("?")
+    if local is None or over or _local_failed(local):
+        say(reply)
+    else:
+        STATE["ack"] = time.time()
+    STATE["follow"] = not over and not (lc and lc.music_on(local or ""))     # a song would be heard as his next words
+    STATE["follow_min"] = 3
+    STATE["follow_until"] = time.time() + FOLLOW_UP if STATE["follow"] else 0.0
+    STATE["ui"] = "idle"
+
+
+def voice_loop():
+    if not _get_ready():
         STATE["ui"] = "paused"
         return threading.Timer(15, voice_loop).start()        # no microphone yet? before 28 Dec he stayed deaf
     STATE["ui"] = "idle"
@@ -99,91 +188,13 @@ def voice_loop():
     errors = 0
     while True:
         try:
-            if not STATE["listening"]:
-                STATE["ui"] = "paused"
-                STATE["level"] = 0.0
-                flush()
-                time.sleep(0.5)
+            heard = _next_sound()
+            if heard is None:
                 continue
-            if STATE["follow"] and time.time() < STATE.get("follow_until", 0):
-                # follow-up: answer without the wake word for a few seconds after a reply
-                audio = listen(threshold, max(0.5, STATE["follow_until"] - time.time()))
-                min_words, woken = max(1, STATE.get("follow_min", 2)), False
-                STATE["follow"] = False
-                if audio is None:
-                    continue
-            else:
-                STATE["follow"] = False
-                if not wait_for_wake():
-                    continue
-                STATE["ui"] = "listening"
-                STATE["ack"] = time.time()
-                audio = listen(threshold, 5.0, long_ok=True)
-                min_words, woken = 1, True
-                if audio is None:
-                    log("wake word, but no command followed")
-                    continue
             errors = 0
-            if len(audio) < 6400 or STATE["busy"]:
-                continue
-            peak = float(np.max(np.abs(audio)))
-            log("captured: %.1fs peak=%.3f" % (len(audio) / SR, peak))
-            audio = (audio * min(8.0, 0.9 / max(peak, 1e-6))).astype("float32")
-            STATE["ui"] = "thinking"
-            STATE["level"] = 0.0
-            if min_words > 1 and peak < 0.045:
-                log("follow-up capture too quiet (%.3f), ignored" % peak)
-                STATE["ui"] = "idle"
-                continue
-            text = transcribe(audio_mod.with_wake(audio), audio_mod.unsure()) if woken else transcribe(audio)
-            raw = text
-            if WAKE_RE.search(raw[:25] or ""):
-                min_words = 1          # "hey jarvis, ..." in the follow-up window is a new command
-            before = r"^.{0,60}?" if woken else r"^\s*(?:hey|hi|ok|okay)?[\s,]*"     # what was said just before the call goes too
-            text = re.sub(before + WAKE_RE.pattern + r"[\s,.:;!?-]*", "", text, flags=re.I).strip()
-            if not text and WAKE_RE.search(raw or ""):
-                # only "hey jarvis" was caught: keep listening for the actual question
-                log("heard only the wake word, waiting for the question")
-                STATE["follow"] = True
-                STATE["follow_min"] = 1
-                STATE["follow_until"] = time.time() + FOLLOW_UP
-                STATE["ui"] = "listening"
-                continue
-            short_ok = bool(SHORT_CMD_RE.fullmatch(text.strip(" .,!?")))   # "pause", "next", "durdur"... in follow-up
-            if not short_ok and STATE.get("asked") and YES_NO_RE.fullmatch(text.strip(" .,!?")):
-                short_ok = True        # answering Jarvis's own question ("yes", "evet", "no")
-            over = farewell(text)      # "okay, thank you": answered, and then he waits to be called again
-            if not over and (not text or (len(text.split()) < min_words and not short_ok)
-                             or not short_ok and re.sub(r"[^a-z ]", "", text.lower()).strip() in HALLUC):
-                log("heard: <nothing useful>", text[:40])
-                STATE["ui"] = "idle"
-                continue
-            log("heard:", text)
-            command = _fix_misheard(text)
-            if CLOSE_DOC_RE.match(command):
-                command = "close doc"
-            recent("You: " + command)
-            if VOICE_SUBTITLES:
-                bubble("> " + command, 2.5)
-            local = over if over and not STATE.get("asked") else lc.handle(command) if lc else None
-            if local is not None:
-                reply = talk.note(command, local)
-            else:
-                t0 = time.time()
-                reply = think(command, spoken=True)
-                log("reply (%.1fs):" % (time.time() - t0), reply)
-            recent("Jarvis: " + reply)
-            STATE["asked"] = reply.rstrip().endswith("?")
-            if VOICE_SUBTITLES:
-                bubble(reply)
-            if local is None or over or SPEAK_LOCAL or _local_failed(local):
-                say(reply)
-            else:
-                STATE["ack"] = time.time()
-            STATE["follow"] = not over and not (lc and lc.music_on(local or ""))     # a song would be heard as his next words
-            STATE["follow_min"] = 3
-            STATE["follow_until"] = time.time() + FOLLOW_UP if STATE["follow"] else 0.0
-            STATE["ui"] = "idle"
+            said = _understood(*heard)
+            if said:
+                _carry_out(*said)
         except Exception as e:
             log("error", e)
             STATE["ui"] = "idle"
@@ -205,30 +216,6 @@ class Bridge(QObject):
     shot = Signal(object)          # a queue: the GUI thread puts a JPEG screenshot into it
     show = Signal()                # bring the window back (Jarvis was opened again while running)
     notify = Signal(str)           # a WhatsApp alert: Jarvis's own bubble at the top, with a chime
-
-
-def _grab_screen(q):
-    """Runs in the GUI thread (Qt can only grab the screen there)."""
-    try:
-        from PySide6.QtCore import QBuffer, QIODevice
-        pm = QGuiApplication.primaryScreen().grabWindow(0)
-        if pm.width() > 1600:
-            pm = pm.scaledToWidth(1600, Qt.SmoothTransformation)
-        buf = QBuffer()
-        buf.open(QIODevice.WriteOnly)
-        pm.save(buf, "JPG", 80)
-        q.put(bytes(buf.data()))
-    except Exception as e:
-        q.put(e)
-
-
-def screenshot_jpeg():
-    q = queue.Queue()
-    common.BRIDGE.shot.emit(q)
-    item = q.get(timeout=10)
-    if isinstance(item, Exception):
-        raise item
-    return item
 
 
 class Controller:
@@ -303,8 +290,8 @@ def main():
         threading.Thread(target=job, daemon=True).start()
     try:     # WhatsApp -> PC control (server reaches this through a reverse tunnel)
         import pc_remote
-        bridge.shot.connect(_grab_screen)
-        pc_remote.serve(lc, screenshot_jpeg)
+        bridge.shot.connect(pc_remote.grab_screen)
+        pc_remote.serve(lc, pc_remote.screenshot_jpeg)
         if SERVER:
             threading.Thread(target=pc_remote.reverse_tunnel_loop, args=(SERVER, log), daemon=True).start()
         log("pc remote ready")

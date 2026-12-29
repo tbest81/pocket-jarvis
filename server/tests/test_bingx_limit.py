@@ -51,7 +51,7 @@ class Wire:
         if url.path.endswith("user/positions"):
             return self.say(self.ex.positions() if self.ex else self.positions)
         if self.ex:
-            q.update({k: float(q[k]) for k in ("stopPrice", "price", "leverage") if k in q})
+            q.update({k: kind(q[k]) for k, kind in (("stopPrice", float), ("price", float), ("leverage", int)) if k in q})
             return self.say(self.ex.call(req.get_method(), url.path, q))
         if url.path.endswith("dual"):
             return self.say({"dualSidePosition": "false"})

@@ -18,6 +18,7 @@ import base64
 import json
 import mimetypes
 import os
+import queue
 import re
 import secrets
 import subprocess
@@ -114,6 +115,32 @@ def save_download(name, data, folder=None):
     with open(path, "wb") as f:
         f.write(data)
     return path
+
+
+def grab_screen(q):
+    """Runs in the GUI thread (Qt can only grab the screen there): puts a JPEG, or what went wrong, into the queue."""
+    try:
+        from PySide6.QtCore import QBuffer, QIODevice, Qt
+        from PySide6.QtGui import QGuiApplication
+        pm = QGuiApplication.primaryScreen().grabWindow(0)
+        if pm.width() > 1600:
+            pm = pm.scaledToWidth(1600, Qt.SmoothTransformation)
+        buf = QBuffer()
+        buf.open(QIODevice.WriteOnly)
+        pm.save(buf, "JPG", 80)
+        q.put(bytes(buf.data()))
+    except Exception as e:
+        q.put(e)
+
+
+def screenshot_jpeg():
+    import common
+    q = queue.Queue()
+    common.BRIDGE.shot.emit(q)
+    item = q.get(timeout=10)
+    if isinstance(item, Exception):
+        raise item
+    return item
 
 
 def notify_on_pc(text):

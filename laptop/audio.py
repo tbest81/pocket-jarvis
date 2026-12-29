@@ -44,7 +44,7 @@ def flush():
         stream.read(n)
 
 
-def listen(threshold, max_wait, long_ok=False):
+def listen(max_wait, long_ok=False):
     pre = deque(maxlen=PRE_BLOCKS)
     frames = []
     started = False

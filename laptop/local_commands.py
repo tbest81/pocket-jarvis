@@ -22,8 +22,8 @@ import urllib.request
 import webbrowser
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
-DATA = os.path.join(os.path.expanduser("~"), "jarvis-data")
-ENV_FILE = os.path.join(DATA, "laptop.env")
+from common import DATA, setting
+
 TOKEN_FILE = os.path.join(DATA, "spotify_token.json")
 REDIRECT = "http://127.0.0.1:8888/callback"
 SCOPES = "user-modify-playback-state user-read-playback-state"
@@ -46,18 +46,6 @@ WAKE_UP = ["tradingview", "bingx"]
 FIXMAP = {"peace": "pause", "paws": "pause", "pores": "pause", "pose": "pause",
           "pours": "pause", "presume": "resume", "next one": "next", "pass": "pause",
           "pausch": "pause", "paus": "pause", "pas": "pause", "pawns": "pause", "passed": "pause"}
-
-
-def _cfg(name):
-    try:
-        with open(ENV_FILE, encoding="utf-8-sig") as f:
-            for line in f:
-                line = line.strip()
-                if line.startswith(name + "="):
-                    return line.split("=", 1)[1].strip()
-    except FileNotFoundError:
-        pass
-    return ""
 
 
 # ---------------------------------------------------------------- spoken greetings
@@ -151,7 +139,7 @@ def _save_token(tok, old=None):
 
 
 def spotify_auth():
-    cid = _cfg("SPOTIFY_CLIENT_ID")
+    cid = setting("SPOTIFY_CLIENT_ID")
     if not cid:
         raise RuntimeError("SPOTIFY_CLIENT_ID is missing in laptop.env")
     verifier = secrets.token_urlsafe(64)
@@ -182,7 +170,7 @@ def _token():
         raise RuntimeError("Spotify is not connected yet. Run: python local_commands.py auth")
     if time.time() >= tok["expires_at"]:
         new = _post_form("https://accounts.spotify.com/api/token", {
-            "grant_type": "refresh_token", "refresh_token": tok["refresh_token"], "client_id": _cfg("SPOTIFY_CLIENT_ID")})
+            "grant_type": "refresh_token", "refresh_token": tok["refresh_token"], "client_id": setting("SPOTIFY_CLIENT_ID")})
         _save_token(new, tok)
         return new["access_token"]
     return tok["access_token"]
@@ -256,36 +244,26 @@ def spotify_play(query):
     dev = _ensure_device()
     if not dev:
         return "I could not reach Spotify. Please open it once."
-    _spotify("PUT", "/me/player/play", {"device_id": dev},
-             {"context_uri": t["album"]["uri"], "offset": {"uri": t["uri"]}})
-    st = {}
-    ok = False
-    for _ in range(8):
-        time.sleep(1)
-        st = _spotify("GET", "/me/player") or {}
-        item = st.get("item") or {}
-        if st.get("is_playing") and (item.get("uri") == t["uri"] or item.get("name") == t["name"]):
-            ok = True
-            break
-    if not ok:                       # Spotify just started: it often ignores the first play request
-        print("not playing yet, retrying:", st.get("is_playing"), (st.get("item") or {}).get("name"), flush=True)
-        try:
-            _spotify("PUT", "/me/player/play", {"device_id": dev},
-                     {"context_uri": t["album"]["uri"], "offset": {"uri": t["uri"]}})
-        except RuntimeError as e:
-            print("retry failed:", e, flush=True)
+
+    def plays():
         for _ in range(8):
             time.sleep(1)
             st = _spotify("GET", "/me/player") or {}
             item = st.get("item") or {}
             if st.get("is_playing") and (item.get("uri") == t["uri"] or item.get("name") == t["name"]):
-                ok = True
-                break
-    if not ok:
-        print("not playing yet:", st.get("is_playing"), (st.get("item") or {}).get("name"), flush=True)
-        return "I sent it to Spotify but it did not start."
-    short = re.sub(r"\s*[\(\[].*", "", t["name"])
-    return "Playing " + short + "."
+                return True
+        print("not playing yet:", st.get("is_playing"), item.get("name"), flush=True)
+        return False
+    for again in (False, True):      # Spotify just started: it often ignores the first play request
+        try:
+            _spotify("PUT", "/me/player/play", {"device_id": dev}, {"context_uri": t["album"]["uri"], "offset": {"uri": t["uri"]}})
+        except RuntimeError as e:
+            if not again:
+                raise
+            print("retry failed:", e, flush=True)
+        if plays():
+            return "Playing " + re.sub(r"\s*[\(\[].*", "", t["name"]) + "."
+    return "I sent it to Spotify but it did not start."
 
 
 def _control(action, value=None):
@@ -365,7 +343,7 @@ def music_on(reply=""):
 
 def youtube_play(query):
     _greet(None, "", VIDEO_LINES)
-    key = _cfg("YOUTUBE_API_KEY")
+    key = setting("YOUTUBE_API_KEY")
     if not key:
         return "My YouTube key is missing."
     url = "https://www.googleapis.com/youtube/v3/search?" + urllib.parse.urlencode(
@@ -491,11 +469,12 @@ def handle(text):
     s = re.sub(r"^((?i:open|play|watch))(?=[A-Z])", r"\1 ", s)    # also "OpenMertcan" with a capital O
     w = s.lower()
     if " " not in w and len(w) >= 4 and w != "olur":           # "olur" (yes) was heard as "louder"
-        best = difflib.get_close_matches(w, ["pause", "resume", "next", "previous", "louder", "quieter"], n=1, cutoff=0.6)
+        # a word that was heard a little wrong; at 0.6 "usage" paused the music instead of going to the server, "result" started it
+        best = difflib.get_close_matches(w, ["pause", "resume", "next", "previous", "louder", "quieter"], n=1, cutoff=0.78)
         if best:
             s = best[0]
     err = None
-    for attempt in range(3):
+    for _ in range(3):
         try:
             return _handle(s, s.lower())
         except urllib.error.HTTPError as e:

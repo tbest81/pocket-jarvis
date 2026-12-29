@@ -16,6 +16,8 @@ from .. import config, llm, storage
 from ..log import log
 
 STATE = "telegram_watch.json"           # {chat id: last message id handled}
+POSTS = "telegram_posts.json"           # {"chat id/message id": [when, who, words]} of the posts something was told about
+LOOK_BACK, KEEP_POSTS = 120, 100        # seconds between two looks whether one of these was changed or deleted; how many are kept
 KEY_FILE = config.secret_path("telegram.json")
 POLL = 5
 SETTLE = 3                              # an album arrives as several messages: wait until it is complete
@@ -27,8 +29,10 @@ PAGE, MOST = 200, 3000                  # messages read in one round; after an o
 MAX_IMAGE = 8 * 1024 * 1024
 WORTH = re.compile(r"[$#][A-Za-z]|\b(?:short|long)\w*|\bkapat|\bkapan|\bkapad|\bkurtul|\bk[aâ]r\w*|\bekle(?:di|me)|"
                    r"\bstop|\bpoz|\b[iİıI][sş]lem|\btp\s?\d?\b|\bhedef|\bçıkt[ıi]|\blikit|\bpatla|\bzarar|\brealize|\bsatt[ıi]", re.I)
+SPOKEN = ("voice", "audio", "video_note", "video")
 _info = {"state": "kurulu değil", "seen": 0.0, "told": False}
 _tries = {}
+_lost = set()                           # chosen chats he is no longer in, and has been told so
 
 
 def _login():
@@ -92,8 +96,14 @@ def _words(post):
 
 
 def _sender(m, chat):
-    return " ".join(str(x) for x in (m.post_author, getattr(m.sender, "username", ""),
-                                     getattr(m.sender, "first_name", ""), chat["title"], chat.get("trader")) if x)
+    """The names of who wrote it, by which the trader is recognised. A post that is only passed on is not of the one who passes it on:
+    in a trader's own channel every post counts as his trade, and is opened."""
+    f = getattr(m, "forward", None)
+    first = f and (getattr(f, "from_name", None), getattr(f, "post_author", None), getattr(f.sender, "username", None),
+                   getattr(f.sender, "first_name", None), getattr(f.chat, "title", None))
+    names = first if first and any(first) else (m.post_author, getattr(m.sender, "username", ""), getattr(m.sender, "first_name", ""),
+                                                chat["title"], chat.get("trader"))
+    return " ".join(str(x) for x in names if x)
 
 
 def _is_image(m):
@@ -118,35 +128,47 @@ def _by_admin(m, admins):
     return admins is None or m.sender_id in admins or m.sender_id == m.chat_id
 
 
+async def _answered(m):
+    """The earlier post this one answers, or None. In a group with topics every message "answers" the first one of its topic."""
+    h = m.reply_to
+    if not m.is_reply or getattr(h, "forum_topic", False) and not getattr(h, "reply_to_top_id", None):
+        return None
+    return await m.get_reply_message()
+
+
+async def _pictures(client, messages):
+    got = [(m, await client.download_media(m, file=bytes)) for m in messages[:10] if _is_image(m)]
+    return [llm.types.Part.from_bytes(data=data, mime_type="image/jpeg" if m.photo else m.file.mime_type) for m, data in got if data]
+
+
 async def _handle(client, chat, post, notify):
     """Read one post. True when it is finished with, False to try it again later."""
     first = post[0]
     key = (chat["id"], first.id)
     if key in _tries and time.time() < _tries[key]["next"]:
         return False
-    text = _words(post)
-    images = [m for m in post if _is_image(m)]
+    text, parent = _words(post), await _answered(first)       # "kapattım" under his own card names no coin
+    older = _words([parent]) if parent else ""
     from . import copytrade
-    if not images and not WORTH.search(text) and not copytrade.concerns(text):
+    if not any(map(_is_image, post)) and not WORTH.search(text) and not copytrade.concerns("%s %s" % (text, older)):
+        said = not text.strip() and any(getattr(m, k, None) for m in post for k in SPOKEN) and copytrade.unheard(_sender(first, chat))
+        if said:
+            notify(said)
         return True
     age = time.time() - first.date.timestamp()
     late = {"late": int(age)} if age > FRESH else {}
-    parts = []
-    for m in images[:10]:
-        data = await client.download_media(m, file=bytes)
-        if data:
-            mime = "image/jpeg" if m.photo else m.file.mime_type
-            parts.append(llm.types.Part.from_bytes(data=data, mime_type=mime))
-    if first.is_reply:                                        # "kapattım" under his own card names no coin
-        parent = await first.get_reply_message()
-        if getattr(parent, "message", None):
-            text += "\n(This is a reply to an earlier post: %s)" % parent.message[:500]
+    parts, shown = await _pictures(client, [m for m in post if _is_image(m)]), []
+    if parent:
+        shown = await _pictures(client, [parent]) if not parts else []
+        text += copytrade.REPLY % (older[:500] or "(only the picture shown here)")
     sender = _sender(first, chat)
     try:
         n = await asyncio.to_thread(copytrade.auto, parts, text, sender, notify, src=str(chat["id"]),
-                                    uid="%s/%s" % key, **late)
+                                    uid="%s/%s" % key, shown=shown, **late)
         log("telegram", "post %d read, %d trades" % (first.id, n))
         _tries.pop(key, None)
+        if n:
+            _keep_words(chat, post, sender)
         return True
     except Exception as e:
         now = time.time()
@@ -157,13 +179,41 @@ async def _handle(client, chat, post, notify):
         outage = isinstance(e, (llm.LLMUnavailable, OSError, RuntimeError))      # not a post the readers cannot make sense of
         if not isinstance(e, llm.LLMBadRequest) and (t["n"] < TRIES or outage and now - t["since"] < KEEP_ON):
             if t["n"] == TRIES:
-                notify("⏳ Telegram'daki yeni bir gönderiyi henüz okuyamadım (yapay zeka ya da BingX cevap vermiyor). 20 dakika boyunca "
-                       "tekrar deniyorum; acele olabilir, istersen kendin bak: %s" % chat["title"])
+                notify(copytrade.unread("⏳ *%s: yeni bir gönderiyi henüz okuyamadım* (yapay zeka ya da BingX cevap vermiyor). 20 dakika "
+                                        "boyunca tekrar deniyorum; acele olabilir, istersen kendin bak." % chat["title"], text, sender))
             return False
         _tries.pop(key)
-        notify("⚠️ Telegram'daki bir gönderiyi okuyamadım (%s). İşlemse ekran görüntüsünü 'trade' yazıp bana at."
-               % chat["title"])
+        notify(copytrade.unread("⚠️ *%s: bir gönderiyi okuyamadım*, hiçbir şey yapmadım. İşlemse ekran görüntüsünü 'trade' yazıp bana at."
+                                % chat["title"], text, sender))
         return True
+
+
+def _keep_words(chat, post, sender):
+    with storage.lock(POSTS):
+        kept = storage.load(POSTS, {})
+        kept.update({"%s/%s" % (chat["id"], m.id): [m.date.timestamp(), sender, m.message or ""] for m in post})
+        storage.save(POSTS, dict(sorted(kept.items(), key=lambda kv: kv[1][0])[-KEEP_POSTS:]))
+
+
+async def _changed(client, chat, entity, notify):
+    """Has one of the posts he acted on been changed or deleted since? Only new messages are read otherwise."""
+    from . import copytrade
+    kept = storage.load(POSTS, {})
+    keys = [k for k in kept if k.split("/")[0] == str(chat["id"])]
+    now = await client.get_messages(entity, ids=[int(k.split("/")[1]) for k in keys]) if keys else []
+    if sum(m is None for m in now) > max(1, len(now) // 2):
+        return                                                # so many at once are not deleted, Telegram did not answer them
+    for key, m in zip(keys, now):
+        when, sender, before = kept[key]
+        after = None if m is None else m.message or ""
+        if after == before:
+            continue
+        with storage.lock(POSTS):
+            rest = {k: v for k, v in storage.load(POSTS, {}).items() if k != key}
+            storage.save(POSTS, rest if after is None else dict(rest, **{key: [when, sender, after]}))
+        said = copytrade.changed(before, after, sender)
+        if said:
+            notify(said)
 
 
 async def _check(client, chat, entity, admins, notify):
@@ -215,7 +265,12 @@ async def _session(login, notify):
             d = found.get(chat["id"])
             if d is None:
                 log("telegram", "no longer a member of", chat["title"])
+                if chat["id"] not in _lost:
+                    _lost.add(chat["id"])
+                    notify("⚠️ Telegram'da *%s* artık görünmüyor (gruptan çıkarılmış ya da kanal silinmiş olabilir). Oradaki işlemleri ve "
+                           "kapanışları göremiyorum." % chat["title"])
                 continue
+            _lost.discard(chat["id"])
             watched.append((chat, d.entity, not d.is_group))
         if not watched:
             _info["state"] = "seçilen gruplar bulunamadı"
@@ -225,7 +280,7 @@ async def _session(login, notify):
         async def announced(event):
             news.set()
         client.add_event_handler(announced, events.NewMessage(chats=[c["id"] for c, _, _ in watched]))
-        admins, admins_t = {}, 0.0
+        admins, admins_t, looked = {}, 0.0, time.time()
         while True:
             if time.time() - admins_t > 3600:
                 for chat, entity, channel in watched:
@@ -238,6 +293,13 @@ async def _session(login, notify):
             blind = [c["title"] for c, _, _ in watched if admins[c["id"]] == set() and not c.get("topics")]
             _info.update(state="%d kaynak okunuyor%s" % (len(watched), _owners(watched)) + (
                 " (yönetici listesi alınamadı: %s)" % ", ".join(blind) if blind else ""), seen=time.time())
+            if time.time() - looked > LOOK_BACK:
+                looked = time.time()
+                for chat, entity, _ in watched:
+                    try:
+                        await asyncio.wait_for(_changed(client, chat, entity, notify), 60)
+                    except Exception as e:                    # the new posts matter more
+                        log("telegram", "older posts not looked at:", repr(e)[:150])
             try:
                 await asyncio.wait_for(news.wait(), 1 if any(arriving) else POLL)
             except asyncio.TimeoutError:

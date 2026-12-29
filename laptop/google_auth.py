@@ -10,25 +10,13 @@ import urllib.request
 import urllib.error
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
-DATA = os.path.join(os.path.expanduser("~"), "jarvis-data")
-ENV_FILE = os.path.join(DATA, "laptop.env")
+from common import DATA, setting
+
 OUT = os.path.join(DATA, "google_token.json")
 PORT = 8899
 REDIRECT = "http://127.0.0.1:%d/callback" % PORT
 SCOPES = ("https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send "
           "https://www.googleapis.com/auth/calendar.readonly")
-
-
-def cfg(name):
-    try:
-        with open(ENV_FILE, encoding="utf-8-sig") as f:
-            for line in f:
-                line = line.strip()
-                if line.startswith(name + "="):
-                    return line.split("=", 1)[1].strip()
-    except FileNotFoundError:
-        pass
-    return ""
 
 
 class CB(BaseHTTPRequestHandler):
@@ -53,8 +41,8 @@ def api_get(url, token):
 
 
 def main():
-    cid = cfg("GOOGLE_CLIENT_ID")
-    secret = cfg("GOOGLE_CLIENT_SECRET")
+    cid = setting("GOOGLE_CLIENT_ID")
+    secret = setting("GOOGLE_CLIENT_SECRET")
     if not cid or not secret:
         print("GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET is missing in laptop.env")
         sys.exit(1)

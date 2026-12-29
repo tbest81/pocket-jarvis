@@ -7,6 +7,7 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
 NEW = os.path.join(HERE, "..", "local_commands.py")
 # what every phrase does: frozen from the version checked against the pre-cleanup app on 17 Dec (its old file
 # is gone now). A change here must be on purpose.
@@ -67,6 +68,10 @@ EXPECTED = {
     "open the DOGE trade": [],
     "please open my doge position": [],
     "olur": [],
+    # the server's own words: "usage" paused the music until 29 Dec
+    "usage": [], "usage?": [], "credits": [], "health": [], "memory?": [], "quota": [], "draft?": [], "cancel": [], "evet": [],
+    "result": [], "exit": [], "text": [], "trade durum": [], "trade gir INJ long": [], "trade kapat": [], "takibi durdur": [], "mola": [],
+    "pausee": [('control', 'pause', None)], "resum": [('control', 'resume', None)], "loudr": [('control', 'louder', None)],
     'remind me to study': [],
     'hello jarvis': [],
     'wake up jarvis': [('open', 'tradingview'), ('open', 'bingx')],

@@ -1,3 +1,5 @@
+"""The window on the laptop: a full-screen display around the orb, or only the orb in a corner. jarvis_app.py starts it and
+gives it a controller (state, on_text, on_click_talk, on_toggle_listening, on_quit); the numbers come from GET /status."""
 import sys
 import os
 import json
@@ -17,13 +19,7 @@ HUD_FILE = os.path.join(DATA, "hud_state.json")
 BASE = 200.0           # mini-mode window size (small corner orb)
 BARS = 48
 
-# Vivid, saturated true red -- not muddy/brownish, not pastel. A solid black
-# backdrop (below) is what makes it read as "alive" rather than washed out.
-# Each state gets a visibly different hue within the same red family, so a
-# glance at the orb tells you the state, not just a uniform color swap.
-# No state is allowed to drift toward amber/yellow -- every palette stays in
-# the red/pink/wine family so the HUD always reads as "red", just a
-# different shade per state.
+# One red family, a different shade for each state, so that a glance at the orb tells the state. Never amber or yellow.
 PALETTES = {
     "idle": ((235, 18, 32), (78, 6, 10), (255, 70, 56)),           # vivid true red
     "listening": ((255, 20, 92), (112, 8, 36), (255, 64, 114)),    # pink-red alert
@@ -45,19 +41,11 @@ def col(rgb, a):
     return QColor(int(rgb[0]), int(rgb[1]), int(rgb[2]), int(max(0, min(255, a))))
 
 
-# ---------------------------------------------------------------------------
-# Live data from the server's /status endpoint (same SSH tunnel/port as the
-# existing /ask endpoint -- see jarvis_app.py's API constant). One HTTP call
-# per refresh tick feeds all three live cards; tasks/reminders aren't wired
-# on the server side yet, so that one stays a placeholder.
-# ---------------------------------------------------------------------------
-
 STATUS_URL = "http://127.0.0.1:8765/status"
 
 
 def fetch_status():
-    """{'bingx': {...}|None, 'exams': [...]|None, 'market': [...]|None} or None
-    if the server/tunnel isn't reachable."""
+    """Everything the cards show, or None when the server or the tunnel is not reachable."""
     try:
         import urllib.request
         with urllib.request.urlopen(STATUS_URL, timeout=4) as r:
@@ -67,10 +55,7 @@ def fetch_status():
 
 
 def get_tasks(d):
-    """Return a list of up to 4 {'text':str, 'done':bool}, or None.
-    Fed by the same /status payload as BingX/exams/market -- server splits
-    school_dates.json entries into real exams vs. everything else (errands,
-    appointments) and sends the "everything else" bucket as 'tasks'."""
+    """[{"text", "done", "ts"}] or None: the saved dates that are no exams (errands, appointments), and his tasks."""
     if not d:
         return None
     items = d.get("tasks")
@@ -98,13 +83,9 @@ def countdown(ts):
     return ("%dd %02dh %02dm" % (d, h, m)) if d else ("%dh %02dm" % (h, m))
 
 
-def empty_text(card, msg):
-    return "Server unreachable" if getattr(card, "offline", False) else msg
-
-
 class Card(QWidget):
-    """A rounded, near-opaque bottom-row panel: a title and a body painted by
-    a subclass-supplied draw function, so BingX/exam/log share one footprint."""
+    """A rounded panel with a title; what is in it the subclasses paint."""
+    offline = False
 
     def __init__(self, title, w, h):
         super().__init__()
@@ -134,6 +115,11 @@ class Card(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QBrush(col((200, 40, 40), 110)))
         p.drawRoundedRect(QRectF(self.width() - 10, top + pos * (view_h - bar_h), 3, bar_h), 1.5, 1.5)
+
+    def draw_empty(self, p, r, msg):
+        p.setPen(QPen(DIM, 0))
+        p.setFont(QFont("Segoe UI", 12))
+        p.drawText(QRectF(22, 42, r.width() - 40, 24), Qt.AlignLeft | Qt.AlignVCenter, "Server unreachable" if self.offline else msg)
 
     def draw_header(self, p, r):
         path = QPainterPath()
@@ -170,11 +156,7 @@ class BingXCard(Card):
         self.draw_header(p, r)
         d = self.data
         if not d:
-            p.setPen(QPen(DIM, 0))
-            p.setFont(QFont("Segoe UI", 12))
-            p.drawText(QRectF(22, 42, r.width() - 40, 24), Qt.AlignLeft | Qt.AlignVCenter,
-                       empty_text(self, "No BingX data"))
-            return
+            return self.draw_empty(p, r, "No BingX data")
         # big equity figure -- fills the tall card instead of leaving it mostly empty
         p.setPen(QPen(TEXT, 0))
         p.setFont(QFont("Segoe UI Semibold", 30))
@@ -216,14 +198,20 @@ class BingXCard(Card):
                    "Available " + str(d.get("balance", "-")) + " USDT")
 
 
-class ExamCard(Card):
+class ListCard(Card):
+    """A card with rows from the server."""
+    TITLE, items = "", None
+
     def __init__(self, w, h):
-        super().__init__("Upcoming exams", w, h)
-        self.items = None
+        super().__init__(self.TITLE, w, h)
 
     def set_items(self, items):
         self.items = items
         self.update()
+
+
+class ExamCard(ListCard):
+    TITLE = "Upcoming exams"
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -231,11 +219,7 @@ class ExamCard(Card):
         r = QRectF(0, 0, self.width(), self.height())
         self.draw_header(p, r)
         if not self.items:
-            p.setPen(QPen(DIM, 0))
-            p.setFont(QFont("Segoe UI", 12))
-            p.drawText(QRectF(22, 42, r.width() - 40, 24), Qt.AlignLeft | Qt.AlignVCenter,
-                       empty_text(self, "No upcoming exams"))
-            return
+            return self.draw_empty(p, r, "No upcoming exams")
         row_h = (r.height() - 42) / 4.0
         rows = self.visible_rows(len(self.items), 4)
         self.draw_scrollbar(p, 40, row_h * 4, len(self.items), 4)
@@ -285,10 +269,7 @@ class LogCard(Card):
         r = QRectF(0, 0, self.width(), self.height())
         self.draw_header(p, r)
         if not self.items:
-            p.setPen(QPen(DIM, 0))
-            p.setFont(QFont("Segoe UI", 12))
-            p.drawText(QRectF(22, 42, r.width() - 40, 24), Qt.AlignLeft | Qt.AlignVCenter, "Nothing yet")
-            return
+            return self.draw_empty(p, r, "Nothing yet")
         p.setFont(QFont("Segoe UI", 10.5))
         fm = p.fontMetrics()
         width = int(r.width() - 44)
@@ -317,17 +298,8 @@ class LogCard(Card):
             p.drawRoundedRect(QRectF(r.width() - 10, self.TOP + pos * (view_h - bar_h), 3, bar_h), 1.5, 1.5)
 
 
-class TaskCard(Card):
-    """Reminders & tasks -- a small todo list fed by the server's existing
-    list_tasks/list_reminders tools."""
-
-    def __init__(self, w, h):
-        super().__init__("Tasks", w, h)
-        self.items = None
-
-    def set_items(self, items):
-        self.items = items
-        self.update()
+class TaskCard(ListCard):
+    TITLE = "Tasks"
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -335,11 +307,7 @@ class TaskCard(Card):
         r = QRectF(0, 0, self.width(), self.height())
         self.draw_header(p, r)
         if not self.items:
-            p.setPen(QPen(DIM, 0))
-            p.setFont(QFont("Segoe UI", 12))
-            p.drawText(QRectF(22, 42, r.width() - 40, 24), Qt.AlignLeft | Qt.AlignVCenter,
-                       empty_text(self, "No open tasks"))
-            return
+            return self.draw_empty(p, r, "No open tasks")
         row_h = (r.height() - 42) / 4.0
         rows = self.visible_rows(len(self.items), 4)
         self.draw_scrollbar(p, 40, row_h * 4, len(self.items), 4)
@@ -365,17 +333,8 @@ class TaskCard(Card):
             y += row_h
 
 
-class MarketCard(Card):
-    """Crypto/market snapshot -- fed by the server's existing get_crypto_price
-    / news_markets tools."""
-
-    def __init__(self, w, h):
-        super().__init__("Market", w, h)
-        self.items = None
-
-    def set_items(self, items):
-        self.items = items
-        self.update()
+class MarketCard(ListCard):
+    TITLE = "Market"
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -383,11 +342,7 @@ class MarketCard(Card):
         r = QRectF(0, 0, self.width(), self.height())
         self.draw_header(p, r)
         if not self.items:
-            p.setPen(QPen(DIM, 0))
-            p.setFont(QFont("Segoe UI", 12))
-            p.drawText(QRectF(22, 42, r.width() - 40, 24), Qt.AlignLeft | Qt.AlignVCenter,
-                       empty_text(self, "No market data"))
-            return
+            return self.draw_empty(p, r, "No market data")
         row_h = 34.0
         shown = max(1, int((r.height() - 48) // row_h))
         rows = self.visible_rows(len(self.items), shown)
@@ -471,10 +426,7 @@ class TextBar(QLineEdit):
 
 
 class HUD(QWidget):
-    """Full-screen crimson HUD (default) with a minimize mode that shrinks to
-    a small always-on-top orb. Same public surface the Controller/Bubble code
-    already expects from jarvis_orb.Orb (geometry(), show(), the right-click
-    menu actions), so it drops into jarvis_app.py in place of Orb()."""
+    """Full-screen by default; minimized it is a small orb that stays on top of the other windows."""
 
     MARGIN = 40
     GAP = 20
@@ -493,10 +445,10 @@ class HUD(QWidget):
 
         self.card_bingx = BingXCard(10, self.ROW_H)
         self.card_exam = ExamCard(10, self.ROW_H)
-        self.log = LogCard(10, self.ROW_H)
+        self.log = LogCard(10, self.ROW_H)              # what was said, here and on WhatsApp
         self.notices = LogCard(10, 10, n=50, title="Notifications")   # WhatsApp alerts, under the JARVIS title
-        self.card_tasks = TaskCard(10, self.ROW_H)      # top row, above BingX
-        self.card_market = MarketCard(10, self.ROW_H)   # top row, above Log
+        self.card_tasks = TaskCard(10, self.ROW_H)
+        self.card_market = MarketCard(10, self.ROW_H)
         self.bar = TextBar(self)
 
         self.t0 = time.time()
@@ -514,7 +466,7 @@ class HUD(QWidget):
 
         self.data_timer = QTimer(self)
         self.data_timer.timeout.connect(self.refresh_data)
-        self.data_timer.start(300)   # applies the latest data fetched by the 2 s poller thread
+        self.data_timer.start(300)   # shows what _poll_loop has fetched last
 
         self.click_timer = QTimer(self)
         self.click_timer.setSingleShot(True)
@@ -546,8 +498,7 @@ class HUD(QWidget):
         except Exception:
             pass
 
-    # -- layout: orb stays on top, 3 equal-size cards in a bottom row, plus a
-    # second row of 2 cards above the left and right bottom cards ------------
+    # -- layout: Tasks | Exams | Recent in the bottom row, BingX and Market as tall panels left and right of the orb
     def apply_mode(self):
         screen = QGuiApplication.primaryScreen()
         sg = screen.availableGeometry()
@@ -569,14 +520,9 @@ class HUD(QWidget):
             self.resize(sg.width(), sg.height())
             self.move(sg.left(), sg.top())
             col_w = (self.width() - 2 * self.MARGIN - 2 * self.GAP) / 3.0
-            y_bottom = self.height() - self.ROW_H - self.MARGIN   # bottom row's own y
-            y_top = y_bottom - self.GAP - self.ROW_H             # old top-row y (bottom edge = y_top+ROW_H)
-            tall_h = 2 * self.ROW_H                               # tall card is ~2x a normal row
-            tall_y = y_top + self.ROW_H - tall_h                  # SAME bottom edge as before, extends upward only
-
-            # bottom row: Tasks | Exam | Log, all normal height -- untouched,
-            # stays fully separate from the tall side cards (the GAP between
-            # y_top+ROW_H and y_bottom is preserved, so nothing overlaps).
+            y_bottom = self.height() - self.ROW_H - self.MARGIN
+            tall_h = 2 * self.ROW_H
+            tall_y = y_bottom - self.GAP - tall_h
             for w in (self.card_tasks, self.card_exam, self.log):
                 w.setParent(self)
                 w.setFixedSize(int(col_w), self.ROW_H)
@@ -585,10 +531,6 @@ class HUD(QWidget):
             self.card_exam.move(int(self.MARGIN + col_w + self.GAP), y_bottom)
             self.log.move(int(self.MARGIN + 2 * (col_w + self.GAP)), y_bottom)
 
-            # BingX (left) and Market (right): tall side panels flanking the
-            # orb, anchored to the same bottom edge the old top-row cards had
-            # and reaching further UP from there -- never down into the
-            # bottom row's space.
             for w in (self.card_bingx, self.card_market):
                 w.setParent(self)
                 w.setFixedSize(int(col_w), int(tall_h))
@@ -627,7 +569,7 @@ class HUD(QWidget):
 
     # -- live data ---------------------------------------------------------
     def _poll_loop(self):
-        """Background thread: fetch /status every 2 s so the GUI never waits on the network."""
+        """A thread of its own asks the server every second, so that the window never waits for the network."""
         while True:
             self._latest = (fetch_status(), time.time())
             time.sleep(1.0)
@@ -766,7 +708,6 @@ class HUD(QWidget):
         if self.mode == "full":
             p.drawPixmap(0, 0, self._background())
             p.drawPixmap(0, 0, self._waves())
-        if self.mode == "full":
             f = QFont("Segoe UI Variable Display Semibold", 16)
             if f.family() != "Segoe UI Variable Display Semibold":
                 f = QFont("Segoe UI Semibold", 16)  # fallback if that family isn't installed
@@ -807,10 +748,6 @@ class HUD(QWidget):
             speed, breathe, body = 0.5, 0.02 * math.sin(t * 1.4), 0.3
         c0, c1, c2 = self.cur
         r = R * (1.0 + breathe)
-        # (the soft outer halo that used to sit here -- a wide radial glow
-        # beyond the sphere's own edge -- is removed per feedback: it read
-        # as a "cloud" floating around the orb. Just the sphere itself now.)
-
         path = QPainterPath()
         path.addEllipse(c, r, r)
         p.save()
@@ -822,13 +759,8 @@ class HUD(QWidget):
         p.setBrush(QBrush(b))
         p.setPen(Qt.NoPen)  # the state label's pen was still active here -> thin outline ring around the orb
         p.drawEllipse(c, r, r)
-        # Orbiting color blobs, bigger again -- but drawn with ADDITIVE
-        # blending (Plus) instead of normal alpha-over-alpha compositing.
-        # A plain translucent circle always has a geometric edge where
-        # "inside, blended with what's behind" meets "outside, not drawn at
-        # all", and overlapping such edges is what read as rings. Additive
-        # blending has no such edge: two soft glows just add light where
-        # they overlap, like real light sources, so nothing outlines them.
+        # Orbiting blobs of colour, added like light (Plus): blended in the normal way their edges showed as rings where they
+        # overlap. They are the only motion; he wanted no ring, outline, halo or spoke in any state.
         p.setCompositionMode(QPainter.CompositionMode_Plus)
         for i, cc in enumerate((c0, c1, c2)):
             a = t * speed * (0.7 + 0.35 * i) + i * 2.1
@@ -843,14 +775,6 @@ class HUD(QWidget):
             p.drawEllipse(pos, rb, rb)
         p.setCompositionMode(QPainter.CompositionMode_SourceOver)
         p.restore()
-
-        # No ring, outline, comet or spoke of any kind around or inside the
-        # orb, in ANY state. The only motion is the soft blended color body
-        # + the orbiting color blobs drawn above (p.restore()) -- that's it.
-
-        # (the mic-level "spoke" lines that used to radiate inside the
-        # sphere here are removed per feedback -- the orbiting color blobs
-        # drawn above are the only motion inside the orb now.)
 
     # -- interaction ----------------------------------------------------------
     def dragEnterEvent(self, e):

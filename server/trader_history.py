@@ -134,7 +134,7 @@ def read(limit=READ_MAX, pause=READ_PAUSE, model=None):
                 parts.append(llm.types.Part.from_bytes(data=f.read(), mime_type=mime))
         text = p["text"]
         if texts.get(p["parent"]):
-            text += "\n(This is a reply to an earlier post: %s)" % texts[p["parent"]][:500]
+            text += ct.REPLY % texts[p["parent"]][:500]
         try:
             items = ct._read(parts, text, models=model, known=_open_now(reads, p["t"]))
             misses = 0
@@ -151,7 +151,7 @@ def read(limit=READ_MAX, pause=READ_PAUSE, model=None):
             items = []
             print("Okunamadı:", p["id"], str(e)[:80], flush=True)
         for it in items:
-            it["trader"] = ct._who(it["trader"], text, p["sender"])
+            it["trader"] = ct._who(it["trader"], p["text"], p["sender"])
         reads.append({"id": p["id"], "t": p["t"], "items": items})
         _add(READS, reads[-1])
         n += 1

@@ -28,3 +28,17 @@ def fresh_bingx():
     for kept in (bingx._last, bingx._levels, bingx._refused, bingx._asked):
         kept.clear()
     yield
+
+
+@pytest.fixture(autouse=True)
+def fresh_autotrade():
+    """Nor what autotrade.py remembers of BingX's answers, nor the trades of the test before."""
+    from jarvis import config
+    from jarvis.skills import autotrade, copytrade, telegram_watch
+    for name in (autotrade.STATE, copytrade.STATE, copytrade.DIARY, telegram_watch.POSTS):
+        if os.path.exists(config.data_path(name)):
+            os.remove(config.data_path(name))
+    for kept in (autotrade._missing, autotrade._bare, autotrade._stops, autotrade._fitted, autotrade._tried):
+        kept.clear()
+    autotrade._dual[:] = [None, 0.0]
+    yield

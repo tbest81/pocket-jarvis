@@ -65,12 +65,16 @@ def tunnel_watchdog():
         time.sleep(4)
 
 
-def server_call(path, payload, timeout=60):
+def _connected():
     ensure_tunnel()
     for _ in range(16):
         if port_open():
             break
         time.sleep(0.5)
+
+
+def server_call(path, payload, timeout=60):
+    _connected()
     r = requests.post(BOT_URL + path, json=payload, timeout=timeout)
     d = r.json()
     if d.get("error"):
@@ -151,11 +155,7 @@ def think(text, spoken=False):
     m = re.match(r"^remember( that)?[ ,:]*(.+)$", text, re.I)
     if m:
         text = "remember: " + m.group(2)
-    ensure_tunnel()
-    for _ in range(16):
-        if port_open():
-            break
-        time.sleep(0.5)
+    _connected()
     try:
         r = requests.post(API, json={"text": text, "via": "pc-voice" if spoken else "pc"}, timeout=120)
         reply = r.json()["reply"]

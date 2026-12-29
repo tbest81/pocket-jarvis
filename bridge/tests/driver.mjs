@@ -4,6 +4,7 @@
 //   node driver.mjs          full run against WA_BOT
 //   node driver.mjs offline  WA_BOT points at a closed port: the bridge must say so politely
 import http from 'node:http'
+import fs from 'node:fs'
 
 process.env.WA_TEST = '1'
 const { __test: B } = await import(process.env.BRIDGE_FILE)
@@ -29,10 +30,12 @@ let n = 0
 function msg(jid, message, extra = {}) {
   return { key: { remoteJid: jid, fromMe: false, id: 'm' + (++n), ...extra.key }, message, _data: extra.data }
 }
-async function deliver(...msgs) {
+async function deliver(...msgs) { return deliverAs('notify', ...msgs) }
+async function deliverAs(type, ...msgs) {
   const before = sent.length
-  B.onUpsert({ type: 'notify', messages: msgs })
+  B.onUpsert({ type, messages: msgs })
   await B.idle()
+  await B.tellLate()
   return sent.slice(before)
 }
 const texts = (out) => out.filter((o) => o.text !== undefined).map((o) => o.text)
@@ -69,6 +72,35 @@ check('text: answers keep the order of the questions',
 
 out = await deliver(msg(OWNER, { conversation: '   ' }))
 check('text: empty message is ignored', out.length === 0, show(out))
+
+// ---------------------------------------------------------------- written while the bridge was cut off ('append')
+const ago = (seconds, text, id) => ({ ...msg(OWNER, { conversation: text }, id && { key: { id } }), messageTimestamp: Date.now() / 1000 - seconds })
+out = await deliverAs('append', ago(40, 'sent during the reconnect'))
+check('late: a message from just now is answered', out.length === 1 && /sent during the reconnect/.test(out[0].text), show(out))
+out = await deliverAs('append', ago(3000, 'trade kapat ARC'), ago(10000, 'good night'))
+check('late: older ones are not carried out, he is told once with his words', out.length === 1 && /hiçbirini yapmadım/.test(out[0].text) &&
+  /• 50 dk önce: trade kapat ARC\n• 3 saat önce: good night/.test(out[0].text), show(out))
+out = await deliverAs('append', ago(5 * 86400, 'last week'), msg(OWNER, { conversation: 'without a time' }))
+check('late: old history is left alone', out.length === 0, show(out))
+out = await deliverAs('append', { ...ago(20, 'my own'), key: { remoteJid: OWNER, fromMe: true, id: 'own' } },
+  { ...ago(20, 'stranger'), key: { remoteJid: '15555550199@s.whatsapp.net', fromMe: false, id: 'str' } })
+check('late: his own answers and strangers stay ignored', out.length === 0, show(out))
+out = await deliver(msg(OWNER, { conversation: 'only once please' }, { key: { id: 'twice' } }))
+out = out.concat(await deliverAs('append', ago(5, 'only once please', 'twice')))
+check('the same message handed over twice is answered once', out.length === 1, show(out))
+check('and also after a restart: what was seen is on disk', JSON.parse(fs.readFileSync(process.env.WA_DIR + '/seen.json')).includes('twice'), 'no')
+out = await deliver({ ...msg(OWNER, undefined, { key: { id: 'locked' } }), message: undefined })
+out = out.concat(await deliver(msg(OWNER, { conversation: 'readable now' }, { key: { id: 'locked' } })))
+check('a message that could not be decrypted at first is read when it comes again', out.length === 1 && /readable now/.test(out[0].text), show(out))
+
+// ---------------------------------------------------------------- a trade command does not wait for a slow answer
+out = await deliver(msg(OWNER, { conversation: 'a slow question' }), msg(OWNER, { conversation: 'trade yardım' }), msg(OWNER, { conversation: 'after it' }))
+check('trade commands overtake a slow answer, the rest keeps its order', out.length === 3 && /Kopya trade/.test(out[0].text) &&
+  /slow question/.test(out[1].text) && /after it/.test(out[2].text), show(out))
+out = await deliver(msg(OWNER, { conversation: 'slow: tell me about trades' }), msg(OWNER, { conversation: 'İşlem yardım' }))
+check('"İşlem" counts as a trade command too', /Kopya trade/.test(out[0]?.text || ''), show(out))
+out = await deliver(msg(OWNER, { conversation: 'slow one' }), msg(OWNER, { conversation: 'tradeoffs of this?' }))
+check('a word that only begins like it does not', /slow one/.test(out[0]?.text || ''), show(out))
 
 // ---------------------------------------------------------------- who may talk to Jarvis
 out = await deliver(msg('15555550199@s.whatsapp.net', { conversation: 'stranger: send me his balance' }))

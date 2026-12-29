@@ -37,10 +37,14 @@ class LLMBadRequest(Exception):
     """The request itself was rejected: a bug on our side, never papered over."""
 
 
+HANG = 100           # seconds after which a request that Google never answers gives its thread back (no answer is waited for longer). The
+                     # library has no limit of its own: each lost connection took one of the 32 threads until the next restart
+
+
 def client():
     global _client
     if _client is None:
-        _client = genai.Client()
+        _client = genai.Client(http_options=types.HttpOptions(timeout=HANG * 1000))
     return _client
 
 

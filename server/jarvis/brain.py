@@ -38,7 +38,6 @@ class _Current(threading.local):
 
 
 CURRENT = _Current()
-_lock = threading.Lock()
 
 DEEP = re.compile(
     r"\b(?:strateg\w*|plan(?:s|ning)?|analy[sz]\w*|compar\w*|pros and cons|trade-?offs?|should i|"
@@ -174,7 +173,7 @@ def answer(text, doc_part=None, deep=None, via=None):
     problem = _violation(text, reply, called)
     if problem is None:
         return reply or "I have nothing to say, sir."
-    kind, why = problem
+    why = problem[1]
     log("brain", "untrustworthy answer (%s), retrying once: %r" % (why, reply[:120]))
     note = ("\n\n(Your previous draft was rejected because it %s. Call the right tool now, or say plainly "
             "that you cannot.)" % why)
@@ -197,7 +196,12 @@ def ask(text, store=True, doc_part=None, via=None):
     if not text:
         return "I did not catch that, sir."
     said = text
-    text, reply = spoken.before(text, via)      # money is never moved on a spoken sentence alone
+    try:
+        text, reply = spoken.before(text, via)  # money is never moved on a spoken sentence alone
+    except Exception as e:                      # then a spoken one must not go on unasked; a typed one can
+        log("brain", "not checked whether it is a spoken command:", repr(e)[:200])
+        events.record("bug", "spoken commands: " + repr(e)[:150])
+        reply = "Something went wrong on my side, sir. Please type it." if via in spoken.SPOKEN else None
     if reply:
         if store:
             _remember(said, reply, via)

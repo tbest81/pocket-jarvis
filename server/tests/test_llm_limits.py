@@ -1,6 +1,7 @@
 """A model whose quota ran out is skipped for a while; one slow model step gives up after MODEL_WAIT seconds
 instead of making him wait for the whole deadline."""
 import os
+import socket
 import sys
 import time
 import types as pytypes
@@ -87,3 +88,16 @@ def test_slow_step_gives_up_after_model_wait(fake):
     with pytest.raises(llm.LLMUnavailable):
         llm.run(["hi"], models=["a", "b"], deadline_s=10, system="s", tools=[], hedge_after=0.1)
     assert time.monotonic() - t0 < 1.5                     # not the 10 s deadline
+
+
+def test_a_request_that_is_never_answered_gives_its_thread_back(monkeypatch):
+    """The library itself waits for ever: every lost connection would have taken one of our threads until the next restart."""
+    silent = socket.create_server(("127.0.0.1", 0))           # takes the connection and says nothing
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", "http://127.0.0.1:%d" % silent.getsockname()[1])
+    monkeypatch.setenv("GEMINI_API_KEY", "none")
+    monkeypatch.setattr(llm, "_client", None)
+    monkeypatch.setattr(llm, "HANG", 0.5)
+    t0 = time.monotonic()
+    with silent, pytest.raises(Exception) as e:
+        llm.client().models.generate_content(model="a", contents="hi")
+    assert 0.3 < time.monotonic() - t0 < 5 and any(t in repr(e.value) for t in llm.TRANSIENT)      # and the next model is asked
