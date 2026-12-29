@@ -25,6 +25,7 @@ import server_link  # noqa: E402
 from audio import BLOCK, NOISE, flush, listen, open_stream, say, wait_for_wake  # noqa: E402,F401
 from bubble import Bubble  # noqa: E402
 import notices  # noqa: E402
+import talk  # noqa: E402
 from instance import LOCK_PORT, _bring_to_front, _show_requests, _wake_running_copy  # noqa: E402
 from common import SERVER, SR, STATE, bubble, log, recent  # noqa: E402,F401
 from server_link import ensure_tunnel, think, transcribe, tunnel_watchdog  # noqa: E402,F401
@@ -49,7 +50,7 @@ def run_text(text):
         # typed "jarvis wake up" -> "wake up": drop a leading wake word so local commands still match
         cmd = re.sub(r"^\s*" + WAKE_RE.pattern + r"[\s,.:;!?-]*", "", text, flags=re.I).strip() or text
         local = lc.handle(cmd) if lc else None
-        reply = local if local is not None else think(text)
+        reply = talk.note(cmd, local) if local is not None else think(text)
     except Exception as e:
         log("typed command error", e)
         reply = "Something went wrong, sir."
@@ -167,8 +168,7 @@ def voice_loop():
                 continue
             local = lc.handle(command) if lc else None
             if local is not None:
-                log("local:", local)
-                reply = local
+                reply = talk.note(command, local)
             else:
                 t0 = time.time()
                 reply = think(command, spoken=True)

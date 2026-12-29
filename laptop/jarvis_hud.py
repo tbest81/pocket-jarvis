@@ -6,9 +6,11 @@ import time
 import random
 from collections import deque
 from PySide6.QtCore import Qt, QTimer, QPointF, QRectF
-from PySide6.QtGui import (QPixmap, QPainter, QColor, QRadialGradient, QLinearGradient,
+from PySide6.QtGui import (QKeySequence, QPixmap, QPainter, QColor, QRadialGradient, QLinearGradient,
                             QPen, QBrush, QGuiApplication, QPainterPath, QFont)
 from PySide6.QtWidgets import QApplication, QWidget, QMenu, QLineEdit
+
+import talk
 
 DATA = os.path.join(os.path.expanduser("~"), "jarvis-data")
 HUD_FILE = os.path.join(DATA, "hud_state.json")
@@ -262,8 +264,8 @@ class LogCard(Card):
         self.items = deque(maxlen=n)
         self.scroll = 0.0         # pixels scrolled up from the bottom
 
-    def push(self, text):
-        ts = time.strftime("%H:%M")
+    def push(self, text, at=None):
+        ts = at or time.strftime("%H:%M")
         self.items.append(ts + "  " + " ".join(text.split()))
         self.scroll = 0.0
         self.update()
@@ -411,6 +413,7 @@ class TextBar(QLineEdit):
     def __init__(self, hud):
         super().__init__()
         self.hud = hud
+        self.file = None                 # (name, bytes) that goes along with what he types
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setPlaceholderText("Type a command, sir...")
         self.setFixedSize(360, 44)
@@ -423,7 +426,11 @@ class TextBar(QLineEdit):
         text = self.text().strip()
         self.clear()
         self.hide()
-        if text:
+        if self.file:
+            (name, data), self.file = self.file, None
+            self.hud.log.push("You: [%s] %s" % (name, text))
+            talk.give(name, data, text)
+        elif text:
             self.hud.log.push("You: " + text)
             self.hud.ctl.on_text(text)
 
@@ -431,10 +438,22 @@ class TextBar(QLineEdit):
         if e.key() == Qt.Key_Escape:
             self.clear()
             self.hide()
-        else:
+            self.file = None
+        elif not (e.matches(QKeySequence.Paste) and self.take(QGuiApplication.clipboard().mimeData())):
             super().keyPressEvent(e)
 
+    def take(self, mime):
+        """A dropped or pasted file or picture waits here for his question. False: it was only text."""
+        got = talk.grab(mime)
+        if got and got[1] is None:
+            self.hud.log.push("Jarvis: %s is bigger than 18 MB, sir. Split it, please." % got[0])
+        elif got:
+            self.file = got
+            self.popup()
+        return bool(got)
+
     def popup(self):
+        self.setPlaceholderText("%s: what about it? (Enter: summary)" % self.file[0][:24] if self.file else "Type a command, sir...")
         g = self.hud.geometry()
         screen = QGuiApplication.screenAt(g.center()) or QGuiApplication.primaryScreen()
         sg = screen.availableGeometry()
@@ -461,6 +480,8 @@ class HUD(QWidget):
         super().__init__()
         self.ctl = ctl
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAcceptDrops(True)        # a file or picture for Jarvis, see talk.py
+        self.seen = {}                   # what talk.show has already put into the lists
         self.mode = "full"
         self.drag = None
         self.moved = False
@@ -624,6 +645,7 @@ class HUD(QWidget):
         self.card_exam.set_items(d.get("exams") if d else None)
         self.card_tasks.set_items(get_tasks(d))
         self.card_market.set_items(d.get("market") if d else None)
+        talk.show(self.log, self.notices, d, self.seen)
 
     # -- animation -----------------------------------------------------------
     def tick(self):
@@ -827,6 +849,14 @@ class HUD(QWidget):
         # drawn above are the only motion inside the orb now.)
 
     # -- interaction ----------------------------------------------------------
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() or e.mimeData().hasImage():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        if self.bar.take(e.mimeData()):
+            e.acceptProposedAction()
+
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton and self.mode == "mini":
             self.drag = e.globalPosition().toPoint() - self.frameGeometry().topLeft()

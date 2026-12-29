@@ -76,7 +76,14 @@ def test_ask_endpoint_and_commands():
 
 def test_status_endpoint_shape():
     d = json.loads(urllib.request.urlopen("http://127.0.0.1:18765/status", timeout=10).read())
-    assert set(d) == {"bingx", "market", "exams", "tasks"}
+    assert set(d) == {"bingx", "market", "exams", "tasks", "talk", "alerts"}
+
+
+def test_what_the_laptop_did_by_itself_is_noted():
+    assert post("/note", {"user": "play jazz", "reply": "Playing jazz.", "via": "pc"}) == {}
+    api._status["body"] = None
+    d = json.loads(urllib.request.urlopen("http://127.0.0.1:18765/status", timeout=10).read())
+    assert (d["talk"][-1]["u"], d["talk"][-1]["a"], d["talk"][-1]["via"]) == ("play jazz", "Playing jazz.", "pc")
 
 
 def test_unknown_route():

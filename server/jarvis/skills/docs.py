@@ -47,6 +47,15 @@ def close():
 
 
 def _route_doc(req):
+    """A file from WhatsApp or from the laptop window (via "pc"); whatever answers it, the exchange is remembered."""
+    from .. import brain
+    d = _answer(req)
+    if not d.pop("kept", False):
+        brain.note("(document: %s) %s" % (req.get("name") or "file", (req.get("caption") or "").strip()), d["reply"], req.get("via"))
+    return d
+
+
+def _answer(req):
     from .. import brain
     from .pc import save_to_pc
     mime = (req.get("mime") or "").split(";")[0]
@@ -79,7 +88,7 @@ def _route_doc(req):
     if mime in copytrade.IMAGES and copytrade.CAPTION.search(caption):   # "trade" as a photo's caption
         return {"reply": copytrade._cmd_photo(caption, None)}
     task = caption or "Summarize this document in a clear structure and list the key concepts I should know."
-    return {"reply": brain.ask("(document: %s) %s" % (name, task))}
+    return {"reply": brain.ask("(document: %s) %s" % (name, task), via=req.get("via")), "kept": True}
 
 
 def _keep(name, data):

@@ -1,7 +1,8 @@
 """The local HTTP API (127.0.0.1:8765) used by the WhatsApp bridge and, through an SSH tunnel, the laptop.
 
   POST /ask {"text", "via"?} -> {"reply"}  (via: "pc" typed on the laptop, "pc-voice" spoken there, "wa-voice" a voice note)
-  GET /status -> HUD data (bingx, market, exams, tasks)
+  POST /note {"user", "reply", "via"} -> {}  (something the laptop did without asking: kept in the shared memory)
+  GET /status -> HUD data (bingx, market, exams, tasks, talk = the last exchanges on both sides, alerts)
   + every route a skill registers (/tts, /transcribe, /set_voice, /doc ...)
 """
 import json
@@ -9,7 +10,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import brain, config, registry
+from . import brain, config, notify, registry
 from .log import log
 
 _status = {"t": 0.0, "body": None}
@@ -21,7 +22,7 @@ def _status_body():
     with _status_lock:
         if _status["body"] is None or time.time() - _status["t"] > STATUS_CACHE:
             data = {}
-            for key, fn in registry.STATUS.items():
+            for key, fn in list(registry.STATUS.items()) + [("talk", brain.talk), ("alerts", notify.last)]:
                 try:
                     data[key] = fn()
                 except Exception as e:
@@ -53,6 +54,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "bad JSON"})
         if self.path == "/ask":
             return self._send(200, {"reply": brain.ask(req.get("text", ""), via=req.get("via"))})
+        if self.path == "/note":
+            brain.note(str(req.get("user", "")), str(req.get("reply", "")), req.get("via"))
+            return self._send(200, {})
         fn = registry.ROUTES.get("POST " + self.path)
         if fn is None:
             return self._send(404, {"error": "unknown route"})

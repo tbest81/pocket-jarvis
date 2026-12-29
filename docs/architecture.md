@@ -115,6 +115,18 @@ BingX's minimum are left out.
    the answer is short and speakable. Notices (cards, closes) are read with `recent_alerts` on both.
 6. The answer and question are kept in the history (and an archive that the nightly learning reads when `JARVIS_AUTO_MEMORY=1`; it is off by default).
 
+### One Jarvis on two sides
+
+WhatsApp and the laptop window send the same `/ask`, so model, tools, memory, history and commands are shared. What was still
+different until 29 Dec, and is not any more:
+
+- Music, videos and sites are handled on the laptop without the server, for speed. `talk.note` tells the server afterwards
+  (`POST /note`), so they are in the same history.
+- `GET /status` also carries the last ten exchanges of both sides (`brain.talk`, read from `archive.jsonl`) and the last alerts
+  (`notify.last`). `talk.show` puts them into the window: everything when it opens, later what was said on WhatsApp.
+- A file or picture dropped on the window or pasted into its text box goes to `/doc`, like one sent on WhatsApp.
+- `/voice` works on both. Only the length of the answers differs: on the laptop they are spoken or stand in a small window.
+
 ### Was he really called?
 
 The "hey jarvis" detector on the laptop is small and the microphone quiet: real calls score 0.34-0.93, and on 29 Dec talk in the
@@ -174,6 +186,7 @@ while WhatsApp is disconnected, text messages are queued.
 | file | what it does |
 |---|---|
 | `jarvis_app.py` | the main loop: wait for "hey jarvis", record, run a local command or ask the server, speak; starts the window |
+| `talk.py` | what makes the window and WhatsApp one Jarvis: noting local commands, showing both conversations, files and pictures |
 | `audio.py` | microphone stream, recording a command, the openWakeWord "hey jarvis" detector (loaded without its training libraries, which made start-up slow), playing answers |
 | `server_link.py` | SSH tunnel to the server, `/ask`, cloud speech-to-text and text-to-speech |
 | `speech_text.py` | text rules: misheard words, command patterns, cleaning an answer for speech |

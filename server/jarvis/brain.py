@@ -10,6 +10,7 @@ Flow for every message (WhatsApp text, voice transcript or laptop voice):
 """
 import datetime
 import json
+import os
 import re
 import threading
 import time
@@ -67,13 +68,45 @@ def _history():
     return storage.load(HIST, [])
 
 
-def _remember(user_text, reply):
+def _remember(user_text, reply, via=None):
     with storage.lock(HIST):
         h = _history()
         h += [["user", user_text], ["model", reply]]
         storage.save(HIST, h[-60:])
     storage.append_line(ARCHIVE, json.dumps({"t": datetime.datetime.now(config.TZ).isoformat(),
-                                             "u": user_text, "a": reply}, ensure_ascii=False))
+                                             "u": user_text, "a": reply, "via": via or "wa"}, ensure_ascii=False))
+
+
+def note(user_text, reply, via=None):
+    """Something he said that was answered without ask() (a music command on the laptop, a photo): kept in the same memory."""
+    if user_text.strip() and reply.strip():
+        _remember(user_text.strip()[:1000], reply.strip()[:2000], via)
+
+
+_talk = {"at": None, "rows": []}
+
+
+def talk(n=10):
+    """The last exchanges wherever he said them, for the laptop window (part of GET /status, asked every second)."""
+    path = config.data_path(ARCHIVE)
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return []
+    if _talk["at"] != (path, st.st_mtime_ns, st.st_size):
+        with open(path, "rb") as f:
+            f.seek(max(0, st.st_size - 100000))
+            lines = f.read().decode("utf-8", "replace").splitlines()[-n:]
+        rows = []
+        for line in lines:
+            try:
+                d = json.loads(line)
+                rows.append({"t": datetime.datetime.fromisoformat(d["t"]).timestamp(), "via": d.get("via", ""),
+                             "u": d["u"][:200], "a": d["a"][:400] + ("…" if len(d["a"]) > 400 else "")})
+            except (ValueError, KeyError, TypeError):
+                continue                        # the first line may be cut in the middle
+        _talk.update(at=(path, st.st_mtime_ns, st.st_size), rows=rows)
+    return _talk["rows"]
 
 
 def _contents(text, doc_part=None):
@@ -125,6 +158,8 @@ def _generate(contents, deep):
 # 24 Dec: spoken to on the laptop, the model said "we are talking on WhatsApp": both send the same /ask
 PC_NOTE = ("(Channel: he is talking to you by voice on his laptop right now, not on WhatsApp. Your answer is read "
            "aloud there and shown on the laptop screen; keep it short and speakable.)")
+TYPED_NOTE = ("(Channel: he is typing to you in the Jarvis window on his laptop right now, not on WhatsApp. Your answer is "
+              "shown in that small window; keep it short.)")
 
 
 def answer(text, doc_part=None, deep=None, via=None):
@@ -133,7 +168,7 @@ def answer(text, doc_part=None, deep=None, via=None):
         deep = needs_thinking(text)
     contents = _contents(text, doc_part)
     if via in ("pc", "pc-voice"):
-        contents[-1].parts.append(llm.part_text(PC_NOTE))
+        contents[-1].parts.append(llm.part_text(PC_NOTE if via == "pc-voice" else TYPED_NOTE))
     res = _generate(contents, deep)
     reply, called = res.text, res.called
     problem = _violation(text, reply, called)
@@ -165,7 +200,7 @@ def ask(text, store=True, doc_part=None, via=None):
     text, reply = spoken.before(text, via)      # money is never moved on a spoken sentence alone
     if reply:
         if store:
-            _remember(said, reply)
+            _remember(said, reply, via)
         return reply
     for rx, handler in registry.COMMANDS:
         m = rx.search(text)
@@ -179,7 +214,7 @@ def ask(text, store=True, doc_part=None, via=None):
             if reply is None:          # the command does not apply right now (e.g. "send" with no draft)
                 continue
             if store:
-                _remember(said, reply)
+                _remember(said, reply, via)
             return reply
     deep = None
     for prefix in ("think:", "deep:", "detail:"):
@@ -204,7 +239,7 @@ def ask(text, store=True, doc_part=None, via=None):
         reply = "Something went wrong on my side, sir: " + str(e)[:150]
     log("ask", "%.1fs %r" % (time.monotonic() - t0, text[:60]))
     if store:
-        _remember(text, reply)
+        _remember(text, reply, via)
     return reply
 
 

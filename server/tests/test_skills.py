@@ -751,7 +751,7 @@ def test_a_question_spoken_on_the_laptop_says_so_to_the_model(monkeypatch):
         seen.append(" ".join(getattr(p, "text", "") or "" for p in contents[-1].parts))
         return llm.Result("Sure, sir.", [], "fake")
     monkeypatch.setattr(brain, "_generate", fake)
-    assert brain.ask("what can you see", store=False, via="pc") == "Sure, sir."
+    assert brain.ask("what can you see", store=False, via="pc-voice") == "Sure, sir."
     assert brain.ask("what can you see", store=False) == "Sure, sir."
     assert brain.PC_NOTE in seen[0] and brain.PC_NOTE not in seen[1]
 

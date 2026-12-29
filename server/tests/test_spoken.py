@@ -155,7 +155,8 @@ def test_the_model_knows_when_he_is_at_the_laptop(mic, monkeypatch, via, told):
     seen = []
     monkeypatch.setattr(llm, "run", lambda contents, **k: seen.append(contents) or llm.Result("Fine, sir.", [], "m"))
     mic.say("how are you", via=via)
-    assert any(brain.PC_NOTE in (p.text or "") for p in seen[0][-1].parts) == told
+    note = {"pc": brain.TYPED_NOTE, "pc-voice": brain.PC_NOTE}.get(via, "(Channel:")
+    assert any(note in (p.text or "") for p in seen[0][-1].parts) == told
 
 
 def test_when_it_is_not_clear_which_trade_nothing_is_asked_or_opened(mic):
@@ -195,11 +196,11 @@ def test_the_transcriber_is_told_the_commands_and_the_coins(mic, monkeypatch):
 
 def test_the_question_and_the_yes_are_remembered(mic, monkeypatch):
     kept = []
-    monkeypatch.setattr(brain, "_remember", lambda said, reply: kept.append((said, reply[:20])))
+    monkeypatch.setattr(brain, "_remember", lambda said, reply, via=None: kept.append((said, reply[:20], via)))
     mic.post()
     brain.ask("trade gear doge", via="pc-voice")
     brain.ask("yes", via="pc-voice")
-    assert kept[0] == ("trade gear doge", "Just to be sure, sir") and kept[1][0] == "yes" and "👍 Beta" in kept[1][1]
+    assert kept[0] == ("trade gear doge", "Just to be sure, sir", "pc-voice") and kept[1][0] == "yes" and "👍 Beta" in kept[1][1]
 
 
 def test_no_skill_no_trouble(monkeypatch):

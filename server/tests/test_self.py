@@ -59,7 +59,7 @@ def test_the_laptop_and_whatsapp_are_the_same_mind(monkeypatch):
         brain.ask(q, store=False)
         brain.ask(q, store=False, via="pc")
         chat, pc = asked
-        assert pc["said"] == chat["said"] + [brain.PC_NOTE]
+        assert pc["said"] == chat["said"] + [brain.TYPED_NOTE]
         assert all(pc[k] == chat[k] for k in ("system", "tools", "models"))
     assert "one and the same Jarvis" in chat["system"] and "COPY TRADES: you read" in chat["system"]
 

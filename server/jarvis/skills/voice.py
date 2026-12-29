@@ -181,4 +181,13 @@ def _route_set_voice(req):
     return {"voice": v}
 
 
+def _cmd_voice(text, m):
+    """/voice, /voice finley: on WhatsApp the bridge answers it with a sample, on the laptop it comes here."""
+    if not m.group("name"):
+        return "Voices: finley, daniel, george (ElevenLabs); ryan, thomas (free). Switch with e.g. /voice finley"
+    d = _route_set_voice({"voice": m.group("name")})
+    return "Could not set that voice: " + d["error"] if d.get("error") else "Voice set to %s, sir." % d["voice"]
+
+
+COMMANDS = [(re.compile(r"^\s*/voice(?:\s+(?P<name>\S+))?\s*$", re.I), _cmd_voice)]
 ROUTES = {"POST /transcribe": _route_transcribe, "POST /tts": _route_tts, "POST /set_voice": _route_set_voice}

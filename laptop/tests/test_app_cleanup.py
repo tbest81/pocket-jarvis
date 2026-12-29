@@ -52,7 +52,7 @@ def _fake_env():
     sys.path.insert(0, APP)
 
 
-LAPTOP_MODULES = ("instance", "common", "speech_text", "server_link", "audio", "bubble", "jarvis_hud", "local_commands")
+LAPTOP_MODULES = ("instance", "common", "speech_text", "server_link", "audio", "bubble", "jarvis_hud", "local_commands", "talk")
 
 
 def load(path, name):
@@ -96,7 +96,7 @@ def test_follow_up_accepts_wake_up_but_not_chatter():
 
 # ---------------------------------------------------------------- the split into modules
 def test_app_is_split_into_small_modules():
-    for f in ("common", "speech_text", "server_link", "audio", "bubble", "instance", "jarvis_app"):
+    for f in ("common", "speech_text", "server_link", "audio", "bubble", "instance", "jarvis_app", "talk"):
         n = len(open(os.path.join(APP, f + ".py"), encoding="utf-8").read().splitlines())
         assert n < 320, (f, n)
 

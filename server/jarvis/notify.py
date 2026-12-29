@@ -15,9 +15,18 @@ KEEP = 40
 KEEP_TRYING = 6 * 3600
 
 
+def _plain(text):
+    return re.sub(r"(?<![\w*])\*+([^*\n]+?)\*+(?![\w*])", r"\1", text or "")       # the laptop shows no WhatsApp bold
+
+
+def last(n=10):
+    """[time, text] of the last messages he was sent, for the laptop window: it may have been closed when they came."""
+    return [[t, _plain(x)[:400]] for t, x in storage.load(SENT, [])[-n:]]
+
+
 def to_pc(text):
     """Best effort, in the background: a laptop that is off or asleep must never delay or break WhatsApp."""
-    plain = re.sub(r"(?<![\w*])\*+([^*\n]+?)\*+(?![\w*])", r"\1", text or "")       # the laptop shows no WhatsApp bold
+    plain = _plain(text)
 
     def push():
         try:
