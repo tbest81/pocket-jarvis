@@ -127,6 +127,22 @@ different until 29 Dec, and is not any more:
 - A file or picture dropped on the window or pasted into its text box goes to `/doc`, like one sent on WhatsApp.
 - `/voice` works on both. Only the length of the answers differs: on the laptop they are spoken or stand in a small window.
 
+### His day at the laptop
+
+`laptop/activity.py` looks every 5 seconds which program is in front and since when no key was touched, and turns that into spans
+`[start, end, kind, name]`. The kind (study, jarvis, trading, video, game, chat, ...) is judged on the laptop from the window
+title. A title leaves the laptop only when it was recognised as study; any other page is only its kind, an unknown one
+"a web page". A private tab cannot be told from others by its title, which is why unknown pages are never named. No keys,
+no pictures. Once a minute the spans go to `POST /activity`; the answer says whether the server wants them (`takibi durdur`) and
+gives his subjects (from the saved exams, his plan and `ders kelimeleri`). Until the server says so nothing is looked at.
+
+`skills/activity.py` keeps two weeks and makes of it: one line in every prompt (kinds and minutes, no titles), the tool
+`pc_activity`, the answer to "bugün ne yaptım" (code, no model), a summary at `EVENING_TIME` (22:30) and at most three nudges a
+day, 90 minutes apart, between 9 and 23 h, only while he is there: something else in an hour of his own study plan, two hours of
+something else before an exam, praise after 90 minutes of study, a break after two and a half hours. Claude shows no topic in
+its window, so that time is given to study or Jarvis by what he said ("ders çalışıyorum"), what was open around it, or his plan;
+otherwise it stays "topic unknown" and is never held against him.
+
 ### Was he really called?
 
 The "hey jarvis" detector on the laptop is small and the microphone quiet: real calls score 0.34-0.93, and on 29 Dec talk in the
@@ -186,6 +202,7 @@ while WhatsApp is disconnected, text messages are queued.
 | file | what it does |
 |---|---|
 | `jarvis_app.py` | the main loop: wait for "hey jarvis", record, run a local command or ask the server, speak; starts the window |
+| `activity.py` | which kind of program is in front and for how long, for the server's `skills/activity.py` |
 | `talk.py` | what makes the window and WhatsApp one Jarvis: noting local commands, showing both conversations, files and pictures |
 | `audio.py` | microphone stream, recording a command, the openWakeWord "hey jarvis" detector (loaded without its training libraries, which made start-up slow), playing answers |
 | `server_link.py` | SSH tunnel to the server, `/ask`, cloud speech-to-text and text-to-speech |

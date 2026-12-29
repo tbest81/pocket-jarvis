@@ -61,7 +61,7 @@ def test_prompt_has_every_rule_once():
 
 
 def test_routes_registered():
-    for r in ("POST /tts", "POST /transcribe", "POST /set_voice", "POST /doc"):
+    for r in ("POST /tts", "POST /transcribe", "POST /set_voice", "POST /doc", "POST /activity"):
         assert r in registry.ROUTES
 
 

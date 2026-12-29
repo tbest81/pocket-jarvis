@@ -21,6 +21,7 @@ from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import audio as audio_mod  # noqa: E402  (not "audio": the main loop has a local variable of that name)
+import activity  # noqa: E402
 import server_link  # noqa: E402
 from audio import BLOCK, NOISE, flush, listen, open_stream, say, wait_for_wake  # noqa: E402,F401
 from bubble import Bubble  # noqa: E402
@@ -300,8 +301,8 @@ def main():
     threading.Thread(target=_show_requests, args=(LOCK_SOCK, bridge), daemon=True).start()
     orb.show()
     log("window shown %.1fs after launch" % (time.time() - _T0))
-    threading.Thread(target=voice_loop, daemon=True).start()
-    threading.Thread(target=tunnel_watchdog, daemon=True).start()
+    for job in (voice_loop, tunnel_watchdog, activity.loop):
+        threading.Thread(target=job, daemon=True).start()
     try:     # WhatsApp -> PC control (server reaches this through a reverse tunnel)
         import pc_remote
         bridge.shot.connect(_grab_screen)
@@ -311,8 +312,7 @@ def main():
         log("pc remote ready")
     except Exception as e:
         log("pc remote failed", e)
-    code = app.exec()
-    os._exit(code)
+    os._exit(app.exec())
 
 
 if __name__ == "__main__":
