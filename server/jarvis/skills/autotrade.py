@@ -23,6 +23,7 @@ The safeguards, all here in code:
 - one clientOrderId per post: the same post read twice cannot open twice; a lost reply is never sent again blindly
 - the entry is a post-only limit order (maker fee); if it is not filled in WAIT seconds it is cancelled and, while the
   price is still within SLIPPAGE of their entry, a market order is sent
+- after a partial close a stop over the whole position is put beside the old one, which is too large by then (_fit)
 - when they close part of a position, the same share of his is closed; when they close it, his is closed; a close that does not
   go through (BingX down, market shut, server restarted) is kept and tried again until the position is gone
 - every half minute the copies are compared with BingX: one that its stop, its target or he himself closed is forgotten, one
@@ -71,7 +72,7 @@ class BingXError(RuntimeError):
 
     def no_order(self):
         """"There is no such order", and not "busy" or "try again"."""
-        return self.code in ("80016", "109404") or "not exist" in str(self).lower() or "not found" in str(self).lower()
+        return self.code in ("80016", "109404", "109421", "100404") or "not exist" in str(self).lower() or "not found" in str(self).lower()
 
 
 class Unsure(RuntimeError):
@@ -298,6 +299,8 @@ def _gate(p, st, eq, rule):
         return "BingX bu kontratta API ile pozisyon açtırmıyor"
     if held and p.get("trader") and held.get("trader") not in (p["trader"], None, "?"):
         return "bu coinde %s'nun işlemini taşıyorum" % held["trader"]
+    if held and key in st["closing"]:
+        return "önceki pozisyonu kapatmaya çalışıyorum, daha kapanmadı"
     if p["kind"] == "open" and held:
         return "bu işlemi zaten açtım"
     if p["kind"] == "add":
@@ -418,6 +421,28 @@ def _order(sym, oid):
     return d.get("order", d) if isinstance(d, dict) else {}
 
 
+OVER = ("FILLED", "CANCELLED", "CANCELED", "FAILED", "EXPIRED")
+
+
+def _cancel(sym, oid):
+    """Cancels a waiting entry and returns it once BingX shows that it is over. A refusal can mean "already filled" but also "system
+    busy": an order still waiting must not be left behind, or it fills later beside the market order that replaced it."""
+    for wait in (0, 1, 2, 4, 8):
+        time.sleep(wait)
+        _wait_free()
+        try:
+            _call("DELETE", "/openApi/swap/v2/trade/order", {"symbol": sym, "orderId": oid})
+        except Exception as e:
+            log("autotrade", "cancel refused or unanswered:", repr(e)[:120])
+        try:
+            o = _order(sym, oid)                              # a fill can race the cancel
+        except Exception:
+            continue
+        if str(o.get("status", "")).upper() in OVER:
+            return o
+    raise RuntimeError("bekleyen emri iptal edemedim, birazdan tekrar bakacağım")       # stays in "pending": _recover() goes on
+
+
 def _wait_fill(sym, oid):
     """Waits for a post-only order; cancels it when time is up or he stopped everything. Returns the filled coins.
     A failed look (network) does not end the wait: the order must never be left behind unwatched."""
@@ -428,22 +453,10 @@ def _wait_fill(sym, oid):
         except Exception as e:
             log("autotrade", "order status unreadable:", repr(e)[:120])
             o = {}
-        status = str(o.get("status", "")).upper()
-        if status == "FILLED":
-            return bingx._num(o.get("executedQty"))
-        if status in ("CANCELLED", "CANCELED", "FAILED", "EXPIRED"):
+        if str(o.get("status", "")).upper() in OVER:
             return bingx._num(o.get("executedQty"))
         if time.time() >= end or mode() == "off":
-            _wait_free()
-            for _ in range(5):
-                try:
-                    _call("DELETE", "/openApi/swap/v2/trade/order", {"symbol": sym, "orderId": oid})
-                    break
-                except BingXError:
-                    break                                         # already filled or cancelled
-                except Exception:
-                    time.sleep(2)
-            return bingx._num(_order(sym, oid).get("executedQty"))      # a fill can race the cancel
+            return bingx._num(_cancel(sym, oid).get("executedQty"))
         time.sleep(POLL)
 
 
@@ -492,11 +505,20 @@ def _open(p, notify):
     amount, _ = _position(sym, side, hedge)
     if p["kind"] == "again":                      # they went in anew: an addition for him only if he is still in
         p = dict(p, kind="add" if st["held"].get(key) and amount else "open")
+    for _ in range(3 if st["held"].get(key) else 0):
+        if amount:
+            break
+        time.sleep(2)                             # a copy that is not there: looked at again before it is forgotten
+        amount, _m = _position(sym, side, hedge)
     if st["held"].get(key) and not amount:        # the stop or the target closed it: forget it
-        with storage.lock(STATE):
-            st = _load()
-            st["held"].pop(key, None)
-            _save(st)
+        # BingX lists no position at all, and yet the stop of this one is there: then it answered badly, and _sync() finds out in some
+        # minutes. Forgetting a copy that is still open would be worse than missing an entry: nobody would close it
+        if not bingx._positions() and any(map(_is_stop, _guards(sym, side, hedge))):
+            notify("🚫 *%s* · girmedim: BingX eski pozisyonu göstermiyor ama stopu duruyor, kapandı mı emin olamadım. BingX'ten bir "
+                   "bak; hâlâ girmek istersen birkaç dakika sonra *trade gir %s* yaz." % (name, name.split()[0]))
+            return
+        _forget(key)                              # with a close that is still waiting to be done: it would hit the new trade
+        st = _load()
         if p["kind"] == "add":
             notify("🚫 *%s* · eklemedim, ilk pozisyon kapanmış (stop olmuş olabilir)." % name)
             return
@@ -542,6 +564,7 @@ def _open(p, notify):
         return
     if not dry:                                   # every check passed: only now is the account touched
         if not held:
+            _tidy(sym, side, hedge)               # no position here, so a stop still waiting is left over from an older one
             _cross(sym, dry)
         lev = _leverage(sym, ps, side, int(p["lev"]), held, dry)
     order = _entry_order(p, sym, qty, _px(price, rule), cid, hedge, rule)
@@ -559,6 +582,7 @@ def _open(p, notify):
         except BingXError as e:
             notify("🧪 *PROVA · %s*\n%s\n❌ BingX bunu reddederdi: %s" % (name, plan.split(" · ", 1)[1], str(e)[:120]))
         return
+    held = dict(held, coins=amount) if held else None
     log("autotrade", "opening:", plan)                   # he already got the card (copytrade); the next message is the result
     _pending(cid, {"p": p, "qty": qty, "held": held, "name": name, "t": time.time()})
     _enter(p, sym, side, hedge, rule, qty, cid, order, notify, name, held)
@@ -617,9 +641,11 @@ def _after_fill(p, sym, side, hedge, rule, qty, notify, name, held):
             break
     else:                                         # stays in "pending": _recover() looks again, so it is never lost from sight
         raise RuntimeError("emir doldu ama pozisyonu henüz göremiyorum, birazdan tekrar bakacağım")
-    allowed = (held["notional"] if held else 0) + qty * (mark or p["price"]) * SLACK
-    if mark and amount * mark > allowed * 1.03:
-        extra = _qty(amount * mark - allowed, mark, rule)
+    # in coins, not in USDT: he adds after the price has moved, and what he had is worth more by then (part of it was closed as "too big")
+    had = (held.get("coins") or held["notional"] / (mark or p["price"])) if held else 0
+    allowed = had + qty * SLACK
+    if amount > allowed * 1.03:
+        extra = _qty(amount - allowed, 1.0, rule)
         if extra > 0:
             _place(_closing(sym, side, hedge, extra))
             notify("⚠️ %s beklenenden büyük açıldı, fazlası (%s adet) kapatıldı." % (name, _fmt(extra, 12)))
@@ -667,8 +693,7 @@ def _recover(notify):
                     continue
                 o = o.get("order", o)
                 if str(o.get("status", "")).upper() in ("NEW", "PENDING", "PARTIALLY_FILLED"):
-                    _call("DELETE", "/openApi/swap/v2/trade/order", {"symbol": sym, "orderId": o["orderId"]})
-                    o = _order(sym, o["orderId"])
+                    o = _cancel(sym, o["orderId"])
                 filled += bingx._num(o.get("executedQty"))
             if filled:
                 _after_fill(p, sym, side, _hedge(), _rule(sym), w["qty"], notify, w["name"], w["held"])
@@ -685,6 +710,7 @@ def _recover(notify):
 
 
 _missing, _bare = {}, {}                          # "SYM|side" -> rounds in a row without the position / without its stop
+_fitted = {}                                      # "SYM|side" -> (coins, how often a stop over the whole position was tried for them)
 _stops = {}                                       # "SYM|side" -> (price of the stop order on BingX or None, when it was looked at)
 
 
@@ -698,11 +724,31 @@ def stop_words(key):
         "NO STOP seen on BingX, tell him")
 
 
+def _fit(key, sym, side, hedge, amount, orders):
+    """After a partial close the stop is still for the whole old amount, and BingX refuses closing orders larger than the position
+    (its error codes 101290 and 110203; whether that also holds for a stop that is triggered is not written anywhere). So a second
+    stop is put beside it at the same price that closes whatever is there (closePosition). Nothing is cancelled for it, and
+    when BingX does not take it everything stays as it was."""
+    stops, (was, n) = [o for o in orders if _is_stop(o)], _fitted.get(key, (0, 0))
+    n = n if was == amount else 0
+    if not stops or n >= 3 or any(str(o.get("closePosition", "")).lower() == "true" for o in stops):
+        return
+    sized = [(bingx._num(o.get("stopPrice")), bingx._num(o.get("origQty"))) for o in stops]
+    price = (min if side == "short" else max)(px for px, _ in sized)
+    if sum(q for _, q in sized) <= amount * 1.001 or all(abs(q / amount - 1) <= 0.001 for px, q in sized if px == price):
+        return                                    # it fits, or the first one to be reached closes everything (perhaps his own, by hand)
+    order = _closing(sym, side, hedge, _fmt(amount, 12), "STOP_MARKET", price, _rule(sym) or {})
+    order.pop("reduceOnly", None)
+    oid, why = _place(dict(order, closePosition="true"))
+    _fitted[key] = (amount, 3 if oid else n + 1)
+    log("autotrade", "stop over the rest of", key, "at", price, "placed" if oid else "not taken: %s" % why)
+
+
 def _sync(notify):
     """Compares the copies with BingX. One that is gone (stop, target, or he closed it himself; the BingX watcher tells him)
     is forgotten: otherwise a position he opens by hand in that coin later would pass for a copy and be closed with it."""
     held = _load()["held"]
-    for d in (_missing, _bare, _stops):
+    for d in (_missing, _bare, _stops, _fitted):
         for key in set(d) - set(held):
             d.pop(key)
     if not held or mode() == "dry":
@@ -721,6 +767,7 @@ def _sync(notify):
                 _bare[key] = 0 if _covers(orders, amount) else _bare.get(key, 0) + 1
                 if orders or _bare[key] > 2:                      # one empty answer of BingX is not a missing stop
                     _stops[key] = (next((bingx._num(o.get("stopPrice")) for o in filter(_is_stop, orders)), None), time.time())
+                _fit(key, sym, side, hedge, amount, orders)
                 if _bare[key] == 3:
                     notify("🚨 *%s*: BingX'te bunun stopu görünmüyor. Sen kaldırdıysan sorun yok, kaldırmadıysan BingX'ten stop koy." %
                            key.replace("-USDT|", " ").upper())

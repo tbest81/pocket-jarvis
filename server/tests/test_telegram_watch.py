@@ -42,9 +42,8 @@ class Client:
         return sorted(self.messages, key=lambda m: -m.id)[:limit]
 
     async def iter_messages(self, entity, min_id, limit):
-        for m in sorted(self.messages, key=lambda m: -m.id):
-            if m.id > min_id:
-                yield m
+        for m in sorted((m for m in self.messages if m.id > min_id), key=lambda m: -m.id)[:limit]:
+            yield m
 
     async def download_media(self, m, file):
         return b"jpg"
@@ -104,6 +103,15 @@ def test_an_album_is_one_post_and_is_waited_for(seen):
 def test_a_single_post_is_read_at_once(seen):
     check(Client(msg(1, "$UNI Short", age=0)), seen)
     assert len(seen.calls) == 1
+
+
+def test_no_post_is_lost_when_a_busy_group_wrote_much_during_an_outage(seen):
+    """Telegram gives the newest first: the posts beyond one page were passed over in silence, a close of real money among them."""
+    chat = dict(CHAT, topics=[40])
+    talk = [msg(i, "günaydın", topic=50) for i in range(3, 700)]
+    posts = msg(1, "$UNI Short", topic=40), msg(2, "ZEC kapattım", topic=40), msg(700, "$ARC Short", topic=40)
+    check(Client(*posts, *talk), seen, chat=chat)
+    assert [t for _, t, _ in seen.calls] == ["$UNI Short", "ZEC kapattım", "$ARC Short"] and last() == 700
 
 
 def test_only_the_chosen_topic_is_read(seen):

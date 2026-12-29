@@ -36,6 +36,17 @@ class Ex:
     def stops(self, sym):
         return [o for o in self.orders.values() if o["symbol"] == sym and o["type"] == "STOP_MARKET" and o["status"] == "NEW"]
 
+    def stopped(self, sym="INJ-USDT", side="short"):
+        """The price reached the stops, the nearest first: each closes its own quantity, but one that is larger than the position is
+        refused (BingX's codes 101290, 110203); with closePosition it closes whatever is there."""
+        key = (sym, side)
+        for o in sorted(self.stops(sym), key=lambda o: float(o["stopPrice"]) * (1 if side == "short" else -1)):
+            if str(o.get("closePosition")).lower() == "true":
+                self.pos[key] = 0
+            elif float(o["quantity"]) <= self.pos.get(key, 0) + 1e-9:
+                self.pos[key] = round(self.pos[key] - float(o["quantity"]), 8)
+            o["status"] = "FILLED"
+
     def asked_open(self):
         return [s for s in copytrade._load()["signals"] if s["open"]]
 
@@ -432,7 +443,8 @@ def test_a_partial_close_lowers_the_open_risk(ex):
 def test_going_in_again_opens_anew_after_a_stop_and_adds_while_he_is_still_in(ex):
     run(plan())
     assert "2. giriş" in run(plan(kind="again", entry=20.5, price=20.5, post="b"))[-1]
-    ex.pos[("INJ-USDT", "short")] = 0                            # stopped out; the traders open the coin once more
+    ex.stopped()                                                 # the traders open the coin once more
+    assert not ex.pos[("INJ-USDT", "short")]
     said = run(plan(kind="again", entry=20.0, post="c"))
     assert "1. giriş" in said[-1] and len(ex.entries()) == 3
     assert "uzaklaşmış" in run(plan("ETH-USDT", kind="again", entry=3300, price=3000, stop=3600, post="d"))[0]
@@ -449,14 +461,14 @@ def test_additions_up_to_three_entries(ex):
 
 def test_an_addition_after_the_stop_was_hit_is_not_made(ex):
     run(plan())
-    ex.pos[("INJ-USDT", "short")] = 0
+    ex.stopped()
     said = run(plan(kind="add", entry=19.0, post="x"))
     assert "kapanmış" in said[0] and len(ex.entries()) == 1
 
 
 def test_after_its_stop_was_hit_the_next_trade_in_that_coin_is_opened(ex):
     run(plan())
-    ex.pos[("INJ-USDT", "short")] = 0                            # stopped out on BingX
+    ex.stopped()
     said = run(plan(post="new trade", entry=19.5))
     assert len(ex.entries()) == 2 and "1. giriş" in said[-1]
 
@@ -1807,3 +1819,200 @@ def test_trades_stored_before_two_chats_were_read_are_closed_and_cut_as_ever(wor
     word.reads.update(closed_pct=None, status="closed")
     copytrade.auto(["a card"], "DOGE kapattım", "trader_Beta", word.said.append, src="-100")
     assert not word.pos[("DOGE-USDT", "short")] and not at.held() and "ben de çıktım" in word.said[-1]
+
+
+# ---------------------------------------------------------------- the last look before it runs by itself for weeks (29 Dec)
+def test_an_addition_after_the_price_moved_is_not_taken_for_too_big(ex):
+    """What he had is worth more in USDT by then, and part of the new position was closed again as "too big"."""
+    run(plan(weight=.2, stop=40.0, post="a"))
+    ex.prices["INJ-USDT"] = 25.0
+    said = run(plan(kind="add", entry=25.0, weight=.2, stop=40.0, post="b"))
+    assert ex.pos[("INJ-USDT", "short")] == pytest.approx(2.1) and len(said) == 1 and "2. giriş" in said[0]
+
+
+def test_an_addition_that_really_came_out_too_big_is_cut_back(ex):
+    run(plan(weight=.2, stop=40.0, post="a"))
+    real = ex._fill
+
+    def double(o):
+        real(o)
+        if o["type"] == "LIMIT":
+            ex.pos[("INJ-USDT", "short")] += 5
+    ex._fill = double
+    said = run(plan(kind="add", weight=.2, stop=40.0, post="b"))
+    assert "fazlası" in said[0] and ex.pos[("INJ-USDT", "short")] <= 2.4 * at.SLACK * 1.03
+
+
+def _busy_cancel(ex, times):
+    real, left = ex.call, [times]
+
+    def call(m, pa, p=None):
+        if m == "DELETE" and left[0]:
+            left[0] -= 1
+            raise at.BingXError(110500, "Order system busy")
+        return real(m, pa, p)
+    ex.call = call
+
+
+def test_a_cancel_that_bingx_refused_is_tried_until_it_is_done(ex):
+    """Without that the order was left waiting beside the market order that replaced it: twice the position."""
+    ex.fill = False
+    _busy_cancel(ex, 2)
+    said = run(plan())
+    assert ex.orders["1000"]["status"] == "CANCELLED" and "açıldı" in said[-1] and len(ex.entries()) == 2
+
+
+def test_an_order_that_cannot_be_cancelled_is_not_replaced_but_looked_after(ex):
+    ex.fill = False
+    _busy_cancel(ex, 7)
+    with pytest.raises(RuntimeError, match="iptal edemedim"):
+        run(plan())
+    assert len(ex.entries()) == 1 and at._load()["pending"]
+    said = []
+    ex._fill(ex.orders["1000"])                                  # it fills while nobody can cancel it
+    at._recover(said.append)
+    assert "açıldı" in said[0] and at.held() == {"INJ-USDT|short"} and not at._load()["pending"]
+
+
+def test_a_waiting_order_found_after_a_crash_is_cancelled_even_when_bingx_is_busy(ex, monkeypatch):
+    ex.fill = False
+    crash(ex, monkeypatch, "_wait_fill")
+    _busy_cancel(ex, 6)
+    said = []
+    at._recover(said.append)
+    assert not said and at._load()["pending"]                    # not "it was not filled" while it can still fill
+    at._recover(said.append)
+    assert ex.orders["1000"]["status"] == "CANCELLED" and "girmedim" in said[0]
+
+
+@pytest.mark.parametrize("kind", ["add", "again", "open"])
+def test_an_empty_answer_while_entering_never_forgets_an_open_copy(ex, monkeypatch, kind):
+    run(plan())
+    monkeypatch.setattr(bingx, "_positions", lambda: [])
+    said = run(plan(kind=kind, entry=20.0, post="x"))
+    assert at.held() == {"INJ-USDT|short"} and ex.stops("INJ-USDT") and len(ex.entries()) == 1 and "emin olamadım" in said[0]
+
+
+def test_a_position_that_shows_again_is_added_to(ex, monkeypatch):
+    run(plan(weight=.2))
+    answers = [[], [], [], []]
+    monkeypatch.setattr(bingx, "_positions", lambda: answers.pop() if answers else ex.positions())
+    assert "2. giriş" in run(plan(kind="add", weight=.2, post="x"))[-1]
+
+
+def test_the_next_trade_is_not_hit_by_what_is_left_of_the_old_one(ex):
+    """Its close was still waiting to be done when the target was hit, and the stop of the old trade was left on BingX."""
+    run(plan())
+    run(plan("ETH-USDT", entry=3000, stop=3300, weight=.5, post="e"))
+    at._wish("INJ-USDT", "short", "Alfa kapattı")
+    ex.pos[("INJ-USDT", "short")] = 0
+    old = ex.stops("INJ-USDT")[0]
+    assert "1. giriş" in run(plan(post="new", stop=22.0))[-1]
+    said = []
+    at._reclose(said.append)
+    assert ex.pos[("INJ-USDT", "short")] and not said and old["status"] == "CANCELLED" and len(ex.stops("INJ-USDT")) == 1
+
+
+def test_nothing_is_opened_beside_a_position_that_is_being_closed(ex):
+    run(plan())
+    at._wish("INJ-USDT", "short", "Alfa kapattı")
+    for kind in ("add", "again", "open"):
+        assert "daha kapanmadı" in run(plan(kind=kind, post=kind))[0]
+    assert len(ex.entries()) == 1
+
+
+@pytest.mark.parametrize("hedge", [False, True])
+def test_the_stop_still_works_after_a_partial_close(ex, hedge):
+    """The stop of the entry is for the old amount, and BingX refuses closing orders larger than the position."""
+    ex.hedge = hedge
+    for d in (at._fitted, at._bare, at._missing):
+        d.clear()
+    run(plan())
+    at._sync(lambda t: None)
+    assert len(ex.stops("INJ-USDT")) == 1                        # it fits: nothing is added
+    at._reduce("INJ-USDT", "short", .5, lambda t: None)
+    for _ in range(4):
+        at._sync(lambda t: None)
+    old, new = ex.stops("INJ-USDT")
+    assert new["closePosition"] == "true" and float(new["stopPrice"]) == old["stopPrice"] == 21 and "reduceOnly" not in new
+    ex.stopped()
+    assert ex.pos[("INJ-USDT", "short")] == 0
+
+
+def test_a_stop_bingx_does_not_take_leaves_the_old_one_and_is_not_tried_for_ever(ex, monkeypatch):
+    at._fitted.clear()
+    run(plan())
+    at._reduce("INJ-USDT", "short", .5, lambda t: None)
+    asked, said = [], []
+    monkeypatch.setattr(at, "_place", lambda o: (asked.append(o), (None, "BingX 110406: a stop exists"))[1])
+    for _ in range(6):
+        at._sync(said.append)
+    assert len(asked) == 3 and len(ex.stops("INJ-USDT")) == 1 and not said and at.held()
+
+
+def test_the_nearest_stop_covers_the_rest(ex):
+    at._fitted.clear()
+    run(plan(weight=.4, stop=30.0))
+    run(plan(kind="add", weight=.4, stop=22.0, post="b"))
+    at._reduce("INJ-USDT", "short", .3, lambda t: None)
+    at._sync(lambda t: None)
+    assert [float(o["stopPrice"]) for o in ex.stops("INJ-USDT") if o.get("closePosition")] == [22.0]
+
+
+def test_a_fill_that_races_the_cancel_is_not_bought_twice(ex):
+    ex.fill = False
+    real = ex.call
+
+    def call(m, pa, p=None):
+        if m == "DELETE" and ex.orders[str(p["orderId"])]["type"] == "LIMIT":
+            ex._fill(ex.orders[str(p["orderId"])])
+            raise at.BingXError(109421, "The specified order does not exist")
+        return real(m, pa, p)
+    ex.call = call
+    said = run(plan())
+    assert len(ex.entries()) == 1 and ex.pos[("INJ-USDT", "short")] == 6.2 and "açıldı" in said[-1]
+
+
+def test_a_stop_over_the_whole_position_needs_no_second_one(ex):
+    at._fitted.clear()
+    run(plan())
+    ex._new({"symbol": "INJ-USDT", "type": "STOP_MARKET", "stopPrice": 20.5, "quantity": 1, "positionSide": "BOTH",
+             "closePosition": "true"})
+    for _ in range(3):
+        at._sync(lambda t: None)
+    assert len(ex.stops("INJ-USDT")) == 2                        # he put it there in the app
+
+
+def test_a_stop_that_could_not_be_removed_does_not_close_the_next_trade(ex):
+    run(plan())
+    _busy_cancel(ex, 1)
+    said = []
+    at._close("INJ-USDT", "short", said.append, "Alfa kapattı")
+    assert "kapatıldı" in said[0] and len(ex.stops("INJ-USDT")) == 1          # BingX was busy: it is still there
+    run(plan(post="new", stop=23.0))
+    assert [float(o["stopPrice"]) for o in ex.stops("INJ-USDT")] == [23.0]
+
+
+@pytest.mark.parametrize("far", [6.2, 9.0])
+def test_his_own_stop_beside_the_one_of_the_entry_is_left_alone(ex, far):
+    at._fitted.clear()
+    run(plan())
+    ex.stops("INJ-USDT")[0]["origQty"] = str(far)
+    ex._new({"symbol": "INJ-USDT", "type": "STOP_MARKET", "stopPrice": 20.5, "quantity": 6.2, "positionSide": "BOTH"})
+    for _ in range(3):
+        at._sync(lambda t: None)
+    assert len(ex.stops("INJ-USDT")) == 2                        # a third one would stay behind when he moves his
+
+
+@pytest.mark.parametrize("first, second", [(21.0, 22.0), (22.0, 22.0)])
+def test_a_smaller_stop_reached_first_leaves_nothing_behind(ex, first, second):
+    """The larger one fits the position until the smaller one has closed a part of it."""
+    at._fitted.clear()
+    run(plan())
+    for o in ex.stops("INJ-USDT"):
+        o["status"] = "CANCELLED"
+    for px, q in ((first, 6.1), (second, 6.2)):
+        ex._new({"symbol": "INJ-USDT", "type": "STOP_MARKET", "stopPrice": px, "quantity": q, "positionSide": "BOTH"})
+    at._sync(lambda t: None)
+    ex.stopped()
+    assert ex.pos[("INJ-USDT", "short")] == 0

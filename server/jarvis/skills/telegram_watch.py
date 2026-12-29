@@ -23,6 +23,7 @@ FRESH = 20 * 60                         # after a longer outage an old post woul
 TRIES = 5                               # a post that cannot be read (model busy, BingX down) is tried again at least so often
 KEEP_ON = 20 * 60                       # and at least this long, with growing pauses: it may be a close of real money
 STUCK = 15 * 60                         # reading one round of posts never takes this long
+PAGE, MOST = 200, 3000                  # messages read in one round; after an outage of a busy group there can be more than a page
 MAX_IMAGE = 8 * 1024 * 1024
 WORTH = re.compile(r"[$#][A-Za-z]|\b(?:short|long)\w*|\bkapat|\bkapan|\bkapad|\bkurtul|\bk[aâ]r\w*|\bekle(?:di|me)|"
                    r"\bstop|\bpoz|\b[iİıI][sş]lem|\btp\s?\d?\b|\bhedef|\bçıkt[ıi]|\blikit|\bpatla|\bzarar|\brealize|\bsatt[ıi]", re.I)
@@ -172,7 +173,9 @@ async def _check(client, chat, entity, admins, notify):
         newest = await client.get_messages(entity, limit=1)
         _remember(key, newest[0].id if newest else 0)
         return False
-    new = [m async for m in client.iter_messages(entity, min_id=last, limit=200)]
+    new = [m async for m in client.iter_messages(entity, min_id=last, limit=PAGE)]
+    if len(new) >= PAGE:                                      # they come newest first: a full page may leave older ones out
+        new = [m async for m in client.iter_messages(entity, min_id=last, limit=MOST)]
     for post in _posts(new):
         if post[0].grouped_id and time.time() - post[-1].date.timestamp() < SETTLE:
             return True                                       # maybe more pictures are coming: look again soon

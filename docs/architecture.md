@@ -259,6 +259,26 @@ after ..."). Now:
 - A stop that could not be read is never reported as missing.
 - `trade durum` shows the wait; two refusals within an hour are a problem in `health?`.
 
+### When BingX is busy, silent or wrong
+
+29 Dec, a last look for what nobody had thought of. Five things were wrong; each was first reproduced on the fake exchange:
+
+- An addition after the price had moved more than about 8% looked "larger than planned", because the old part was counted with its
+  old value in USDT; some of it was closed again. Now it is counted in coins.
+- BingX can refuse a cancel with "system busy". The waiting limit order was then left there beside the market order that replaced
+  it, and both could fill. `_cancel` tries until BingX shows the order as over; until then nothing else is sent.
+- The stop of an entry keeps its amount after a partial close, and BingX refuses closing orders larger than the position (codes
+  101290 and 110203; its documentation does not say what happens to a stop that is triggered). `_fit` puts a second stop at the
+  same price that closes whatever is there (`closePosition`) and cancels nothing for it.
+- An empty list of positions while an entry was being made forgot an open copy, so the trader's close would have found nothing.
+- What was left of an old trade (its stop, or a close still waiting to be done) could hit the next one in the same coin.
+
+And in `telegram_watch.py`: messages come newest first, 200 at a time, so after an outage the older posts of a busy group were passed
+over. A full page is now read again up to 3000.
+
+`tests/test_faults.py` makes the exchange fail at random and ends the process in the middle of a job; after ten calm minutes no order
+may be left waiting, no position may be larger than planned, unwatched or without a stop, and what was closed must be closed.
+
 ### When the server itself is down
 
 Everything above reaches him through this server, so a dead server would be silent. `health` therefore sends a signal to
