@@ -199,6 +199,18 @@ bought or sold, and he is told.
 everything told twice. Steps that did something wrong with money: 1 in about 130 before 29 Dec, 1 in some thousands since. The
 reading of the posts by the model is taken as right there; it is not measured by this test.
 
+### How well the cards are read, and the diary
+
+29 Dec: the 61 cards the first trader posted in six months were held against what the weakest model had read from them. Side, coin
+and leverage were right on all 61; of the 122 entries and prices 120 were, and both misses were a thousands comma taken for a
+decimal point (`_thousands` corrects those). The other 9 pictures were the trader's portrait, from the preview of a link. They counted as a picture, so a
+post with only that skipped the rule for posts without a card. `_by_the_words` now sets `no_card`: no leverage, no profit and no
+price that is not already in the text or known from an earlier trade of that coin. The 287 posts give the same orders as before.
+
+`copytrade_posts.json` keeps the last 300 posts: the text, what was read, what was decided, the first line of what was told, and
+the error when the reading failed. `auto()` writes it after the orders are on their way, and a failure there is only logged.
+`trade günlük` (or `trade günlük 15`) shows them. "karar" is the decision; whether BingX filled it comes in its own message.
+
 ### Was he really called?
 
 The "hey jarvis" detector on the laptop is small and the microphone quiet: real calls score 0.34-0.93, and on 29 Dec talk in the

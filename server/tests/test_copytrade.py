@@ -385,7 +385,7 @@ def test_only_the_followed_trader_is_copied_the_other_is_reported(bx, monkeypatc
     monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
     monkeypatch.setattr(ct.autotrade, "note", lambda: "BEN AÇIYORUM")
     auto(bx, card("ZECUSDT", entry="100", new=True), sender="trader_Beta")
-    auto(bx, card("ZECUSDT", entry="100", new=True), sender="alfa_tg")
+    auto(bx, card("ZECUSDT", entry="100", leverage="20", new=True), sender="alfa_tg")
     assert [a[1]["trader"] for a in acts] == ["Alfa"]
     assert "Beta: ZEC SHORT" in bx.said[0] and "BEN AÇIYORUM" not in bx.said[0] and "BEN AÇIYORUM" in bx.said[1]
     auto(bx, card("ZECUSDT", entry="104", price="104.1"), sender="trader_Beta")              # nor an addition, nor again
@@ -893,11 +893,12 @@ def chats(mine, monkeypatch):
     storage.save(ct.STATE, dict(ct._load(), signals=[]))
     mine.held.clear()
 
-    def post(chat, text, hours=0.0, price=None, card_=True, **kw):
+    def post(chat, text, hours=0.0, price=None, card_=True, portrait=False, **kw):
         clock[0] += hours * 3600
         mine.price["ZEC-USDT"] = price or mine.price["ZEC-USDT"]
-        if card_ and "entry" in kw:
+        if card_ and "entry" in kw and not portrait:
             kw.setdefault("price", str(mine.price["ZEC-USDT"]))
+            kw.setdefault("leverage", "20")                   # every card of six months shows it
         mine.reads, mine.said[:], mine.orders[:] = [card("ZECUSDT", **kw)], [], []
         ct.auto(["card"] if card_ else [], text, "alfa", mine.said.append, src=chat)
         for a in mine.orders:
@@ -1041,3 +1042,72 @@ def test_a_trade_put_back_without_its_entry_does_not_break_the_reading(chats):
     ct._save(st)
     chats.post("A", "ZEC ekleme yaptım", hours=2, price=320, entry="310")
     assert "önce ?" in chats.said[0]
+
+
+# ---------------------------------------------------------------- a portrait is no card
+def test_the_portrait_of_a_shared_link_is_no_card(chats):
+    """9 of the 69 pictures in six months were the trader's portrait, from the preview of a link. A post with only that is a
+    post without a picture: it opens nothing unless its words do."""
+    chats.post("A", "ZEC short", price=300, entry="300", new=True)
+    chats.held.clear()                                                    # over here; the side below is a guess of the model
+    for kw in (dict(), dict(entry="300"), dict(entry="1.35")):
+        assert chats.post("A", "bu coinin stopunu 1.35 diye attım, zararda taşıyorum", hours=1, side="long",
+                          portrait=True, new=True, **kw) == [], kw
+        assert "yeni işlem değil" in chats.said[0]
+    assert chats.post("A", "zec tekrar shortladım 310$ dan", hours=1, price=310, entry="310", portrait=True, new=True) == ["open"]
+    chats.post("A", "ZEC kapattım", hours=1, status="closed")
+    chats.post("A", "zec tekrar shortladım", hours=30, price=350, entry="310", portrait=True, new=True)
+    assert "310" not in chats.said[0] and ct._load()["signals"][-1]["entry"] == 350             # 310 was copied from the older trade
+
+
+def test_a_real_card_without_words_still_opens(chats):
+    assert chats.post("A", "", price=300, entry="299.8", new=True) == ["open"]
+    chats.post("A", "ZEC kapattım", hours=1, status="closed")
+    assert chats.post("A", "", hours=30, price=350, entry="350", leverage=None, pnl_pct="-0.4", new=True) == ["open"]
+    chats.post("A", "ZEC kapattım", hours=1, status="closed")
+    assert chats.post("A", "", hours=30, price=400, entry="400", leverage=None, new=True) == ["open"]      # a price that is new
+    chats.held.clear()
+    chats.post("A", "", hours=90, price=400.5, entry="400", leverage=None, pnl_pct="-0.2")                 # the profit shows: a card
+    assert "yeni mi eski mi belli değil" in chats.said[0]
+
+
+# ---------------------------------------------------------------- the diary
+def test_the_diary_shows_what_was_read_and_decided(chats):
+    storage.save(ct.DIARY, [])
+    assert "Günlük boş" in brain.ask("trade günlük", store=False)
+    chats.post("A", "ZEC short", price=300, entry="300", stop="330", new=True)
+    chats.post("B", "günaydın", hours=1, card_=False)
+    chats.post("A", "ZEC yarısını kapattım", hours=1, status="closed", closed_pct="50")
+    chats.post("A", "ZEC kapattım", hours=1, status="closed")
+    rows = storage.load(ct.DIARY, [])
+    assert rows[0]["read"][0]["stop"] == 330 and rows[0]["src"] == "A" and rows[0]["pictures"] == 1 and "ZEC" in rows[0]["said"][0]
+    out = brain.ask("trade günlük 3", store=False)
+    assert "Son 3" in out and "okudum: ZECUSDT SHORT (kapandı) · karar: kapatma ZEC SHORT" in out
+    assert "(%50 kapandı) · karar: küçültme ZEC SHORT" in out and "açma" not in out
+    assert "karar: açma ZEC SHORT" in brain.ask("trade gunluk", store=False)
+
+
+def test_a_post_that_could_not_be_read_is_in_the_diary_once(chats, monkeypatch):
+    storage.save(ct.DIARY, [])
+
+    def down(*a, **kw):
+        raise RuntimeError("no model")
+    monkeypatch.setattr(ct, "_read", down)
+    for _ in range(3):
+        with pytest.raises(RuntimeError):
+            chats.post("A", "ZEC short", entry="300")
+    assert len(storage.load(ct.DIARY, [])) == 1 and "okuyamadım" in brain.ask("trade günlük", store=False)
+
+
+def test_a_broken_diary_costs_no_order(chats, monkeypatch):
+    real = storage.save
+    monkeypatch.setattr(storage, "save", lambda name, data: 1 / 0 if name == ct.DIARY else real(name, data))
+    assert chats.post("A", "ZEC short", price=300, entry="300", new=True) == ["open"]
+
+
+def test_the_diary_does_not_grow(chats, monkeypatch):
+    monkeypatch.setattr(ct, "DIARY_KEEP", 2)
+    storage.save(ct.DIARY, [])
+    for i in range(4):
+        chats.post("A", "post %d" % i, hours=1, card_=False)
+    assert [r["text"] for r in storage.load(ct.DIARY, [])] == ["«post 2»", "«post 3»"]

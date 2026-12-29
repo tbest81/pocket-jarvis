@@ -38,6 +38,8 @@ CHANGE = 0.10              # their size on a new card must differ this much to c
 DEFAULT_LEV = 10.0         # when the card shows no leverage
 KEEP = 120                 # signals remembered (to match closes and additions)
 LATE = 12 * 3600           # a trade posted while the server was down is still told this long afterwards
+DIARY, DIARY_KEEP = "copytrade_posts.json", 300
+DID_WORDS = {"open": "açma", "again": "yeniden girme", "add": "ekleme", "reduce": "küçültme", "close": "kapatma"}
 OFFER = 24 * 3600          # a trade that was only reported can be entered on his word ("trade gir ARC") this long
 CARRIED = 30 * 24 * 3600   # so long a post without a new trade in it can be about an earlier one of the same coin
 MAX_MESSAGES = 5           # trades in one post that each get a message
@@ -1049,7 +1051,7 @@ def _only_talk(it, parts, text):
     six months did."""
     text = text or ""
     opened = it.get("new") is True or DID.search(text) and not _CARRIES.search(text)
-    return not parts and not (opened and _SAYS[it["side"]].search(text))
+    return it.get("no_card", not parts) and not (opened and _SAYS[it["side"]].search(text))
 
 
 def _about(st, it, sym):
@@ -1081,10 +1083,19 @@ _MOVES = re.compile(r"\bstop\w*\s+(?:[^\s,.;]+\s+){0,4}?(?:giriş|çek|taşı|g�
 
 
 def _by_the_words(items, parts, text):
-    said = [_number(x) for x in re.findall(r"\d[\d.,]*", text)] if not parts else []
+    said = [_number(x) for x in re.findall(r"\d[\d.,]*", text)]
+    signals = _load()["signals"] if parts else []
+
+    def among(v, numbers):
+        return any(x and abs(x / v - 1) < 0.005 for x in numbers)
     for it in items:
-        for k in ("their_entry", "seen") if not parts else ():        # no picture and not in the words: it is the entry of the older
-            if it.get(k) and not any(x and abs(x / it[k] - 1) < 0.005 for x in said):        # trade, copied from the list
+        # The preview of a link brings the trader's portrait along (9 of 69 pictures): a picture that gave no leverage, no
+        # profit and no price that is new shows no position, and the post counts as one without a picture
+        known = [s.get("entry") for s in signals if _names(_short(s["symbol"])) & _names(it["name"])]
+        it["no_card"] = not parts or not it.get("leverage") and not it.get("pnl") and all(
+            among(it[k], said + known) for k in ("their_entry", "seen") if it.get(k))
+        for k in ("their_entry", "seen") if it["no_card"] else ():
+            if it.get(k) and not among(it[k], said):          # not in the words: the entry of the older trade, copied from the list
                 it[k] = None
         if it["closed"] and it.get("part") and _WHOLE.search(text):
             it["part"] = None                     # "I close the remaining 30% too" was carried out as a cut of 30%
@@ -1217,7 +1228,36 @@ def _keep_held():
             _save(st)
 
 
+def _diary(row, seen):
+    """What was written, what was read and what was decided, of the last posts: "trade günlük". Everything about it happens in
+    here, after the orders are on their way, so that failing costs nothing else."""
+    try:
+        keep = ("name", "side", "trader", "closed", "part", "their_entry", "seen", "stop", "leverage", "new", "doubt", "misread", "model")
+        row["read"] = [{k: it[k] for k in keep if it.get(k) not in (None, False)} for it in seen.get("items") or []]
+        row["did"] = [[a[0], a[1]["symbol"], a[1]["side"]] if isinstance(a[1], dict) else list(a[:3]) for a in seen.get("actions") or []]
+        row["said"] = [m.split("\n")[0][:160] for m in seen.get("msgs") or []]
+        with storage.lock(DIARY):
+            rows = storage.load(DIARY, [])
+            if rows and rows[-1].get("error") and rows[-1]["text"] == row["text"]:
+                rows.pop()                                         # the same post, tried again
+            storage.save(DIARY, [*rows, row][-DIARY_KEEP:])
+    except Exception as e:
+        log("copytrade", "diary:", repr(e)[:120])
+
+
 def auto(parts, text, sender, notify, late=0, talk=True, src=""):
+    """_auto(), written down."""
+    row, seen = {"t": time.time(), "who": sender[:60], "src": src, "text": _quote(text, 400), "pictures": len(parts)}, {}
+    try:
+        return _auto(parts, text, sender, notify, late, talk, src, seen)
+    except Exception as e:
+        row["error"] = str(e)[:120]
+        raise
+    finally:
+        _diary(row, seen)
+
+
+def _auto(parts, text, sender, notify, late, talk, src, seen):
     """A post telegram_watch found. Raises when reading or prices fail, so the watcher tries the post again.
     late: how many seconds ago it was written, when that was too long ago (the server was down). What they closed
     meanwhile must still be closed; a trade they opened is told but not entered (he can: "trade gir")."""
@@ -1241,6 +1281,7 @@ def auto(parts, text, sender, notify, late=0, talk=True, src=""):
         if missed:
             notify(missed)
         return int(bool(missed))
+    seen["items"] = items
     _by_the_words(items, parts, text)
     _confirm_cuts(items, parts, text)
     _confirm_sides(items, parts, text)              # the only-reported ones too: he may let me in with "trade gir"
@@ -1248,6 +1289,7 @@ def auto(parts, text, sender, notify, late=0, talk=True, src=""):
     account = _account()
     msgs = _handle(items, _prices(), _equity(), auto_post=True, actions=actions, post=(sender + "|" + text)[:300], late=late,
                    account=None if account is None else _open_keys(account), src=src, text=text)
+    seen.update(actions=actions, msgs=msgs)
     for m in msgs + [missed] * bool(missed):
         try:
             notify(m)
@@ -1510,6 +1552,19 @@ def _cmd_forget(text, m):
         s["trader"], _short(s["symbol"]), s["side"].upper(), _when(s["t"]))
 
 
+def _cmd_diary(text, m):
+    rows = storage.load(DIARY, [])[-min(int(m.group("n") or 6), 20):]
+    out = []
+    for r in reversed(rows):
+        read = ", ".join("%s %s%s" % (it["name"], it["side"].upper(), " (%%%g kapandı)" % (it["part"] * 100) if it.get("part")
+                         else " (kapandı)" if it.get("closed") else "") for it in r.get("read") or [])
+        did = ", ".join("%s %s %s" % (DID_WORDS.get(k, k), _short(sym), side.upper()) for k, sym, side in r["did"])
+        out.append("%s *%s*%s %s\n   okudum: %s · karar: %s" % (
+            _when(r["t"]), _trader(r["who"]), " 🖼" * bool(r["pictures"]), r["text"][:160] if len(r["text"]) > 2 else "(yazısız)",
+            "⚠️ okuyamadım" if r.get("error") else read or "işlem yok", did or "bir şey yapma"))
+    return "📒 *Son %d gönderi*\n%s" % (len(out), "\n".join(out)) if out else "Günlük boş, bundan sonraki gönderileri yazacağım."
+
+
 def _cmd_go(text, m):
     """He says it in his own words ("X'in işlemine girebilirsin"). Real money: nothing is opened on a sentence that
     could mean something else; the answer is the exact command, and no model gets to promise anything."""
@@ -1547,6 +1602,7 @@ def _cmd_help(text, m):
             "*Otomatik işlem* (Telegram'daki işlemleri kendim açarım)\n"
             "• trade deneme: hesaplar, BingX'e test emri yollarım, gerçek emir yok\n"
             "• trade gir ARC: sadece haber verdiğim bir işleme (son 24 saat) senin onayınla girerim\n"
+            "• trade günlük: son gönderiler, ne okuduğum ve ne yaptığım\n"
             "• trade unut ARC: yanlış okuduğum bir haberi listeden silerim, açık işlemlere dokunmam\n"
             "• trade kontrol: küçük bir gerçek işlem açıp hemen kapatırım, zincir çalışıyor mu görürsün\n"
             "• trade canlı: gerçek emir · trade dur: durdur\n"
@@ -1799,6 +1855,7 @@ COMMANDS = [
     (re.compile(r"^\W*%s\W+(?:durum\w*|status|rapor\w*)\W*$" % _T, re.I), _cmd_status),
     (re.compile(r"^\W*%s\W+(?:kontrol|check)\W*$" % _T, re.I), _cmd_check),
     (re.compile(r"^\W*%s\W+(?:gir|onay)(?:\W+(?P<sym>[A-Za-z0-9]{1,20}))?\W*$" % _T, re.I), _cmd_enter),
+    (re.compile(r"^\W*%s\W+(?:g[üu]nl[üu][kğ]\w*|diary)(?:\W+(?P<n>\d{1,2}))?\W*$" % _T, re.I), _cmd_diary),
     (re.compile(r"^\W*%s\W+unut\W+\$?(?P<sym>[A-Za-z0-9]{1,20})\W*$" % _T, re.I), _cmd_forget),
     (re.compile(r"^\W*%s\W+liq\W+(?P<x>\d+(?:[.,]\d+)?)\s*x?\W*$" % _T, re.I), _cmd_liq),
     (re.compile(r"^\W*%s\W+bire\s?bir\W*$" % _T, re.I), _cmd_exact),

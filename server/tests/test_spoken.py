@@ -120,7 +120,8 @@ def test_settings_are_asked_too(mic, monkeypatch, said, what):
 
 def test_every_command_that_changes_something_is_asked(mic):
     """A command added later must be put on one of the two sides, not forgotten."""
-    quiet = {"_cmd_photo", "_cmd_post", "_cmd_text", "_cmd_status", "_cmd_help", "_cmd_go", "_cmd_close_words", "_cmd_unclear"}
+    quiet = {"_cmd_diary", "_cmd_photo", "_cmd_post", "_cmd_text", "_cmd_status", "_cmd_help", "_cmd_go", "_cmd_close_words",
+             "_cmd_unclear"}
     asked = {"_cmd_check", "_cmd_enter", "_cmd_liq", "_cmd_exact", "_cmd_share", "_cmd_bank", "_cmd_follow", "_cmd_mode", "_cmd_close",
              "_cmd_forget"}
     assert {h.__name__ for _, h in copytrade.COMMANDS + at.COMMANDS} == quiet | asked
