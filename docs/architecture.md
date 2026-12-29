@@ -162,6 +162,13 @@ the name, also as his accent makes it sound ("Carvis"), at the start, after "hey
 `called: false`, nothing is said, and `voice.log` has the line "not called" with what was heard instead. This is one request, as
 before. (In the first version the model itself judged; it refused two calls with scores of 0.94 and 0.92.)
 
+### When the talk is over
+
+After an answer Jarvis listens for a few seconds without being called, so that one can simply go on talking. A sentence made only
+of closing words ("okay, thank you Jarvis", "that's all for today", "teşekkürler, bu kadar"; `farewell` in `speech_text.py`) ends
+that: he says one short line, which needs no model, and waits for the next "hey jarvis". "Thanks, and what about ARC?" goes on. A
+"no, thanks" to his own question still goes to the server first, because a trade may be waiting there for the answer.
+
 ### Trade commands said aloud
 
 A microphone can mishear, so `spoken.py` stands in front of every spoken message: "trade kapat HOME", but also "close HOME" or

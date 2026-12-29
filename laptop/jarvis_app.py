@@ -31,7 +31,7 @@ from instance import LOCK_PORT, _bring_to_front, _show_requests, _wake_running_c
 from common import SERVER, SR, STATE, bubble, log, recent  # noqa: E402,F401
 from server_link import ensure_tunnel, think, transcribe, tunnel_watchdog  # noqa: E402,F401
 from speech_text import (CLOSE_DOC_RE, HALLUC, NONSPEECH, SHORT_CMD_RE, WAKE_RE, YES_NO_RE,  # noqa: E402,F401
-                         _fix_misheard, _local_failed, _speakable, _tts_chunks)
+                         _fix_misheard, _local_failed, _speakable, _tts_chunks, farewell)
 import jarvis_hud
 try:
     import local_commands as lc
@@ -152,8 +152,9 @@ def voice_loop():
             short_ok = bool(SHORT_CMD_RE.fullmatch(text.strip(" .,!?")))   # "pause", "next", "durdur"... in follow-up
             if not short_ok and STATE.get("asked") and YES_NO_RE.fullmatch(text.strip(" .,!?")):
                 short_ok = True        # answering Jarvis's own question ("yes", "evet", "no")
-            if (not text or (len(text.split()) < min_words and not short_ok)
-                    or not short_ok and re.sub(r"[^a-z ]", "", text.lower()).strip() in HALLUC):
+            over = farewell(text)      # "okay, thank you": answered, and then he waits to be called again
+            if not over and (not text or (len(text.split()) < min_words and not short_ok)
+                             or not short_ok and re.sub(r"[^a-z ]", "", text.lower()).strip() in HALLUC):
                 log("heard: <nothing useful>", text[:40])
                 STATE["ui"] = "idle"
                 continue
@@ -164,10 +165,7 @@ def voice_loop():
             recent("You: " + command)
             if VOICE_SUBTITLES:
                 bubble("> " + command, 2.5)
-            if re.search(r"\b(goodbye|go to sleep|stop listening|shut down)\b", command.lower()):
-                say("Going quiet. Say hey Jarvis when you need me.")
-                continue
-            local = lc.handle(command) if lc else None
+            local = over if over and not STATE.get("asked") else lc.handle(command) if lc else None
             if local is not None:
                 reply = talk.note(command, local)
             else:
@@ -178,11 +176,11 @@ def voice_loop():
             STATE["asked"] = reply.rstrip().endswith("?")
             if VOICE_SUBTITLES:
                 bubble(reply)
-            if local is None or SPEAK_LOCAL or _local_failed(local):
+            if local is None or over or SPEAK_LOCAL or _local_failed(local):
                 say(reply)
             else:
                 STATE["ack"] = time.time()
-            STATE["follow"] = not (lc and lc.music_on(local or ""))      # a song would be heard as his next words
+            STATE["follow"] = not over and not (lc and lc.music_on(local or ""))     # a song would be heard as his next words
             STATE["follow_min"] = 3
             STATE["follow_until"] = time.time() + FOLLOW_UP if STATE["follow"] else 0.0
             STATE["ui"] = "idle"

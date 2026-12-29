@@ -1,6 +1,6 @@
 """Text rules: misheard words, command patterns, and turning an answer into something worth speaking."""
+import random
 import re
-
 
 SPEAK_MAX = 650     # 400 cut normal answers mid-way (24 Dec); longer ones end with a pointer to the screen
 # Artists he plays: kept for item 8 (better speech recognition), to hint the transcriber at these names.
@@ -23,6 +23,30 @@ SHORT_CMD_RE = re.compile(r"(?:pause|stop|resume|continue|next|skip|previous|lou
                           re.I)
 CLOSE_DOC_RE = re.compile(r"^\W*(?:please\s+)?(?:close|clear|forget|end|drop)\W+(?:the\s+|that\s+|this\s+)?"
                           r"(?:doc|docs|dock|doc\.|document|dodge|pdf|file|duck)\b", re.I)
+
+# "Okay, thank you Jarvis", "that's all for today", "teşekkürler, bu kadar": the talk is over, and he listens again only when he
+# is called (29 Dec: thanked, he kept listening and answered a "meow"). The whole sentence must be made of such words, so
+# "thanks, and what about ARC?" goes on.
+_OVER = [
+    (r"good ?night|i(?:'?m| am) (?:going|off) to (?:bed|sleep)|iyi geceler|iyi uykular", ["Good night, sir."]),
+    (r"good ?bye|bye(?:[ -]bye)?|see you(?: later| soon| tomorrow)?|(?:talk|speak) to you (?:later|soon|tomorrow)|bay ?bay"
+     r"|g[öo]r[üu][şs][üu]r[üu]z|ho[şs][çc]a ?kal|kendine iyi bak", ["Goodbye, sir.", "Until later, sir."]),
+    (r"thanks?(?: you| u)?(?: (?:very|so) much| a lot)?|(?:i )?appreciate it|te[şs]ekk[üu]r(?:ler| ederi[mz])?|sa[ğg] ?ol(?:un)?"
+     r"|eyvallah", ["Anytime, sir.", "My pleasure, sir.", "You are welcome, sir."]),
+    (r"that(?:'?s| is|'?ll be| will be) (?:all|it|enough)|nothing(?: else| more)?|(?:i'?m|i am|we'?re|we are) (?:done|finished)"
+     r"|never ?mind|enough|stop listening|(?:you can )?(?:go to sleep|rest|go now)|shut down|bu kadar|hepsi bu(?: kadar)?"
+     r"|ba[şs]ka (?:bir ?[şs]ey )?yok|yeter(?:li)?|bo[şs] ?ver|dinlemeyi b[ıi]rak|sohbet bitti", ["Very well, sir."])]
+_AROUND = (r"ok(?:ay)?|alright|all right|great|perfect|nice|good(?: job| work)?|cool|well(?: done)?|got it|no|so|oh|then|and"
+           r"|for (?:now|today|tonight|that|everything|your (?:help|time)|the help)|sir|man|bro|buddy|my friend"
+           r"|tamam(?:d[ıi]r)?|peki|g[üu]zel|s[üu]per|kanka|knk|[şs]imdilik|bug[üu]nl[üu]k|hay[ıi]r|[çc]ok|o zaman|her [şs]ey i[çc]in")
+
+
+def farewell(text):
+    """What to say when he ends the talk with this sentence, or None when he does not."""
+    said = WAKE_RE.sub("sir", text.replace("’", "'")).replace("İ", "i").strip()
+    if len(said) > 100 or not re.fullmatch(r"\W*(?:(?:%s|%s)(?:\W+|$))+" % ("|".join(w for w, _ in _OVER), _AROUND), said, re.I):
+        return None
+    return next((random.choice(answers) for words, answers in _OVER if re.search(r"\b(?:%s)\b" % words, said, re.I)), None)
 
 
 def _local_failed(t):

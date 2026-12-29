@@ -495,6 +495,57 @@ def test_a_clear_call_is_believed_without_asking_the_server():
     assert len(sent[0][0]) > 2.0 * m.audio_mod.SR + 16 * m.audio_mod.BLOCK      # the call goes along all the same
 
 
+@pytest.mark.parametrize("said, over", [
+    ("Okay. Thank you, Jarvis.", True), ("Thanks.", True), ("Great, thank you so much for your help, sir", True),
+    ("That's all for today", True),
+    ("No, that’s it, thanks", True), ("Good night, Jarvis.", True), ("Okay bye bye", True), ("nothing else, thank you", True),
+    ("I'm going to bed, good night", True), ("Never mind.", True), ("Teşekkürler, bu kadar.", True), ("tamam kanka sağ ol", True),
+    ("İyi geceler Jarvis", True), ("görüşürüz", True), ("Tamamdır, teşekkür ederim, başka bir şey yok", True),
+    ("Thanks, and what about ARC?", False), ("okay", False), ("no", False), ("Jarvis", False), ("good job", False), ("", False),
+    ("How do you say goodbye in Italian?", False), ("shut down the computer", False), ("should I go to sleep now?", False),
+    ("play Thank You by Dido", False), ("yeter mi bu para", False), ("I have enough", False)])
+def test_what_ends_a_talk(said, over):
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_farewell")
+    line = m.farewell(said)
+    assert bool(line) is over and (not over or line.endswith("sir.") and len(line) < 30)
+
+
+def test_the_words_that_end_a_talk_are_checked_quickly():
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_farewell_speed")
+    t0 = time.time()
+    assert m.farewell("okay so good good no no thank you " * 2 + "good good good good x") is None
+    assert m.farewell("thank you " * 500) is None and time.time() - t0 < 0.5
+
+
+@pytest.mark.parametrize("thanks", ["Okay. Thank you, Jarvis.", "Thank you."])        # the short one was thrown away as a noise before
+def test_after_a_thank_you_he_waits_to_be_called_again(thanks):
+    """29 Dec 15:59: thanked, he kept listening and answered a "meow"."""
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_thanks")
+    noted = []
+    m.talk.note = lambda command, reply: noted.append(command) or reply
+    sent, asked = _loop(m, [CALL + GAP + WORDS, WORDS, WORDS],
+                        ["Jarvis, what time is it?", thanks, ""], gap=40)
+    # (this detector is woken by any loud sound; what counts is that the third one had to wake him, it was no follow-up)
+    assert [wake for _, wake in sent] == [True, False, True]
+    assert asked == ["what time is it?"] and noted == [thanks]
+
+
+def test_a_no_thanks_to_his_question_still_reaches_the_server():
+    """"Yes or no?" - "No, thanks": the waiting trade must be cancelled there, then the talk is over."""
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_no_thanks")
+    m.STATE["asked"] = True
+    sent, asked = _loop(m, [CALL + GAP + WORDS, WORDS], ["Jarvis, no, thanks", ""], gap=40)
+    assert asked == ["no, thanks"] and [wake for _, wake in sent] == [True, True]
+
+
+def test_the_result_of_a_position_has_one_sign():
+    hud = load(os.path.join(APP, "jarvis_hud.py"), "hud_pnl")
+    assert hud.pnl_line({"pnl": -0.0, "pnl_pct": -0.5}) == ("PnL +0 USDT  (-0.5%)", False)
+    assert hud.pnl_line({"pnl": 1.25, "pnl_pct": 13.7}) == ("PnL +1.25 USDT  (+13.7%)", True)
+    assert hud.pnl_line({"pnl": -1.89, "pnl_pct": -159.8}) == ("PnL -1.89 USDT  (-159.8%)", False)
+    assert hud.pnl_line({}) == ("PnL +0 USDT  (+0%)", True)
+
+
 def test_an_old_call_is_not_sent_again():
     import numpy as np
     m = load(os.path.join(APP, "jarvis_app.py"), "app_old_call")

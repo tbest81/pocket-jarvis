@@ -79,6 +79,12 @@ def get_tasks(d):
     return [{"text": i.get("text", "-"), "done": bool(i.get("done", False)), "ts": i.get("ts")} for i in items[:30]]
 
 
+def pnl_line(pos):
+    """The result of a position as text, and whether it is a gain. (It once showed "+0 USDT (+-0.5%)".)"""
+    pnl, pct = (pos.get("pnl") or 0) + 0.0, (pos.get("pnl_pct") or 0) + 0.0
+    return "PnL %+g USDT  (%+g%%)" % (pnl, pct), (pnl or pct) >= 0
+
+
 def countdown(ts):
     """'23d 14h 05m' until an epoch timestamp; None if no timestamp."""
     if not ts:
@@ -199,12 +205,10 @@ class BingXCard(Card):
                 p.drawText(QRectF(22, y, r.width() - 44, 22), Qt.AlignLeft | Qt.AlignVCenter,
                            pos.get("side", "-") + "  " + pos.get("symbol", "-") +
                            ("  " + str(pos.get("leverage")) + "x" if pos.get("leverage") else ""))
-                pnl = pos.get("pnl", 0) or 0
-                sign = "+" if pnl >= 0 else ""
+                line, good = pnl_line(pos)
                 p.setFont(QFont("Segoe UI", 11))
-                p.setPen(QPen(GOOD if pnl >= 0 else BAD, 0))
-                p.drawText(QRectF(22, y + 21, r.width() - 44, 20), Qt.AlignLeft | Qt.AlignVCenter,
-                           "PnL " + sign + str(pnl) + " USDT  (" + sign + str(pos.get("pnl_pct", 0)) + "%)")
+                p.setPen(QPen(GOOD if good else BAD, 0))
+                p.drawText(QRectF(22, y + 21, r.width() - 44, 20), Qt.AlignLeft | Qt.AlignVCenter, line)
                 y += row_h
         p.setPen(QPen(TEXT, 0))
         p.setFont(QFont("Segoe UI", 11))
