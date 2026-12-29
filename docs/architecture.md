@@ -279,6 +279,23 @@ over. A full page is now read again up to 3000.
 `tests/test_faults.py` makes the exchange fail at random and ends the process in the middle of a job; after ten calm minutes no order
 may be left waiting, no position may be larger than planned, unwatched or without a stop, and what was closed must be closed.
 
+### The whole chain at once
+
+Each part had its own tests, and still every look found something, because the faults were between the parts.
+`tests/test_whole_chain.py` runs all of it together: posts in both chats, the watcher, the decision, the orders, the exchange, with
+failures at any call and the process ending anywhere, also at every write to disk. What the trader really has is known, so it can be
+said whether the copies follow him. On 29 Dec it found:
+
+- "INJ short" written again weeks later, without a card, had the same order id as the first time, so the order was taken for a
+  repeat and left out without a word. The id now comes from the number of the Telegram message (`uid`).
+- A restart between the decision and the order left "Giriyorum" as the last thing he heard. `begin()` writes down what was decided
+  before the post is remembered as done, and `_cut_off()` tells him what never went out. It only tells; nothing is sent late.
+- An entry interrupted by an outage of more than ten minutes was given up after a single failed look, and the open position with it.
+  Now it takes ten tries before he is asked to look too, and Jarvis goes on trying for a day.
+
+What stays open, on purpose: when a close is told only in the chat that has never told the trade, and the trade before it on that
+coin ended within a day, it cannot be known which of the two is meant. Nothing is closed then, and he gets the command for it.
+
 ### When the server itself is down
 
 Everything above reaches him through this server, so a dead server would be silent. `health` therefore sends a signal to

@@ -56,7 +56,7 @@ OPEN_SIZE = 3.0            # all positions in the account together, times the ba
 SLACK = 1.02               # an order may be this much above the planned size (rounding), never more
 WAIT = 120                 # seconds a post-only entry may wait to be filled
 POLL = 3
-GIVE_UP = 600              # seconds an interrupted entry is looked after before he is asked to look himself
+GIVE_UP = 600              # seconds (and 10 tries) an interrupted entry is looked after before he is asked to look too
 GONE = 4                   # rounds (half a minute each) a copy must be missing on BingX before it counts as closed
 DOUBT = 10                 # tries to close a position BingX does not show while its stop is still there
 _locks = {}
@@ -143,6 +143,7 @@ def _load():
     st.setdefault("held", {})              # "SYM|side" -> {"entries", "notional", "trader", "stop", "risk" (USDT at the stop)}
     st.setdefault("done", [])              # clientOrderIds already used
     st.setdefault("pending", {})           # entries sent but not finished: _recover() completes them after a crash
+    st.setdefault("begun", {})             # "SYM|side" -> [kind, t]: decided but not sent yet; told when a restart cut it off
     st.setdefault("closing", {})           # "SYM|side" -> {"why", "t", "n" (failed tries), "next", "told"}: _reclose() finishes them
     return st
 
@@ -560,7 +561,8 @@ def _open(p, notify):
         return
     qty, notional, why = _sized(want, rule, price)
     if why:
-        notify("🚫 *%s* · açmadım, %s." % (name, why))
+        notify("🚫 *%s* · eklemedim, bu coinde sınırına geldin." % name if held and want < eq * p["weight"] / 2 else
+               "🚫 *%s* · açmadım, %s." % (name, why))
         return
     if not dry:                                   # every check passed: only now is the account touched
         if not held:
@@ -585,6 +587,7 @@ def _open(p, notify):
     held = dict(held, coins=amount) if held else None
     log("autotrade", "opening:", plan)                   # he already got the card (copytrade); the next message is the result
     _pending(cid, {"p": p, "qty": qty, "held": held, "name": name, "t": time.time()})
+    _begun({key: None})                           # from here on _recover() finishes it
     _enter(p, sym, side, hedge, rule, qty, cid, order, notify, name, held)
     _pending(cid, None)                           # not reached when something failed on the way: _recover() looks at it
 
@@ -702,13 +705,19 @@ def _recover(notify):
             _pending(cid, None)
         except Exception as e:
             log("autotrade", "not recovered yet:", cid, repr(e)[:150])
-            if time.time() - w["t"] > GIVE_UP and not bingx.busy_for():      # cut off by BingX: looked at when it answers again
+            _tried[cid] = _tried.get(cid, 0) + 1
+            if time.time() - w["t"] > GIVE_UP and _tried[cid] >= 10 and not w.get("told") and not bingx.busy_for():
+                notify("🚨 %s: yarım kalan emri BingX'ten doğrulayamadım. BingX'i aç, pozisyona ve stopa kendin bak; ben de bakmaya "
+                       "devam ediyorum." % w["name"])
+                _pending(cid, dict(w, told=True))             # an open position is never forgotten: looked at for a day more
+            elif time.time() - w["t"] > 24 * 3600 and _tried[cid] >= 10:
                 _pending(cid, None)
-                notify("🚨 %s: yarım kalan emri BingX'ten doğrulayamadım. BingX'i aç, pozisyona ve stopa kendin bak." % w["name"])
         finally:
             lock.release()
 
 
+_tried = {}                                       # clientOrderId -> failed looks at an interrupted entry in this process
+_born = [time.time()]                             # when this process started
 _missing, _bare = {}, {}                          # "SYM|side" -> rounds in a row without the position / without its stop
 _fitted = {}                                      # "SYM|side" -> (coins, how often a stop over the whole position was tried for them)
 _stops = {}                                       # "SYM|side" -> (price of the stop order on BingX or None, when it was looked at)
@@ -784,7 +793,7 @@ def _sync(notify):
 
 def _watch(notify):
     while True:
-        for job in (_recover, _reclose, _sync) if not bingx.busy_for() else ():
+        for job in (_recover, _reclose, _sync, _cut_off) if not bingx.busy_for() else ():
             try:
                 job(notify)
             except Exception as e:
@@ -931,6 +940,12 @@ def _reduce(sym, side, share, notify):
 
 # ---------------------------------------------------------------- entry points
 def _run(fn, sym, notify, *a):
+    _work(fn, sym, notify, *a)
+    if fn is not _close:
+        _begun({"%s|%s" % ((a[0]["symbol"], a[0]["side"]) if fn is _open else a[:2]): None})
+
+
+def _work(fn, sym, notify, *a):
     with _lock(sym):                              # one job per coin at a time: an addition waits for the entry
         for left in (2, 1, 0):
             try:
@@ -948,6 +963,42 @@ def _run(fn, sym, notify, *a):
                 return
 
 
+def _begun(what):
+    """{"SYM|side": [kind, t]} is written down, {"SYM|side": None} taken off. Only for telling him: it must never cost an order."""
+    try:
+        with storage.lock(STATE):
+            st = _load()
+            st["begun"].update(what)
+            st["begun"] = {k: v for k, v in st["begun"].items() if v}
+            _save(st)
+    except Exception as e:
+        log("autotrade", "not written down:", repr(e)[:100])
+
+
+def begin(actions):
+    """Called before copytrade remembers a post as done. If the process ends between that and the order, the post is not read as news
+    again and the order never goes out: 29 Dec he would have seen "Giriyorum" and nothing after it. (A close is safe: _keep_held.)"""
+    what = {"%s|%s" % ((a[1]["symbol"], a[1]["side"]) if isinstance(a[1], dict) else a[1:3]): [a[0], time.time()] for a in actions
+            if a[0] != "close"}
+    if what and mode() != "off" and _creds()[0]:
+        _begun(what)
+
+
+def _cut_off(notify):
+    """Tells him what was decided and never sent: cut off by a restart, or lost in this run (no job takes an hour). Two minutes after
+    the start: until then the post may be read again."""
+    if time.time() - _born[0] < 120:
+        return
+    for key, (kind, t) in list(_load()["begun"].items()):
+        if t >= _born[0] and time.time() - t < 3600:
+            continue                                              # of this run: its job is on the way
+        _begun({key: None})
+        name = key.replace("-USDT|", " ").upper()
+        notify("⚠️ *%s*: tam onlar küçültürken yarıda kaldım, sende de küçülttüm mü emin değilim. BingX'ten bir bak." % name
+               if kind == "reduce" else "⚠️ *%s*: tam buna girerken yarıda kaldım, girmedim. Hâlâ istersen: *trade gir %s*" % (
+                   name, name.split()[0]))
+
+
 def _priced_again(p):
     """The plan of an entry that had to wait, with the price of now: too far from the trader's entry, and it is not opened."""
     bid, ask = _book(p["symbol"])
@@ -963,9 +1014,11 @@ def submit(actions, notify):
     ("reduce", symbol, side, share, trader)."""
     if mode() == "off" or not _creds()[0]:
         return
+    begin(actions)                                # (again for a post; for "trade gir" the first time)
     for a in actions:
         who = a[-1] if a[0] in ("close", "reduce") else None       # one trader closing his UNI must not close the copy of the other
         if who and _load()["held"].get("%s|%s" % (a[1], a[2]), {}).get("trader", who) not in (who, "?"):
+            _begun({"%s|%s" % (a[1], a[2]): None})
             continue
         if a[0] == "reduce":
             _spawn(_reduce, a[1], notify, a[1], a[2], a[3], notify)

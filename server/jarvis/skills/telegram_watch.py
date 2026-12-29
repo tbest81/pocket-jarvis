@@ -143,7 +143,8 @@ async def _handle(client, chat, post, notify):
             text += "\n(This is a reply to an earlier post: %s)" % parent.message[:500]
     sender = _sender(first, chat)
     try:
-        n = await asyncio.to_thread(copytrade.auto, parts, text, sender, notify, src=str(chat["id"]), **late)
+        n = await asyncio.to_thread(copytrade.auto, parts, text, sender, notify, src=str(chat["id"]),
+                                    uid="%s/%s" % key, **late)
         log("telegram", "post %d read, %d trades" % (first.id, n))
         _tries.pop(key, None)
         return True

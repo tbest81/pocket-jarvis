@@ -577,9 +577,32 @@ def test_a_running_entry_is_left_alone_and_a_busy_bingx_is_asked_again(ex, monke
     at._recover(said.append)
     assert said == [] and len(at._load()["pending"]) == 1
     monkeypatch.setattr(at, "GIVE_UP", -1)
+    at._tried.clear()
+    for _ in range(9):
+        at._recover(said.append)
+    assert not said                                              # after a long outage one failed look is no reason to give up
+    for _ in range(9):
+        at._recover(said.append)
+    assert len(said) == 1 and "kendin bak" in said[0]
+    ex.call = real                                               # and the open position is not forgotten either
     at._recover(said.append)
-    assert "kendin bak" in said[0] and not at._load()["pending"]
-    ex.call = real
+    assert "açıldı" in said[1] and at.held() == {"INJ-USDT|short"} and not at._load()["pending"]
+
+
+def test_an_interrupted_entry_is_let_go_after_a_day(ex, monkeypatch):
+    crash(ex, monkeypatch, "_wait_fill")
+    at._tried.clear()
+    ex.call = lambda m, pa, p=None: (_ for _ in ()).throw(at.BingXError(100500, "System busy"))
+    with storage.lock(at.STATE):
+        st = at._load()
+        for w in st["pending"].values():
+            w.update(t=at.time.time() - 25 * 3600, told=True)
+        at._save(st)
+    said = []
+    for _ in range(10):
+        assert at._load()["pending"]
+        at._recover(said.append)
+    assert not at._load()["pending"] and not said
 
 
 def test_a_finished_entry_leaves_nothing_pending(ex):
@@ -1375,7 +1398,7 @@ def test_a_trade_being_closed_is_not_put_back_on_the_list(inside, monkeypatch):
     assert not inside.asked_open()
 
 
-def test_the_watcher_does_all_three_jobs_even_when_one_breaks(monkeypatch):
+def test_the_watcher_does_all_its_jobs_even_when_one_breaks(monkeypatch):
     done = []
 
     class Stop(BaseException):
@@ -1391,10 +1414,11 @@ def test_the_watcher_does_all_three_jobs_even_when_one_breaks(monkeypatch):
     monkeypatch.setattr(at, "_recover", job("recover", OSError("x")))
     monkeypatch.setattr(at, "_reclose", job("reclose", ValueError("x")))
     monkeypatch.setattr(at, "_sync", job("sync"))
+    monkeypatch.setattr(at, "_cut_off", job("cut off"))
     monkeypatch.setattr(at.time, "sleep", lambda s: (_ for _ in ()).throw(Stop()))
     with pytest.raises(Stop):
         at._watch(print)
-    assert done == ["recover", "reclose", "sync"]
+    assert done == ["recover", "reclose", "sync", "cut off"]
 
 
 # ---------------------------------------------------------------- 28 Dec: the coin called just "H"
@@ -2016,3 +2040,96 @@ def test_a_smaller_stop_reached_first_leaves_nothing_behind(ex, first, second):
     at._sync(lambda t: None)
     ex.stopped()
     assert ex.pos[("INJ-USDT", "short")] == 0
+
+
+def test_an_addition_beyond_the_limit_is_called_that(ex):
+    run(plan(weight=.2, cap=.205, stop=40.0))
+    assert "sınırına geldin" in run(plan(kind="add", weight=.2, cap=.205, stop=40.0, post="b"))[0]
+
+
+# ---------------------------------------------------------------- cut off by a restart before the order was sent
+def _restarted(monkeypatch, later=200):
+    now = at.time.time()
+    monkeypatch.setattr(at, "_born", [now + 1])
+    monkeypatch.setattr(at.time, "time", lambda: now + later)
+
+
+@pytest.mark.parametrize("action, words", [
+    (("open", plan()), "tam buna girerken yarıda kaldım, girmedim. Hâlâ istersen: *trade gir INJ*"),
+    (("add", plan(kind="add")), "trade gir INJ"), (("reduce", "INJ-USDT", "short", .5, "Alfa"), "emin değilim")])
+def test_what_a_restart_cut_off_is_told_once(ex, monkeypatch, action, words):
+    at.begin([action])
+    said = []
+    at._cut_off(said.append)
+    assert not said                                              # this run is still at it
+    _restarted(monkeypatch, 60)
+    at._cut_off(said.append)
+    assert not said                                              # the post may be read again
+    _restarted(monkeypatch)
+    at._cut_off(said.append)
+    at._cut_off(said.append)
+    assert len(said) == 1 and words in said[0] and "INJ SHORT" in said[0]
+
+
+def test_what_was_carried_out_or_can_be_finished_is_not_called_cut_off(ex, monkeypatch):
+    at.begin([("open", plan()), ("close", "ETH-USDT", "short", "Alfa")])
+    assert list(at._load()["begun"]) == ["INJ-USDT|short"]       # a close is found again by itself
+    crash_at = at._enter
+    monkeypatch.setattr(at, "_enter", lambda *a: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        at._open(plan(), lambda t: None)
+    assert at._load()["pending"] and not at._load()["begun"]     # _recover() looks after it from here
+    monkeypatch.setattr(at, "_enter", crash_at)
+    at.begin([("reduce", "INJ-USDT", "short", .5, "Alfa")])
+    at._run(at._reduce, "INJ-USDT", lambda t: None, "INJ-USDT", "short", .5, lambda t: None)
+    assert not at._load()["begun"]
+    at.begin([("open", plan())])
+    now, said = at.time.time(), []
+    monkeypatch.setattr(at, "_born", [now - 5000])
+    monkeypatch.setattr(at.time, "time", lambda: now + 900)
+    at._cut_off(said.append)
+    assert not said and at._load()["begun"]                      # BingX is slow: the job of this run is still at it
+    monkeypatch.setattr(at.time, "time", lambda: now + 3700)
+    at._cut_off(said.append)
+    assert "yarıda kaldım" in said[0] and not at._load()["begun"]
+    at.begin([("open", plan())])
+    at._run(at._open, "INJ-USDT", lambda t: None, plan(misread=True), lambda t: None)
+    assert not at._load()["begun"]                               # refused, and he was told so
+
+
+def test_writing_it_down_never_costs_an_order(ex, monkeypatch):
+    done = []
+    monkeypatch.setattr(at, "_spawn", lambda *a: done.append(a[1]))
+    monkeypatch.setattr(at, "_save", lambda st: 1 / 0)
+    at.submit([("open", plan())], lambda t: None)
+    assert done == ["INJ-USDT"]
+    at._set
+    monkeypatch.undo()
+
+
+def test_what_is_submitted_is_written_down_and_what_is_not_his_taken_off(ex, monkeypatch):
+    monkeypatch.setattr(at, "_spawn", lambda *a: None)           # the process ends before the job runs
+    at.submit([("open", plan())], lambda t: None)
+    assert list(at._load()["begun"]) == ["INJ-USDT|short"]
+    storage.save(at.STATE, {"mode": "live", "held": {"INJ-USDT|short": {"entries": 1, "trader": "Beta"}}})
+    at.submit([("reduce", "INJ-USDT", "short", .5, "Alfa")], lambda t: None)
+    assert not at._load()["begun"]                               # the copy is of the other trader
+
+
+def test_with_the_automatic_part_off_nothing_is_written_down(ex):
+    storage.save(at.STATE, {"mode": "off"})
+    at.begin([("open", plan())])
+    assert not at._load()["begun"]
+
+
+def test_the_same_words_weeks_later_are_a_new_trade(word):
+    """"DOGE short" without a card: its order had the same id as the one weeks before and was silently left out."""
+    def post(text, uid, **kw):
+        word.reads.update(dict(entry=None, stop=None, target=None, leverage=None, new=True, side="short", status="open"), **kw)
+        copytrade.auto([], text, "alfa", word.said.append, src="1", uid=uid)
+        return bool(word.pos.get(("DOGE-USDT", "short")))
+    for n in range(3):
+        assert post("DOGE short açtım", "1/%d" % n)
+        size = word.pos[("DOGE-USDT", "short")]
+        assert post("DOGE short açtım", "1/%d" % n) and word.pos[("DOGE-USDT", "short")] == size       # the same post read twice
+        assert not post("DOGE kapattım", "1/x%d" % n, status="closed", new=None)

@@ -53,18 +53,19 @@ class Client:
 def seen(monkeypatch):
     storage.save(tw.STATE, {"-100": 0})
     tw._tries.clear()
-    calls, lates, chats = [], [], []
+    calls, lates, chats, uids = [], [], [], []
 
-    def auto(parts, text, sender, notify, late=False, src=""):
+    def auto(parts, text, sender, notify, late=False, src="", uid=""):
         if seen_error[0]:
             raise seen_error[0]
         calls.append((len(parts), text, sender))
         lates.append(late)
         chats.append(src)
+        uids.append(uid)
         return 1
     seen_error = [None]
     monkeypatch.setattr(copytrade, "auto", auto)
-    return pytypes.SimpleNamespace(calls=calls, late=lates, chats=chats, error=seen_error, said=[])
+    return pytypes.SimpleNamespace(calls=calls, late=lates, chats=chats, uids=uids, error=seen_error, said=[])
 
 
 def check(client, seen, admins=frozenset({ADMIN}), chat=CHAT):
@@ -103,6 +104,11 @@ def test_an_album_is_one_post_and_is_waited_for(seen):
 def test_a_single_post_is_read_at_once(seen):
     check(Client(msg(1, "$UNI Short", age=0)), seen)
     assert len(seen.calls) == 1
+
+
+def test_every_post_goes_on_with_its_own_number(seen):
+    check(Client(msg(1, "$UNI Short"), msg(2, "$UNI Short"), msg(3, "", True, group=9), msg(4, "", True, group=9)), seen)
+    assert seen.uids == ["-100/1", "-100/2", "-100/3"]
 
 
 def test_no_post_is_lost_when_a_busy_group_wrote_much_during_an_outage(seen):

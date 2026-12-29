@@ -980,6 +980,7 @@ def _handle(items, prices, equity, auto_post, actions=None, post="", late=0, acc
                 it["fresh"] = (sym, price)
                 if copied:
                     actions.append(("open", _plan(it, sym, price, st, "open", post)))
+        autotrade.begin(actions)
         _save(st)
     for who, more in dict.fromkeys((w, m) for w, _, _, m in idle):
         out.insert(0, _nothing_done(who, [(n, s) for w, n, s, m in idle if (w, m) == (who, more)], text, more=more))
@@ -1245,11 +1246,11 @@ def _diary(row, seen):
         log("copytrade", "diary:", repr(e)[:120])
 
 
-def auto(parts, text, sender, notify, late=0, talk=True, src=""):
+def auto(parts, text, sender, notify, late=0, talk=True, src="", uid=""):
     """_auto(), written down."""
     row, seen = {"t": time.time(), "who": sender[:60], "src": src, "text": _quote(text, 400), "pictures": len(parts)}, {}
     try:
-        return _auto(parts, text, sender, notify, late, talk, src, seen)
+        return _auto(parts, text, sender, notify, late, talk, src, uid, seen)
     except Exception as e:
         row["error"] = str(e)[:120]
         raise
@@ -1257,10 +1258,12 @@ def auto(parts, text, sender, notify, late=0, talk=True, src=""):
         _diary(row, seen)
 
 
-def _auto(parts, text, sender, notify, late, talk, src, seen):
+def _auto(parts, text, sender, notify, late, talk, src, uid, seen):
     """A post telegram_watch found. Raises when reading or prices fail, so the watcher tries the post again.
     late: how many seconds ago it was written, when that was too long ago (the server was down). What they closed
-    meanwhile must still be closed; a trade they opened is told but not entered (he can: "trade gir")."""
+    meanwhile must still be closed; a trade they opened is told but not entered (he can: "trade gir").
+    uid: the post's own number, for the order ids: "INJ short" written again weeks later is a new trade, and until 29 Dec its
+    order was taken for the old one sent twice, and silently left out."""
     _expire()
     _keep_held()
     if late > LATE and not any(s["open"] for s in _load()["signals"]):
@@ -1287,7 +1290,7 @@ def _auto(parts, text, sender, notify, late, talk, src, seen):
     _confirm_sides(items, parts, text)              # the only-reported ones too: he may let me in with "trade gir"
     actions = []
     account = _account()
-    msgs = _handle(items, _prices(), _equity(), auto_post=True, actions=actions, post=(sender + "|" + text)[:300], late=late,
+    msgs = _handle(items, _prices(), _equity(), auto_post=True, actions=actions, post=uid or (sender + "|" + text)[:300], late=late,
                    account=None if account is None else _open_keys(account), src=src, text=text)
     seen.update(actions=actions, msgs=msgs)
     for m in msgs + [missed] * bool(missed):
