@@ -167,10 +167,23 @@ def _known():
         return []
 
 
+_TALK = re.compile(r"\b(?:what|how|who|which|why|when|where|does|did|is|are|was|were|ne|nas[ıi]l|neden|m[ıi]|mu|m[üu])\b", re.I)
+
+
 def mentions_trades(text):
-    """Is a trade or one of the coins in it? Only then is the transcriber told the commands and asked to listen once more. Told
-    before it had heard anything, it wrote "trade durum" for a word it could not make out (29 Dec, twice)."""
-    return bool(_MENTIONS.search(text) or _coins(text, _known()))
+    """May it be a command about a trade or one of the coins? Only then is the transcriber told the commands and asked to listen once more.
+    Told before it had heard anything, it wrote "trade durum" for a word it could not make out (29 Dec, twice), and told while he
+    was just talking it wrote "ARC HOME short" for "our HOME short" (30 Dec). So a longer sentence or a question stays as it was heard,
+    and a coin that is new beside one already heard is not believed (adds_a_coin)."""
+    said = re.sub(r"^\W*(?:(?:hey|hi|ok|okay)\W+)?jarvis\W*", "", text, flags=re.I)
+    return len(said.split()) <= 8 and not _TALK.search(said) and bool(_MENTIONS.search(said) or _coins(said, _known()))
+
+
+def adds_a_coin(heard, again):
+    """Did the second listening put another coin beside the one that was there already?"""
+    known = _known()
+    first = set(_coins(heard, known))
+    return bool(first) and first < set(_coins(again, known))
 
 
 def hint():

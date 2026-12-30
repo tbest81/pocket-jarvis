@@ -139,17 +139,19 @@ def _violation(question, reply, called):
     return None
 
 
-def _generate(contents, deep):
+def _generate(contents, deep, spoken_to=False):
     """llm.Result for these contents. Deep questions race the strong models first, with the fast models
-    joining later as backups; if a fast model ends up answering, the strong ones rest for a while."""
+    joining later as backups; if a fast model ends up answering, the strong ones rest for a while.
+    spoken_to: he stands there and waits, so the fast models join after the first strong one."""
     system = prompt.build(registry.rules())
     if deep and time.time() >= _strong_rest_until[0]:
-        # two strong models first, then the fast ones join: a stalled strong chain costs at most ~8 s
+        # two strong models first, then the fast ones join: a stalled strong chain costs at most ~8 s, spoken ~4 s
         fast = [m for m in config.FAST_MODELS if m not in config.STRONG_MODELS]
-        chain = config.STRONG_MODELS[:2] + fast + config.STRONG_MODELS[2:]
+        first = 1 if spoken_to else 2             # (30 Dec: "what's your opinion?" was answered after ten seconds)
+        chain = config.STRONG_MODELS[:first] + fast + config.STRONG_MODELS[first:]
         res = llm.run(contents, models=chain, deadline_s=config.FAST_DEADLINE, system=system, tools=registry.TOOLS,
                       hedge_after=config.DEEP_HEDGE)
-        if res.model not in config.STRONG_MODELS:
+        if res.model not in config.STRONG_MODELS and not spoken_to:
             _strong_rest_until[0] = time.time() + config.STRONG_REST
             log("brain", "strong models too slow (%s answered); strong rest %d min" % (res.model, config.STRONG_REST // 60))
         return res
@@ -159,7 +161,9 @@ def _generate(contents, deep):
 
 # 24 Dec: spoken to on the laptop, the model said "we are talking on WhatsApp": both send the same /ask
 PC_NOTE = ("(Channel: he is talking to you by voice on his laptop right now, not on WhatsApp. Your answer is read "
-           "aloud there and shown on the laptop screen; keep it short and speakable.)")
+           "aloud there and shown on the laptop screen; keep it short and speakable. What he said was written down by a machine and may "
+           "hold a misheard word, above all a name, a coin or a Turkish word: take it as he must have meant it and do not mention it; "
+           "if it makes no sense at all, ask him in one short sentence what he meant.)")
 TYPED_NOTE = ("(Channel: he is typing to you in the Jarvis window on his laptop right now, not on WhatsApp. Your answer is "
               "shown in that small window; keep it short.)")
 
@@ -177,7 +181,7 @@ def answer(text, doc_part=None, deep=None, via=None):
     ahead = registry.ahead(text)
     for name, said in ahead:
         contents[-1].parts.append(llm.part_text(AHEAD_NOTE % (name, said)))
-    res = _generate(contents, deep)
+    res = _generate(contents, deep, via == "pc-voice")
     reply, called = res.text, [name for name, _ in ahead] + res.called
     problem = _violation(text, reply, called)
     if problem is None:
@@ -188,7 +192,7 @@ def answer(text, doc_part=None, deep=None, via=None):
             "that you cannot.)" % why)
     contents[-1].parts.append(llm.part_text(note))
     try:
-        res2 = _generate(contents, deep)
+        res2 = _generate(contents, deep, via == "pc-voice")
     except (llm.LLMUnavailable, llm.LLMBadRequest):
         return HONEST_FAIL
     reply2, called2 = res2.text, called + res2.called

@@ -19,6 +19,7 @@ import urllib.request
 
 from .. import config, llm, spoken, storage
 from ..log import log
+from . import scribe
 
 VOICE_FILE = "wa_voice.txt"
 ELEVEN_KEY = config.secret_path("elevenlabs.key")
@@ -65,19 +66,30 @@ def _written(part, asked, seconds):
                                 hedge_after=config.CHAT_HEDGE))
 
 
-def _route_transcribe(req):
-    audio = base64.b64decode(req.get("audio_b64", ""))
-    part = llm.types.Part.from_bytes(data=audio, mime_type=(req.get("mime") or "audio/ogg").split(";")[0])
-    wake = bool(req.get("wake"))
+def by_gemini(audio, mime, wake):
+    part = llm.types.Part.from_bytes(data=audio, mime_type=mime)
     asked = WAKE_PROMPT if wake else TRANSCRIBE_PROMPT
     text = _written(part, asked, 25)
     if spoken.mentions_trades(text):          # his commands are in no dictionary: once more, now with their names
         try:
             again = _written(part, asked + spoken.hint(), 8)
-            if not NONSPEECH.match(again) and (CALLED.match(again) or not CALLED.match(text)):
+            if not NONSPEECH.match(again) and (CALLED.match(again) or not CALLED.match(text)) and not spoken.adds_a_coin(text, again):
                 text = again
         except Exception as e:
             log("voice", "second listening failed:", repr(e)[:120])
+    return text
+
+
+def _route_transcribe(req):
+    audio, mime = base64.b64decode(req.get("audio_b64", "")), (req.get("mime") or "audio/ogg").split(";")[0]
+    wake, text = bool(req.get("wake")), None
+    if scribe.chosen() == "scribe":
+        try:
+            text = scribe.listen(audio, mime)
+        except Exception as e:
+            log("voice", "Scribe did not answer, Gemini listens:", repr(e)[:200])
+    if text is None:
+        text = by_gemini(audio, mime, wake)
     if wake:
         m = CALLED.match(text)
         said = m.group("said").strip() if m else ""

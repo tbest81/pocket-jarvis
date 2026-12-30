@@ -43,7 +43,7 @@ def _timed(fn):
     wrapper._timed = True
     return wrapper
 
-ORDER = ["reminders", "school", "activity", "weather", "market", "bingx", "news", "web", "mail", "pc", "voice", "docs", "quiz",
+ORDER = ["reminders", "school", "activity", "weather", "market", "bingx", "news", "web", "mail", "pc", "voice", "scribe", "docs", "quiz",
          "trader_words", "copytrade", "autotrade", "telegram_watch", "usage", "health", "briefing"]
 
 AHEAD_WAIT = 2.5             # seconds he waits for such a tool at most; then the model is asked without it and can still call it

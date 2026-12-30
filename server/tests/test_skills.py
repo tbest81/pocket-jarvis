@@ -769,7 +769,7 @@ def test_a_question_spoken_on_the_laptop_says_so_to_the_model(monkeypatch):
     """24 Dec: asked by voice on the PC, the model answered "we are talking on WhatsApp"."""
     seen = []
 
-    def fake(contents, deep):
+    def fake(contents, deep, spoken_to):
         seen.append(" ".join(getattr(p, "text", "") or "" for p in contents[-1].parts))
         return llm.Result("Sure, sir.", [], "fake")
     monkeypatch.setattr(brain, "_generate", fake)

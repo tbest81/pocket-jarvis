@@ -39,13 +39,20 @@ A skill is a plain module that may define:
 
 Mail sending is a command, not a tool: `draft_mail` only stores a draft; "send"/"gönder" from him sends it.
 
-Skills: reminders, school, activity, weather, market, bingx, news, web, mail, pc, voice, docs, quiz, trader_words, copytrade,
+Skills: reminders, school, activity, weather, market, bingx, news, web, mail, pc, voice, scribe, docs, quiz, trader_words, copytrade,
 autotrade, telegram_watch, usage, health, briefing.
 
 **Speed.** A question that needs his BingX account for sure (`AHEAD` of a skill) has it read before the model is asked, from what the
 watcher read last; until then the model asked for it itself and an answer took two rounds. For what he waits for, answers and
 transcriptions, the next model joins after 1.5 seconds without an answer (`CHAT_HEDGE`), and the first one that is ready counts. A trade
-card is not read that way: there a quicker, weaker model must not overtake the strong ones.
+card is not read that way: there a quicker, weaker model must not overtake the strong ones. A deep question goes to the strong models
+first; asked aloud, the fast ones join after 4 seconds instead of 8, because he stands there and waits.
+
+**What he said.** `skills/voice.py` has the recording written down by Gemini. A short sentence that may be a trade command is listened to
+once more with the commands and his coins named (`spoken.mentions_trades`); in longer talk these names would be put into his mouth ("our
+HOME short" became "ARC HOME short"). The model is told that the text was written by a machine and may hold a misheard word. The second
+transcriber, ElevenLabs Scribe (`skills/scribe.py`), is off until `laptop/record_sentences.py` has shown on his own voice that it makes fewer
+mistakes; then he may switch to it, and Gemini takes over whenever it does not answer within 6 seconds.
 
 **Copy trading** (`telegram_watch`, `copytrade`, `autotrade`, `trader_words`) has its own page: [copy-trading.md](copy-trading.md). The one rule
 that concerns everything else: the model has no order tool, only code sends orders.
@@ -182,6 +189,7 @@ ids, so that nothing is done twice after a restart.
 | `echo.py` | takes the laptop's own music out of the microphone sound |
 | `voice_id.py` | is it the owner who calls? The speaker model, his profile, learning it from the recording |
 | `record_room.py` | records the owner's calls, in silence and over music |
+| `record_sentences.py` | he reads twelve sentences, both transcribers write them down, the mistakes are counted; `record_sentences.py gemini` goes back |
 | `activity.py` | which kind of program is in front and for how long, for the server's `skills/activity.py` |
 | `talk.py` | what makes the window and WhatsApp one Jarvis: noting local commands, showing both conversations, files and pictures |
 | `audio.py` | microphone stream, recording a command, the openWakeWord "hey jarvis" detector (loaded without its training libraries, which made start-up slow), playing answers |

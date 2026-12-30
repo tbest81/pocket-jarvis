@@ -303,6 +303,7 @@ def watcher(clean, monkeypatch):
     monkeypatch.setattr(health.urllib.request, "Request",
                         lambda url, **k: real(url.replace("https://watch.test", base), **k))
     monkeypatch.setattr(health, "_watch", {"checked": NOON, "wa": NOON, "ok": 0.0, "error": ""})
+    monkeypatch.setattr(health.notify, "_failing", [0.0, 0.0])                # what an earlier test could not send
     yield w
     srv.shutdown()
     srv.server_close()

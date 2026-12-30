@@ -103,6 +103,7 @@ Tavily (web search), BingX read-only key (and, for automatic copy trades, a seco
 3. Laptop: Python venv in `laptop/.venv` with `laptop/requirements.txt`, settings in
    `%USERPROFILE%\jarvis-data\laptop.env`, SSH key access to the server, then `install_shortcut.ps1`.
    `record_room.py`, run once with Jarvis closed, teaches it your voice; without it everybody can call.
+   `record_sentences.py` compares Gemini and ElevenLabs Scribe on your voice and lets you pick the better transcriber.
 
 ## Privacy and security
 
