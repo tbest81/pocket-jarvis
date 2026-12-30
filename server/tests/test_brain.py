@@ -82,6 +82,7 @@ def run(text, script, **kw):
     fake.seen.clear()
     FakeModels.followups = {}
     brain._strong_rest_until[0] = 0
+    llm._resting.clear()                    # a model an earlier test sent to rest
     return brain.ask(text, store=False, **kw)
 
 

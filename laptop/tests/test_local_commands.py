@@ -89,7 +89,9 @@ def load(path, name):
     mod.open_target = lambda n: calls.append(("open", n)) or "open"
     mod.webbrowser = type(sys)("fake_webbrowser")             # own fake per module (the real one is shared)
     mod.webbrowser.open = lambda url: calls.append(("browser", url))
-    mod.time.sleep = lambda s: None
+    # a clock of its own: without a pause in the shared one, the loops of every other test file would run on without a rest
+    mod.time = type(sys)("fake_time")
+    mod.time.__dict__.update(vars(time), sleep=lambda s: None)
     mod._say_now = lambda t: None
     return mod, calls
 

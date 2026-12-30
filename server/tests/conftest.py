@@ -61,4 +61,5 @@ def fresh_autotrade():
     for kept in (autotrade._missing, autotrade._bare, autotrade._stops, autotrade._fitted, autotrade._tried):
         kept.clear()
     autotrade._dual[:] = [None, 0.0]
+    telegram_watch._info.update(state="kurulu değil", seen=0.0, told=False)
     yield
