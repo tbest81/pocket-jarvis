@@ -15,6 +15,13 @@ HALLUC = {"thank you", "thanks for watching", "thank you for watching", "thanks 
           "you", "bye", "okay", "so", "yeah", "hmm", "uh", "oh", "um"}
 
 
+def made_up(text, seconds):
+    """More words than anybody can say in this time: the transcriber invented them. 30 Dec: 1.7 s after "pause", the last second of it
+    silence, became "can you find the lyrics for the song ...?". On the 432 sentences in voice.log this finds 14, all of them such
+    inventions ("I'll see you in the next video"). A recording ends with a second of silence."""
+    return len(text.split()) > 3 + 5 * max(0.0, seconds - 1.0)
+
+
 YES_NO_RE = re.compile(r"(?:yes|yeah|yep|sure|do it|go ahead|confirm|no|nope|cancel|evet|tamam|olur|yap|hayır|hayir|iptal)"
                        r"(?:,? (?:please|sir|jarvis))?", re.I)
 SHORT_CMD_RE = re.compile(r"(?:pause|stop|resume|continue|next|skip|previous|louder|quieter|"

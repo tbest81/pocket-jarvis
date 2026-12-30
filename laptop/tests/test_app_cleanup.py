@@ -360,7 +360,7 @@ def _one_command(name, local, playing=False):
     m.audio_mod.wake_model_present = lambda: True
     m.audio_mod.stream = types.SimpleNamespace(read=lambda n: (np.full((n, 1), 0.01, dtype=np.float32), None))
     m.STATE.update(listening=True, busy=False, follow=False)
-    heard = [np.full(8000, 0.2, dtype=np.float32)]
+    heard = [np.full(32000, 0.2, dtype=np.float32)]
     m.wait_for_wake = lambda: bool(heard) or (_ for _ in ()).throw(Stop())
     windows = []
     m.listen = lambda *a, **k: heard.pop() if heard else windows.append(1) or (_ for _ in ()).throw(Stop())

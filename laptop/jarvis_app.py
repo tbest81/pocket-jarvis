@@ -29,7 +29,7 @@ from instance import LOCK_PORT, _bring_to_front, _show_requests, _wake_running_c
 from common import SERVER, SR, STATE, bubble, log, recent  # noqa: E402,F401
 from server_link import ensure_tunnel, think, transcribe, tunnel_watchdog  # noqa: E402,F401
 from speech_text import (CLOSE_DOC_RE, HALLUC, NONSPEECH, SHORT_CMD_RE, WAKE_RE, YES_NO_RE,  # noqa: E402,F401
-                         _fix_misheard, _local_failed, _speakable, _tts_chunks, farewell)
+                         _fix_misheard, _local_failed, _speakable, _tts_chunks, farewell, made_up)
 import jarvis_hud
 try:
     import local_commands as lc
@@ -152,6 +152,10 @@ def _understood(sound, need, called):
         log("heard: <nothing useful>", text[:40])
         STATE["ui"] = "idle"
         return None
+    if made_up(text, len(sound) / SR + 0.5 * called):            # (called: his first words may lie before the recording)
+        log("heard: <made up, more words than fit into %.1fs>" % (len(sound) / SR), text[:60])
+        STATE["ui"] = "idle"
+        return None
     log("heard:", text)
     command = _fix_misheard(text)
     return "close doc" if CLOSE_DOC_RE.match(command) else command, over
@@ -173,7 +177,9 @@ def _carry_out(command, over):
         say(reply)
     else:
         STATE["ack"] = time.time()
-    STATE["follow"] = not over and not (lc and lc.music_on(local or ""))     # a song would be heard as his next words
+    playing = bool(lc and lc.music_on(local or ""))                          # a song would be heard as his next words
+    # What is done here ("pause", "volume 50") ends the talk; he listens on only after an answer, a question or a failure
+    STATE["follow"] = not over and not playing and (local is None or STATE["asked"] or _local_failed(local))
     STATE["follow_min"] = 3
     STATE["follow_until"] = time.time() + FOLLOW_UP if STATE["follow"] else 0.0
     STATE["ui"] = "idle"

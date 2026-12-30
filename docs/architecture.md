@@ -113,6 +113,9 @@ of closing words ("okay, thank you Jarvis", "that's all for today", "teşekkürl
 that: he says one short line, which needs no model, and waits for the next "hey jarvis". "Thanks, and what about ARC?" goes on. A
 "no, thanks" to his own question still goes to the server first, because a trade may be waiting there for the answer.
 
+What the laptop does by itself ("pause", "volume 50") ends the talk as well, unless it failed or he asks something back. And a sentence with
+more words than anybody can say in the recorded time (`made_up`) is dropped: the transcriber sometimes makes a whole question of a noise.
+
 ### Background jobs
 
 market (prices every 1 s, alerts every 5 s), bingx (positions every 2 s; a close counts only after 3 missing snapshots, and its result is
