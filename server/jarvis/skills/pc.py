@@ -193,4 +193,5 @@ RULE = ("PC: his laptop can be controlled with pc_command, pc_screenshot, pc_sen
         "(look_at_screen, or its picture is already in the chat); pc_screenshot sends him the picture. Report the tool's "
         "actual result; if it starts with FAILED, say it did NOT work. A powered-off PC cannot be turned on remotely. For "
         "pc_power confirmations ask him and wait for his reply.")
-CLAIMS = [claim(r"PC|computer|laptop|spotify|screen(?:shot)?", {"pc_command", "pc_screenshot", "pc_send_file", "pc_power"})]
+CLAIMS = [claim(r"PC|computer|laptop|spotify|screen(?:shot)?", {"pc_command", "pc_screenshot", "pc_send_file", "pc_power",
+                                                                             "do_in_browser"})]

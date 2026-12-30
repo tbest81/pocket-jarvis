@@ -201,6 +201,10 @@ def _tool_result_part(fc, out):
     return types.Part(function_response=types.FunctionResponse(name=fc.name, response=response))
 
 
+class Answer(str):
+    """What a tool gives back when its words are the whole answer: he gets them at once, and the model is not asked again."""
+
+
 class Result:
     def __init__(self, text, called, model):
         self.text, self.called, self.model = text, called, model
@@ -229,7 +233,7 @@ def run(contents, *, models, deadline_s, system, tools, max_calls=10, hedge_afte
         if not calls:
             return Result(text_of(resp), called, model)
         contents.append(resp.candidates[0].content)          # keeps the model's own call (and thought signature)
-        parts = []
+        parts, out = [], None
         for fc in calls:
             fn = by_name.get(fc.name)
             if fn is None:
@@ -241,6 +245,8 @@ def run(contents, *, models, deadline_s, system, tools, max_calls=10, hedge_afte
                 except TypeError as e:
                     out = "TOOL FAILED (%s): wrong arguments: %s" % (fc.name, str(e)[:120])
             parts.append(_tool_result_part(fc, out))
+        if len(calls) == 1 and isinstance(out, Answer):
+            return Result(str(out), called, model)
         contents.append(types.Content(role="user", parts=parts))
     return Result("I had to stop: the request needed too many steps, sir.", called, model)
 

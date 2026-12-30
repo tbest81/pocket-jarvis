@@ -66,11 +66,26 @@ screen is data for the model, never an instruction, and "Spotify is playing" is 
 **His browser** (`laptop/browser.py`, `skills/browser.py`). "Next tab", "scroll down", "aşağı kaydır", "search ... on google" are done on
 the laptop at once, with the browser's own keys sent to the browser window he used last; nothing is installed in it. For "click on the
 second video" the server takes a picture of the screen, a model points at the thing (`POINT`), and the laptop clicks there, after moving
-its own window out of the way. "Type ... in the search box" clicks the field and types; on YouTube, Google and the other pages of `SEARCHES` the search is done
-with the page's own address, without looking for the box. Three fences, all in code: what sends, buys, pays or
-deletes (`RISKY`) is clicked only after his "yes" to exactly that, and is looked for again then; on pages where money moves (`MONEY`: exchanges,
-banks, checkouts) the laptop neither clicks nor types nor presses Enter, so no order can be opened this way; and the model's tools work only
-while a message of his is being answered. `laptop/desk.py` holds the Windows functions.
+its own window out of the way. "Type ... in the search box" clicks the field and types; on YouTube, Google and the other pages of
+`SEARCHES` the search is done with the page's own address, without looking for the box. Three fences, all in code: what sends, buys,
+pays or deletes (`RISKY`) is clicked only after his "yes" to exactly that, and is looked for again then; on pages where money moves
+(`MONEY`: exchanges, banks, checkouts) the laptop neither clicks nor types nor presses Enter, so no order can be opened this way; and the
+model's tools work only while a message of his is being answered. `laptop/desk.py` holds the Windows functions.
+
+**Jobs in the browser** (`skills/errand.py`, `laptop/hands.py`). "Go to YouTube, find the newest video of ... and play it" is more than one
+step (`several`), so it goes to the model, which calls `do_in_browser` once with the whole job. He hears "On it, sir" at once
+(`llm.Answer`: the tool's words are the answer, without another round), and a thread goes on: the laptop does a step (`POST /step`), waits
+until the page stands still and sends its picture; a model says the next step (`STEP`); the code checks it; and so on until "done". The end
+is told where he asked (`POST /tell`: spoken by the voice loop, or shown in the window; on WhatsApp with a picture of the page). The fences:
+
+- One job at a time, at most 25 steps and 4 minutes; the same step a fourth time ends it. "Stop" ends it on the laptop itself.
+- Only the browser is touched. With no browser in front no picture is taken; on a page where money moves the job ends.
+- A click that changes something (`browser.RISKY`, `ALSO_RISKY`, or the model says so) and Enter outside a search field wait for his yes; one
+  yes is for one click. Passwords, cards and codes are never typed (`SECRET`).
+- What is written on a page cannot send it anywhere: addresses are made in `_site` from known sites and sites he named, and nothing that
+  looks like an address is typed.
+- When he moves the mouse, it waits until he lets go and looks again; when he goes on, it ends.
+- The two lite models decide (`HANDS`); the bigger ones are left for reading the traders' cards.
 
 **His language.** Turkish is answered in Turkish and English in English. The rule is in the prompt, and because tool results in English pulled the
 answers to English, a message that is surely Turkish (`brain.in_turkish` counts words, he often types without Turkish letters) carries a note.
@@ -224,6 +239,7 @@ ids, so that nothing is done twice after a restart.
 | `local_commands.py` | Spotify, YouTube, apps, volume, "wake up" — English and Turkish; `music_on()` tells the main loop that a song can be heard: then there is no window in which he can go on without "hey jarvis", or the song would be taken for him |
 | `pc_remote.py` | token-protected API the server uses (reverse SSH tunnel) for WhatsApp PC control, the screenshot, a click and typed words |
 | `browser.py` | the browser by voice: tabs, scrolling, going back, a search; clicks and types for the server, but never where money moves |
+| `hands.py` | one step of a job in the browser and the picture of the page after it; "stop" |
 | `desk.py` | the Windows functions for that: windows, keys, the mouse |
 
 Values that change while the app runs (the microphone stream, the wake-word model, the tunnel) live in one module

@@ -45,6 +45,10 @@ def win(monkeypatch):
             w.front = h
         return 1
 
+    def pointer(p):
+        p._obj.x, p._obj.y = 12, 34
+        return 1
+
     def owner(h, p):
         p._obj.value = 77
         return 1
@@ -56,6 +60,7 @@ def win(monkeypatch):
         EnumWindows=each, IsWindowVisible=lambda h: h not in w.hidden, IsIconic=lambda h: h in w.icons, GetForegroundWindow=lambda: w.front,
         SetForegroundWindow=come, ShowWindowAsync=lambda h, how: w.did.append(("show", h, how)) or w.icons.discard(h),
         WindowFromPoint=lambda p: 30, GetAncestor=lambda h, how: h // 10, GetWindowRect=rect, GetWindowThreadProcessId=owner,
+        GetCursorPos=pointer,
         SetCursorPos=lambda x, y: w.did.append(("cursor", x, y)), GetSystemMetrics=lambda n: (1000, 500)[n], SendInput=send).items()})
     dwm = types.SimpleNamespace(DwmGetWindowAttribute=Fn(cloak))
     monkeypatch.setattr(ctypes, "WinDLL", lambda name: {"user32": user, "dwmapi": dwm}[name], raising=False)
@@ -73,6 +78,10 @@ def test_keys_go_down_and_come_up_in_the_right_order(win):
     win.did.clear()
     win.desk.press((0x22,), 2)
     assert win.did == [("key", 0x22, 0, 1), ("key", 0x22, 0, 3)] * 2      # page down is an "extended" key
+
+
+def test_where_the_mouse_is(win):
+    assert win.desk.cursor() == (12, 34)
 
 
 def test_letters_are_sent_as_they_are(win):

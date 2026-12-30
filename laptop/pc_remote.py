@@ -12,6 +12,8 @@ Routes (POST, JSON):
                                     to_click: {"error": "money"} on a page where nothing is clicked
   /click     {"x","y"}          -> clicks that point of the screen (0 to 1), {"title"} of the window or {"error"}
   /type      {"text","enter"?}  -> types it where the cursor is, {"title"} or {"error"} (both: browser.py)
+  /step      {"job","do","note"} -> one step of a job in the browser, and the page after it (hands.py)
+  /tell      {"text","aloud","asks"} -> what Jarvis says by himself: how that job ended, or his question about it
   /power     {"action","target"} -> lock | sleep | shutdown | restart | cancel | close_app
   /file      {"name"}           -> {"name","mime","b64"} from Desktop / Downloads / Documents
   /save      {"name","b64"}     -> saves a file sent on WhatsApp into Downloads (never overwrites)
@@ -221,6 +223,13 @@ def serve(lc, screenshot):
                 if self.path == "/type":
                     import browser
                     return self._reply(200, browser.write(req.get("text", ""), bool(req.get("enter"))))
+                if self.path == "/step":
+                    import hands
+                    return self._reply(200, hands.step(req, screenshot))
+                if self.path == "/tell":
+                    import talk
+                    talk.tell(str(req.get("text") or ""), bool(req.get("aloud")), bool(req.get("asks")))
+                    return self._reply(200, {"ok": True})
                 if self.path == "/power":
                     return self._reply(200, {"reply": _power(req.get("action", ""), req.get("target", ""))})
                 if self.path == "/file":

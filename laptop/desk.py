@@ -32,6 +32,7 @@ class Desk:
                 ("GetForegroundWindow", (), w.HWND), ("SetForegroundWindow", (w.HWND,), w.BOOL), ("WindowFromPoint", (w.POINT,), w.HWND),
                 ("ShowWindowAsync", (w.HWND, ctypes.c_int), w.BOOL), ("GetAncestor", (w.HWND, w.UINT), w.HWND),
                 ("GetWindowRect", (w.HWND, ctypes.POINTER(w.RECT)), w.BOOL), ("SetCursorPos", (ctypes.c_int, ctypes.c_int), w.BOOL),
+                ("GetCursorPos", (ctypes.POINTER(w.POINT),), w.BOOL),
                 ("GetWindowThreadProcessId", (w.HWND, ctypes.POINTER(w.DWORD)), w.DWORD),
                 ("GetSystemMetrics", (ctypes.c_int,), ctypes.c_int)):
             fn = getattr(u, name)
@@ -79,6 +80,11 @@ class Desk:
         self.u.SetCursorPos(x, y)
         time.sleep(0.06)
         self._send(*[self.Input(0, self.Either(mouse=self.Mouse(0, 0, 0, f, 0, 0))) for f in (2, 4)])     # left button down, up
+
+    def cursor(self):
+        p = self.w.POINT()
+        self.u.GetCursorPos(self.c.byref(p))
+        return p.x, p.y
 
     def size(self):
         return self.u.GetSystemMetrics(0), self.u.GetSystemMetrics(1)

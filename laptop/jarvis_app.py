@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import audio as audio_mod  # noqa: E402
 import activity  # noqa: E402
+import hands  # noqa: E402
 import server_link  # noqa: E402
 from audio import BLOCK, NOISE, flush, listen, open_stream, say, wait_for_wake  # noqa: E402,F401
 from bubble import Bubble  # noqa: E402
@@ -27,7 +28,7 @@ import notices  # noqa: E402
 import talk  # noqa: E402
 import voice_id  # noqa: E402
 from instance import LOCK_PORT, _bring_to_front, _show_requests, _wake_running_copy  # noqa: E402
-from common import SERVER, SR, STATE, bubble, log, recent  # noqa: E402,F401
+from common import SERVER, SR, STATE, TO_SAY, bubble, log, recent  # noqa: E402,F401
 from server_link import ensure_tunnel, think, transcribe, tunnel_watchdog  # noqa: E402,F401
 from speech_text import (CLOSE_DOC_RE, HALLUC, NONSPEECH, SHORT_CMD_RE, WAKE_RE, YES_NO_RE,  # noqa: E402,F401
                          _fix_misheard, _local_failed, _speakable, _tts_chunks, farewell, made_up)
@@ -47,7 +48,7 @@ def run_text(text):
     try:
         # typed "jarvis wake up" -> "wake up": drop a leading wake word so local commands still match
         cmd = re.sub(r"^\s*" + WAKE_RE.pattern + r"[\s,.:;!?-]*", "", text, flags=re.I).strip() or text
-        local = lc.handle(cmd) if lc else None
+        local = hands.here(lc, cmd)
         reply = talk.note(cmd, local) if local is not None else think(text)
     except Exception as e:
         log("typed command error", e)
@@ -74,11 +75,7 @@ def _get_ready():
         Model = audio_mod.wake_model_class()
         step("wake import")
         if not audio_mod.wake_model_present():
-            try:
-                import openwakeword.utils as owu
-                owu.download_models(["hey_jarvis"])
-            except Exception as e:
-                log("wake model download skipped:", e)
+            audio_mod.fetch_wake_model()
             step("wake download")
         audio_mod.oww = Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
         step("wake model")
@@ -95,6 +92,8 @@ def _get_ready():
 
 def _next_sound():
     """Waits for "hey jarvis", or right after an answer for his next words: (sound, words it must have, was he called?) or None."""
+    if TO_SAY:
+        return talk.speak_up(say, FOLLOW_UP)
     if not STATE["listening"]:
         STATE["ui"] = "paused"
         STATE["level"] = 0.0
@@ -172,7 +171,7 @@ def _understood(sound, need, called):
 def _carry_out(command, over):
     """Does it here or asks the server, says the answer, and listens on for a moment."""
     recent("You: " + command)
-    local = over if over and not STATE.get("asked") else lc.handle(command) if lc else None
+    local = hands.command(command) or (over if over and not STATE.get("asked") else hands.here(lc, command))
     if local is not None:
         reply = talk.note(command, local)
     else:

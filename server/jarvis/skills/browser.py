@@ -52,7 +52,23 @@ TYPE = re.compile(
     r"(?P<ea>\W+(?:and |then )*(?:press |hit )?(?:enter|send|search)(?: it)?)?" + _END + "|" +
     _FILL + r"(?P<fb>arama (?:kutusu|[çc]ubu[ğg]u|yeri)|kutu|form|buray?|ekran)\w*\s+(?P<b>.+?) yaz(?:ar m[ıi]s[ıi]n|sana)?"
     r"(?P<eb> ve (?:ara|g[öo]nder|enter\S* bas)\w*)?" + _END + "|" + _FILL + r"[şs]unu yaz\w*[:,]?\s+(?P<c>.+?)" + _END, re.I | re.S)
+_VERB = (r"(?:open|go|visit|search|look|find|click|press|type|write|play|watch|scroll|select|choose|pick|read|tell|show|compare|check|"
+         r"put|add|make|close|start|give)\b")
+_FIL = r"(?:(?:hey|ok|okay|now|also|please|jarvis|can you|could you|would you|just|i want you to|you|me|it)\b\W*)*"
+_FIIL = re.compile(r"^(?:a[çc]|gir|git|ara|bul|t[ıi]kla|bas|yaz|oku|s[öo]yle|g[öo]ster|oynat|izle|[çc]al|se[çc]|kayd[ıi]r|bak|kapat|yap|"
+                   r"kar[şs][ıi]la[şs]t[ıi]r|ba[şs]lat)(?:[ıiuü]p|t|sana|sene|[ıi]n[ıi]z|ar|er|[ıi]r)?$", re.I)
+_LAST = re.compile(r"\W+(?:and |ve )(?:then |sonra )?(?:(?:press |hit )?(?:enter|search|go|send)(?: it)?|ara\w*|enter\S* bas\w*|"
+                   r"g[öo]nder\w*)\W*$", re.I)
 NO = re.compile(r"^\W*(?:no|nope|don'?t|cancel|stop|hay[ıi]r|yok|iptal|bo[şs]ver|vazge[çc]\w*)\b", re.I)
+
+
+def several(text):
+    """Does he ask for more than one step ("click the second video and make it full screen")? Then no single command answers it."""
+    text = _LAST.sub("", text)
+    parts = [p for p in re.split(r"\s*[,;.!?]\s*|\s+(?:and then|then|and|ve|sonra|sonra da)\s+", text) if p.strip()]
+    if sum(bool(re.match(r"\W*" + _FIL + _VERB, p, re.I)) for p in parts) > 1:
+        return True
+    return sum(bool(_FIIL.match(w)) for w in re.findall(r"\w+", text)) > 1
 
 
 def _tr():
@@ -157,18 +173,18 @@ def _at_laptop():
 
 
 def _cmd_click(text, m):
-    return None if not _at_laptop() else _words(*_click(m.group("a") or m.group("b")))
+    return None if not _at_laptop() or several(text) else _words(*_click(m.group("a") or m.group("b")))
 
 
 def _cmd_open(text, m):
-    if not _at_laptop():
+    if not _at_laptop() or several(text):
         return None
     how, label = _click(m.group("a") or m.group("b"))
     return None if how == "missing" else _words(how, label)            # "open the last mail" with no mail in sight: the model may know
 
 
 def _cmd_type(text, m):
-    if not _at_laptop():
+    if not _at_laptop() or several(text):
         return None
     said = (m.group("a") or m.group("w") or m.group("b") or m.group("c")).strip().strip("\"'“”").rstrip(".")
     field = m.group("fa") or m.group("fw") or m.group("fb") or ""
@@ -238,4 +254,4 @@ TOOLS = [click_on_screen, type_on_screen]
 RULE = ("CLICKING: on his laptop you can click (click_on_screen), type (type_on_screen) and, with pc_command, switch, open and close "
         "browser tabs, scroll, go back or search Google ('next tab', 'close tab', 'scroll down', 'go back a page', 'search ... on "
         "google'). Do only the step he asked for. Pages with money (exchanges, banks, checkouts) are his alone.")
-CLAIMS = [claim(r"clicked|typed|pressed", {"click_on_screen", "type_on_screen", "pc_command"})]
+CLAIMS = [claim(r"clicked|typed|pressed", {"click_on_screen", "type_on_screen", "pc_command", "do_in_browser"})]

@@ -221,7 +221,7 @@ def money_in_front():
     return bool(win) and bool(MONEY.search(desk.about(win)[1]))
 
 
-def click(x, y):
+def click(x, y, only_browser=False):
     """Clicks a point of the main screen; x and y from 0 to 1. {"title": whose window it was} or {"error": "money" / "no window"}."""
     desk = _desk()
     if desk is None or not (0 <= x <= 1 and 0 <= y <= 1):
@@ -246,6 +246,8 @@ def click(x, y):
             title = desk.about(win)[1]
             if MONEY.search(title):
                 return {"error": "money"}
+            if only_browser and not _is_browser(desk, win):
+                return {"error": "that point is not in the browser"}
             desk.click(px, py)
             return {"title": title[:80]}
         finally:
@@ -253,7 +255,7 @@ def click(x, y):
                 desk.back(w)
 
 
-def write(text, enter=False):
+def write(text, enter=False, only_browser=False):
     """Types text where the cursor is, and presses Enter only when asked. {"title": ...} or {"error": ...} as click()."""
     desk = _desk()
     if desk is None or not text:
@@ -265,9 +267,11 @@ def write(text, enter=False):
         title = desk.about(win)[1]
         if MONEY.search(title):
             return {"error": "money"}
+        if only_browser and not _is_browser(desk, win):
+            return {"error": "the browser is not in front"}
         if not desk.show(win):
             return {"error": "I could not bring that window to the front"}
-        desk.write(str(text)[:2000])
+        desk.write(re.sub(r"[\r\n\t]+", " ", str(text))[:2000])          # in a chat a new line would send it
         if enter:
             time.sleep(0.15)
             desk.press((0x0D,), 1)

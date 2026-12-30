@@ -12,7 +12,7 @@ import sounddevice as sd
 
 import echo
 import voice_id
-from common import HOME, SR, STATE, bubble, log
+from common import HOME, SR, STATE, TO_SAY, bubble, log
 from server_link import _fetch_wav
 from speech_text import _speakable, _tts_chunks, spoken_part
 
@@ -220,11 +220,12 @@ def new_ear():
 
 
 def wait_for_wake():
-    """Block until he calls "hey jarvis" (True) or listening is switched off (False). Nobody else's call counts (voice_id.py)."""
+    """Block until he calls "hey jarvis" (True), or listening is switched off or something is to be said (False). Nobody else's call
+    counts (voice_id.py)."""
     ear = Ear(oww, _wake_gain())
     looked, peak = time.time(), 0.0
     while True:
-        if not STATE["listening"]:
+        if not STATE["listening"] or TO_SAY:
             return False
         block = stream.read(BLOCK)[0][:, 0]
         if not STATE["busy"]:
@@ -263,6 +264,14 @@ def wake_model_class():
     log("onnxruntime loaded in %.1fs" % (time.time() - t0))
     from openwakeword.model import Model
     return Model
+
+
+def fetch_wake_model():
+    try:
+        import openwakeword.utils as owu
+        owu.download_models(["hey_jarvis"])
+    except Exception as e:
+        log("wake model download skipped:", e)
 
 
 def wake_model_present():

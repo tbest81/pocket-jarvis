@@ -35,6 +35,7 @@ def log(*a):
 
 
 BRIDGE = None
+TO_SAY = []                                # (text, is it a question): what the server wants him to hear although he did not ask just now
 
 
 def recent(text):

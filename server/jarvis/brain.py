@@ -129,6 +129,10 @@ _I_DID = re.compile(r"\bI(?:'ve)?\b|^\W*(?:done|all set)\b", re.I)
 _YAPTIM = re.compile(r"\b(?:kurdum|ayarlad[ıi]m|ekledim|kaydettim|sildim|iptal ettim|g[öo]nderdim|a[çc]t[ıi]m|kapatt[ıi]m|ba[şs]latt[ıi]m|"
                      r"durdurdum|olu[şs]turdum|i[şs]aretledim|not ald[ıi]m|not ettim|akl[ıi]mda tutaca[ğg][ıi]m|hat[ıi]rlataca[ğg][ıi]m|"
                      r"t[ıi]klad[ıi]m|de[ğg]i[şs]tirdim|tamamlad[ıi]m)\b", re.I)
+# "I will let you know when it is done" with nothing started: he would wait for ever. ("... when he opens a trade" is true, though.)
+_LATER = re.compile(r"\bI(?:'m| am) on it\b|^\W*on it\b|\bI(?:'ll| will) (?:let you know|tell you|report back|get back to you) "
+                    r"(?:when|once|as soon as) (?:it is|it'?s|I(?:'m| am|'ve| have)) (?:done|finished|ready|found)\b|"
+                    r"\bbitince (?:sana )?(?:haber ver|s[öo]yle|bildir)\w*", re.I)
 _I_SEE = re.compile(r"\bI(?:'m| am)? (?:can |do )?(?:see|seeing|read|reading|notice|looking|think|believe|would|suggest)\b", re.I)
 
 
@@ -147,6 +151,8 @@ def _violation(question, reply, called):
     if not called:
         if _YAPTIM.search(reply):
             return "claim", "says in Turkish that something was done, without calling any tool"
+        if _LATER.search(reply):
+            return "claim", "promises to do something later, without calling any tool"
         for rx in registry.LIVE:
             if rx.search(question):
                 return "live", "live-data question answered without any tool"

@@ -180,6 +180,11 @@ def test_the_page_with_money_is_known_before_anything_is_looked_for(desk):
     assert not browser.money_in_front()
 
 
+def test_a_new_line_in_the_text_is_no_enter(desk):
+    d = desk(WEB)
+    assert browser.write("Hello\n\nthere\t!") == {"title": "Lo-fi beats - YouTube - Brave"} and d.did == [(WEB, "Hello there !")]
+
+
 def test_enter_goes_to_the_window_he_works_in_but_never_to_an_exchange(desk):
     d = desk(ME, CHAT, WEB)
     assert browser.command("press enter") == "Enter." and d.did == [(CHAT, (0x0D,), 1)]

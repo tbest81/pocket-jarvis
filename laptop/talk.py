@@ -8,7 +8,7 @@ import re
 import threading
 import time
 
-from common import STATE, bubble, log, recent
+from common import STATE, TO_SAY, bubble, log, recent
 from server_link import server_call
 
 SMALL = re.compile(r"^(?:Volume|Next track|Previous track|Already)")       # not worth a place in the memory
@@ -28,6 +28,22 @@ def _note(command, reply):
         server_call("/note", {"user": command, "reply": reply, "via": "pc"}, timeout=20)
     except Exception as e:                       # music must work without the server too
         log("not noted on the server:", str(e)[:100])
+
+
+# ---------------------------------------------------------------- the end of a job, or its question (server/jarvis/skills/errand.py)
+def tell(text, aloud, asks):
+    recent("Jarvis: " + text)
+    bubble(text)
+    log("told:", text)
+    if aloud:
+        TO_SAY.append((text, asks))                          # the voice loop says it, so that he does not hear himself call
+
+
+def speak_up(say, seconds):
+    """Says what is waiting. Only after a question he listens without a new call: at the end of a job a video may well be playing."""
+    text, asks = TO_SAY.pop(0)
+    say(text)
+    STATE.update(asked=asks, follow=asks and STATE["listening"], follow_min=3, follow_until=time.time() + 2 * seconds, ui="idle")
 
 
 # ---------------------------------------------------------------- what was said and told elsewhere
