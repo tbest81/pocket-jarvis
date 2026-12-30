@@ -102,15 +102,17 @@ video or full screen (`NO_SONG`: then the server gets it). "Pause" and "continue
 The model's answer is read in whatever shape it comes (`_step_in`), and every step, what the model said and why something was refused is in
 the laptop's `voice.log` as well ("job:").
 
-For "the cheapest" the model writes down everything on the page with its price, and the code picks the cheapest one that fits and is no
-advertisement (`_cheapest`). When it wants to stop half way it is told once to go on by itself.
+In a shop "the cheapest" is a step of its own (`_compared`): the model is asked only for the prices on the page, the code picks the cheapest one
+that fits, and until then no product is opened. What he says in Turkish is looked for there in English. When it wants to stop half way it is
+told once to go on by itself. What he is told at the end is in his language and calls him "sir" (`_polite`).
 
 "The newest video of ..." is not left to the eye: the first result of a search is the most relevant one. `laptop/youtube.py` asks YouTube for the
 channel of that name and its newest video (without Shorts), for a job and for "play the newest video of ..." alone; "cheapest" and "newest"
 elsewhere use the sorted search of the site (`SITES`).
 
-**His language.** Turkish is answered in Turkish and English in English. The rule is in the prompt, and because tool results in English pulled the
-answers to English, a message that is surely Turkish (`brain.in_turkish` counts words, he often types without Turkish letters) carries a note.
+**His language.** Turkish is answered in Turkish and English in English, whatever was spoken before. `brain.language` counts the words that are
+surely one or the other (he often types without Turkish letters; aloud it is English unless it is Turkish), the message carries a note with it,
+and an answer that still comes in the wrong language is put into the right one (`in_language`): nothing is looked up or done again for it.
 
 **Copy trading** (`telegram_watch`, `copytrade`, `autotrade`, `trader_words`) has its own page: [copy-trading.md](copy-trading.md). The one rule
 that concerns everything else: the model has no order tool, only code sends orders.

@@ -206,23 +206,60 @@ TYPED_NOTE = ("(Channel: he is typing to you in the Jarvis window on his laptop 
 
 
 AHEAD_NOTE = ("(Read just now with %s, so do not call it again. It is only for the case that he means this:\n%s)")
-IN_TURKISH = "(His message is in Turkish, so answer in Turkish.)"
+IN_TURKISH = "(His message is in Turkish, so answer in Turkish, even when the messages before it are in English.)"
+IN_ENGLISH = ("(His message is in English, so answer in English, even when the messages before it are in Turkish. Only headlines from "
+              "Turkey stay as they are.)")
 _PLAIN = str.maketrans("ıİöÖüÜçÇşŞğĞ", "iIoOuUcCsSgG")               # he often types without the Turkish letters
 _TR = set("bir bi bu su ve ne neden niye nasil nasilsin kac kim nerede var yok mi mu misin musun de da icin cok ben sen bana sana beni "
           "seni benim senin bunu sunu simdi bugun yarin dun ama yani kanka evet hayir tamam lutfen tesekkurler tesekkur sagol merhaba "
           "selam naber gunaydin iyi hava saat sonra kadar lazim ac kapat goster yap soyle oku yaz acikla anlat tikla hangi olur olsun oldu "
-          "ile daha gibi sey bak".split())
-_TR_END = re.compile(r"\w{2,}(?:larim|lerim|[iu]yor\w*|mak|mek|misin|imda|imde|dim|acak|ecek)$")
+          "ile daha gibi sey bak abi knk suan suanki okmu dimi yada zaten artik kendi hicbir hicbisi hersey buyur al napiyon napiyorsun "
+          "noldu nolur ise uzun kisa karda zararda acik kapali degil bulundu buldum actim".split())
+_TR_END = re.compile(r"\w{2,}(?:larim|lerim|[iu]yor\w*|[iu]yo[mn]|mak|mek|misin|imda|imde|dim|madi|medi|acak|ecek|[iu]n[iu]z)$")
 _EN = set("the is are am was what what's how who why when where which do does did you your my me i i'm it to of on in for and can could "
-          "would should please open close show tell this that there have has now today about with any play a an not no yes".split())
+          "would should please open close show tell this that there have has now today about with any play a an not no yes thanks thank "
+          "hello next price more see know think want need help good great sorry they we our from if then them these those her his".split())
 
 
-def in_turkish(text):
-    """Is it Turkish? A title or a name in the other language does not decide: the words that are surely one or the other are counted."""
+def _signs(text):
+    """How many of its words are surely Turkish, and how many English. (A title or a name in the other language does not decide.)"""
     words = re.findall(r"[\w']+", text or "")
     plain = [w.translate(_PLAIN).lower() for w in words]
     turkish = sum(bool(re.search("[ığşİĞŞöüçÖÜÇ]", w)) or p in _TR or bool(_TR_END.search(p)) for w, p in zip(words, plain))
-    return turkish > sum(p in _EN for p in plain)
+    return turkish, sum(p in _EN for p in plain)
+
+
+def in_turkish(text):
+    turkish, english = _signs(text)
+    return turkish > english
+
+
+def language(text, spoken=False):
+    """"tr", "en", or None when it cannot be told. Aloud it is English unless it is Turkish (354 of his 394 sentences up to 30 Dec)."""
+    turkish, english = _signs(text)
+    return "tr" if turkish > english else "en" if english > turkish or spoken and not turkish else None
+
+
+OTHER = re.compile(r"translat|[çc]evir|turkish|t[üu]rk[çc]e|english|[iİı]ngilizce|\bmail|news|haber|lyrics|draft|headline", re.I)
+
+
+def in_language(want, reply, text=""):
+    """The reply in the language he spoke. 30 Dec: "What are my trades now?" was answered in Turkish because the talk before it was.
+    When the note in the prompt does not help, the finished answer is put into the right language; nothing is looked up or done again."""
+    turkish, english = _signs(re.sub(r"[“\"][^”\"]*[”\"]", " ", reply))          # the title of a video may be in any language
+    long = len(re.findall(r"\w+", reply)) > 4
+    wrong = (turkish > english and (turkish > 2 or long and not english) if want == "en" else
+             english > turkish and (english > 3 or long and not turkish) if want == "tr" else False)
+    if not wrong or OTHER.search(text):
+        return reply
+    ask = ("Say this in %s, with the same meaning, names and numbers unchanged, no longer than it is. He is addressed as \"sir\". "
+           "Answer only with it:\n%s" % ("English" if want == "en" else "Turkish", reply))
+    try:
+        said = llm.text_of(llm.call([ask], models=llm.quick(config.FAST_MODELS), deadline_s=8, hedge_after=config.CHAT_HEDGE))
+    except (llm.LLMUnavailable, llm.LLMBadRequest):
+        said = ""
+    log("brain", "answered in the wrong language, put into", want, "" if said else "(that failed)")
+    return said or reply
 
 
 def answer(text, doc_part=None, deep=None, via=None):
@@ -230,8 +267,9 @@ def answer(text, doc_part=None, deep=None, via=None):
     if deep is None:
         deep = needs_thinking(text)
     contents = _contents(text, doc_part)
-    if in_turkish(text):
-        contents[-1].parts.append(llm.part_text(IN_TURKISH))
+    want = language(text, via in spoken.SPOKEN)
+    if want:
+        contents[-1].parts.append(llm.part_text(IN_TURKISH if want == "tr" else IN_ENGLISH))
     if via in ("pc", "pc-voice"):
         contents[-1].parts.append(llm.part_text(PC_NOTE if via == "pc-voice" else TYPED_NOTE))
     ahead = registry.ahead(text)
@@ -242,7 +280,7 @@ def answer(text, doc_part=None, deep=None, via=None):
     reply, called = res.text, [name for name, _ in ahead] + res.called
     problem = _violation(text, reply, called) or _hides_a_failure(res)
     if problem is None:
-        return reply or "I have nothing to say, sir."
+        return in_language(want, reply, text) or "I have nothing to say, sir."
     why = problem[1]
     log("brain", "untrustworthy answer (%s), retrying once: %r" % (why, reply[:120]))
     note = ("\n\n(Your previous draft was rejected because it %s. Call the right tool now, or say plainly "
@@ -255,7 +293,7 @@ def answer(text, doc_part=None, deep=None, via=None):
     reply2, called2 = res2.text, called + res2.called
     problem2 = _violation(text, reply2, called2) or _hides_a_failure(res2)
     if reply2 and (problem2 is None or problem2[0] == "live"):
-        return reply2
+        return in_language(want, reply2, text)
     log("brain", "still claims an action without a tool after retry -> honest failure")
     return HONEST_FAIL_TR if in_turkish(text) else HONEST_FAIL
 

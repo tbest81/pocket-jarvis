@@ -239,6 +239,62 @@ def test_who_asks_aloud_waits_less(monkeypatch, spoken, wait):
     assert got == [wait] and config.SPOKEN_HEDGE < config.DEEP_HEDGE
 
 
+@pytest.mark.parametrize("text, aloud, lang", [
+    ("what are my trades now?", True, "en"), ("Bugün hava nasıl?", True, "tr"), ("şu anki işlemlerim ne durumda?", True, "tr"),
+    ("Catch.", True, "en"), ("Catch.", False, None), ("volume 40", False, None), ("play Müslüm Gürses", True, "tr"), ("Hello?", True, "en"),
+    ("Mesela şu an konuşsam beni anlayabiliyor musun Jarvis?", True, "tr"), ("So cool AI project.", True, "en"),
+    # typed without Turkish letters, as he does on WhatsApp
+    ("suan baska bisi yok dimi", False, "tr"), ("islemlerim nasil", False, "tr"), ("abi hesaplamadi", False, "tr"), ("al knk", False, "tr"),
+    ("napiyon", False, "tr"), ("suan islemler cakismaz yada sorun olmaz dimi", False, "tr"), ("how much did I lose today", False, "en"),
+    ("ok thanks", False, "en"), ("who is Ben Fero", False, "en")])
+def test_which_language_he_speaks(text, aloud, lang):
+    assert brain.language(text, aloud) == lang
+
+
+@pytest.mark.parametrize("said, via, note, reply, told, asked_again", [
+    ("what are my trades now?", "pc-voice", brain.IN_ENGLISH, "ARC uzun pozisyonunuz kârda, ZEC ise zararda, sir.", "ARC is up.", True),
+    ("what are my trades now?", "pc-voice", brain.IN_ENGLISH, "Your ARC long is up and ZEC is down, sir.", None, False),
+    ("işlemlerim nasıl?", None, brain.IN_TURKISH, "Your ARC long is up and the ZEC short is down, sir.", "ARC artıda, sir.", True),
+    ("how do you say good morning in Turkish?", None, brain.IN_ENGLISH, "Günaydın denir, bir de iyi sabahlar var, sir.", None, False),
+    ("what's the news in Turkey?", None, brain.IN_ENGLISH, "Merkez Bankası faizi değiştirmedi, dolar bugün yatay.", None, False)])
+def test_he_is_answered_in_the_language_he_spoke(monkeypatch, said, via, note, reply, told, asked_again):
+    """30 Dec, 16:05: after some sentences in Turkish "what are my trades now?" was answered in Turkish too."""
+    storage.save(brain.HIST, [["user", "en ucuz kabloyu bul"], ["model", "Bakıyorum, sir."]] * 3)
+    given, again = [], []
+
+    def generate(contents, deep, hurry=False):
+        given.append(" ".join(p.text or "" for p in contents[-1].parts))
+        return llm.Result(reply, ["bingx_trade_status"], "m")
+    monkeypatch.setattr(brain, "_generate", generate)
+    monkeypatch.setattr(registry, "ahead", lambda text: [])
+    monkeypatch.setattr(llm, "call", lambda parts, **k: again.append(parts[0]) or pytypes.SimpleNamespace(text=told))
+    assert brain.answer(said, via=via) == (told or reply)
+    assert note in given[0] and len(given) == 1 and bool(again) is asked_again
+    storage.save(brain.HIST, [])
+
+
+def test_a_title_in_the_other_language_is_no_wrong_answer(monkeypatch):
+    monkeypatch.setattr(llm, "call", lambda *a, **k: pytest.fail("it is English"))
+    said = "Clicked “KAANFLİX | HER ŞEY İÇİN ORTALAMA YAŞ İZLİYOR !!”, sir."
+    assert brain.in_language("en", said) == said
+
+
+def test_a_wrong_language_is_better_than_no_answer(monkeypatch):
+    def busy(*a, **k):
+        raise llm.LLMUnavailable("busy")
+    monkeypatch.setattr(llm, "call", busy)
+    said = "Şu an ARC uzun, HOME kısa ve ZEC kısa pozisyonlarınız zararda, sir."
+    assert brain.in_language("en", said) == said
+
+
+def test_the_second_try_is_in_his_language_too(monkeypatch):
+    replies = iter([llm.Result("I am on it.", [], "m"), llm.Result("Şu an ARC uzun, HOME kısa pozisyonunuz zararda, sir.", ["x"], "m")])
+    monkeypatch.setattr(brain, "_generate", lambda *a, **k: next(replies))
+    monkeypatch.setattr(registry, "ahead", lambda text: [])
+    monkeypatch.setattr(llm, "call", lambda parts, **k: pytypes.SimpleNamespace(text="ARC and HOME are down, sir."))
+    assert brain.answer("how are my trades", via="pc-voice") == "ARC and HOME are down, sir."
+
+
 @pytest.mark.parametrize("text, via, hurry", [
     ("şu anki market hakkında ne düşünüyorsun?", "pc-voice", False), ("what do you think about bitcoin", "pc-voice", False),
     ("borsa sence nasıl", "pc-voice", False), ("what do you think about my new shoes", "pc-voice", True),

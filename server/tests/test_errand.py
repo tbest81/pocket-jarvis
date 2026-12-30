@@ -35,6 +35,7 @@ class Lap:
     def __init__(self):
         self.page, self.did, self.told, self.notes, self.asked, self.steps, self.fault = "", [], [], [], [], [], {}
         self.photos, self.found, self.log = [], "", []
+        self.translated, self.english, self.compared, self.prices = [], "USB-C cable", [], [[]]
 
     def _pc(self, path, body=None, timeout=25):
         if self.fault.get(path):
@@ -68,6 +69,13 @@ class Lap:
 
     def model(self, parts, **k):
         assert k["models"] == errand.HANDS and "gemini-3.5-flash" not in k["models"]
+        if parts[-1].startswith("Write this product search in English"):
+            self.translated.append(parts[-1].split("\n")[-1])
+            return type("R", (), {"text": self.english})
+        if parts[-1].startswith("This is a page of results of a shop"):
+            self.compared.append(parts[0].inline_data.data.decode())
+            prices = self.prices.pop(0) if len(self.prices) > 1 else self.prices[0]
+            return type("R", (), {"text": prices if isinstance(prices, str) else json.dumps(prices)})
         self.asked.append((parts[0].inline_data.data.decode() if len(parts) > 1 else "", parts[-1]))
         step = self.steps.pop(0) if len(self.steps) > 1 else self.steps[0]
         step = step(self) if callable(step) else step
@@ -209,11 +217,11 @@ def test_nothing_is_agreed_to_and_he_is_not_bothered_with_it(lap, label):
     ("show me the newest videos about chess", "youtube", "chess",
      {"open": "https://www.youtube.com/results?search_query=chess&sp=CAI%253D"}),
     ("Amazon'da USB-C kablo ara ve en ucuzunu seç", "amazon", "USB-C kablo",
-     {"open": "https://www.amazon.it/s?k=USB-C+kablo&s=price-asc-rank"}),
+     {"open": "https://www.amazon.it/s?k=USB-C+cable&s=price-asc-rank"}),
     ("look for a usb cable on Amazon and open one", "amazon.it", "usb cable", {"open": "https://www.amazon.it/s?k=usb+cable"}),
     ("the cheapest flight", "google", "flight", {"open": "https://www.google.com/search?q=flight"}),
     ("Amazon'daki en ucuz USB-C kabloyu bulup benim için açar mısın?", "", "USB-C kablo",
-     {"open": "https://www.amazon.it/s?k=USB-C+kablo&s=price-asc-rank"}),
+     {"open": "https://www.amazon.it/s?k=USB-C+cable&s=price-asc-rank"}),
     ("find the cheapest usb cable on Amazon", "google", "amazon usb cable",
      {"open": "https://www.amazon.it/s?k=usb+cable&s=price-asc-rank"}),
     ("google'da amazon hisse ara", "google", "amazon hisse", {"open": "https://www.google.com/search?q=amazon+hisse"})])
@@ -263,7 +271,7 @@ def test_a_site_is_known_however_it_is_written(site, known):
 def test_what_he_wants_from_amazon_is_looked_for_there(lap, site):
     start(lap, "Amazon'daki en ucuz USB-C kabloyu bulup aç.", "x", DONE, site=site, search="USB-C kablo")
     finish()
-    assert lap.did[0] == {"open": "https://www.amazon.it/s?k=USB-C+kablo&s=price-asc-rank"}
+    assert lap.did[0] == {"open": "https://www.amazon.it/s?k=USB-C+cable&s=price-asc-rank"} and lap.translated == ["USB-C kablo"]
 
 
 @pytest.mark.parametrize("text, price", [
@@ -292,6 +300,89 @@ def test_the_cheapest_is_chosen_by_code(lap):
     start(lap, "play lo-fi", "play lo-fi", DONE, site="youtube", search="Lo-fi beats")
     finish()
     assert '"choose"' not in lap.asked[-1][1]
+
+
+SHOP = "https://www.amazon.it/s?k=USB-C+cable&s=price-asc-rank"
+CABLES = [{"label": "RAVIAD USB Type-C Cable 4M", "price": 9.99, "point": [757, 269], "fits": True},
+          {"label": "Cover for USB-C plug", "price": 0.99, "point": [300, 100], "fits": False},
+          {"label": "Hoco X88 1m", "price": "2,89 €", "point": [400, 500], "fits": True}]
+CHEAP = "Amazon'daki en ucuz USB-C kabloyu bulup açar mısın?"
+
+
+@pytest.fixture
+def shop(lap, monkeypatch):
+    monkeypatch.setitem(WEB, SHOP, ("Amazon.it : USB-C cable", {"RAVIAD": (757, 269, "raviad"), "Hoco": (400, 500, "hoco")}))
+    monkeypatch.setitem(WEB, "raviad", ("RAVIAD 4M", {}))
+    monkeypatch.setitem(WEB, "hoco", ("Hoco X88", {}))
+    lap.prices = [CABLES]
+    return lap
+
+
+HOCO = {"do": "done", "say": "Sayın, istediğiniz kabloyu buldum. Hoco X88, 2,89 €."}
+
+
+def test_in_a_shop_the_prices_are_compared_before_anything_is_opened(shop):
+    """30 Dec, 16:05: it saw a cable for 9.99, opened that one without looking at the others, and called him "Sayın"."""
+    start(shop, CHEAP, "find the cheapest USB-C cable on Amazon and open it", HOCO, site="amazon", search="USB-C kablo")
+    finish()
+    assert shop.compared == [SHOP] and shop.page == "hoco" and shop.did[1] == {"click": [0.5, 0.4]}
+    assert shop.told == [("İstediğiniz kabloyu buldum. Hoco X88, 2,89 €, sir.", True, False)]
+    assert "the cheapest that fits is “Hoco X88 1m” for 2.89: opened it" in shop.asked[0][1]
+    assert any(x.startswith("prices: RAVIAD USB Type-C Cable 4M 9.99; Cover for USB-C plug 0.99 (no); Hoco") for x in shop.log)
+
+
+def test_a_list_of_prices_that_was_cut_off_is_still_good(shop):
+    shop.prices = [json.dumps(CABLES)[:-1] + ', {"label": "Cheaper", "pri']
+    start(shop, CHEAP, "x", HOCO, site="amazon", search="USB-C kablo")
+    finish()
+    assert shop.page == "hoco"
+
+
+def test_a_window_over_the_prices_is_cleared_first(shop):
+    """Nothing is opened before the prices could be compared: a click on a product is refused until then."""
+    shop.prices = [[], CABLES]
+    raviad = {"do": "click", "point": [757, 269], "label": "RAVIAD", "kind": "link"}
+    close = {"do": "click", "point": [10, 10], "label": "Reject all", "kind": "button"}
+    shop.prices = [[], [], CABLES]
+    start(shop, CHEAP, "x", raviad, close, HOCO, site="amazon", search="USB-C kablo")
+    finish()
+    assert shop.page == "hoco" and len(shop.compared) == 3 and "the prices are compared first" in shop.asked[1][1]
+    assert [d for d in shop.did if "click" in d] == [{"click": [0.01, 0.01]}, {"click": [0.5, 0.4]}]
+
+
+def test_when_nothing_fits_it_scrolls_and_then_decides_as_usual(shop):
+    shop.prices = [CABLES[1:2]]
+    start(shop, CHEAP, "x", {"do": "stuck", "say": "Bulamadım, sir."}, site="amazon", search="USB-C kablo")
+    finish()
+    assert len(shop.compared) == 3 and [d for d in shop.did if d != "end"][1:] == [{"key": "down"}] * 2
+    assert shop.told[-1][0] == "Bulamadım, sir."
+
+
+@pytest.mark.parametrize("said, english, used", [
+    (CHEAP, "USB-C cable", "USB-C+cable"), (CHEAP, "", "USB-C+kablo"), (CHEAP, '{"text": "USB-C cable"}', "USB-C+kablo"),
+    (CHEAP, "I would search for the following words on this site today", "USB-C+kablo"),
+    ("find a cable on Amazon", "never asked", "USB-C+kablo")])
+def test_a_shop_is_searched_in_english(shop, said, english, used):
+    shop.english = english
+    start(shop, said, "x", DONE, site="amazon", search="USB-C kablo")
+    finish()
+    assert used in shop.did[0]["open"]
+
+
+@pytest.mark.parametrize("tr, said, told", [
+    (True, "Sayın, istediğiniz kabloyu buldum.", "İstediğiniz kabloyu buldum, sir."), (True, "Efendim, açtım.", "Açtım, sir."),
+    (True, "İstediğiniz gibi açtım efendim.", "İstediğiniz gibi açtım, sir."), (True, "Video açık, sir.", "Video açık, sir."),
+    (False, "Dear sir, it is open", "It is open, sir."), (False, "It is playing, sir.", "It is playing, sir."), (True, "", ""),
+    (False, "Is that the one?", "Is that the one, sir?")])
+def test_he_is_sir(lap, tr, said, told):
+    job = errand.Job("x", "videoyu bana aç kanka" if tr else "open the video", "pc")
+    assert errand._polite(job, said) == told
+
+
+def test_the_end_of_a_job_is_told_in_his_language(lap, monkeypatch):
+    monkeypatch.setattr(llm, "call", lambda parts, **k: type("R", (), {"text": "Kabloyu açtım, 2,89 €, sir."}))
+    job = errand.Job("x", "kabloyu bana aç kanka", "pc-voice")
+    assert errand._polite(job, "The cable is open for you, it is 2.89, sir.") == "Kabloyu açtım, 2,89 €, sir."
 
 
 @pytest.mark.parametrize("gives_up", [
