@@ -107,16 +107,19 @@ it takes away. `laptop/record_room.py` records the microphone and the music side
 
 Whoever says "hey jarvis", in the room or in a film, wakes the detector. `laptop/voice_id.py` compares the two seconds that woke it with the
 owner's own calls: a small speaker model (CAM++ of 3D-Speaker, run on the laptop with onnxruntime, its input computed in numpy) gives 192
-numbers for a voice, and a call that is less than 0.45 alike is not his. It never leaves the laptop: no sound is sent, and `voice.log` has
+numbers for a voice, and a call that is less than 0.50 alike is not his. It never leaves the laptop: no sound is sent, and `voice.log` has
 the line "somebody else called". After an answer, when Jarvis listens on without a call, only what is clearly not him is ignored (below
 0.25: songs reach 0.20); his ordinary speech has not been measured yet, so its likeness is only written to the log.
 
 His voice is learned once from the recording of `record_room.py`. Tried on 30 Dec with his 20 heard calls and, sent through the same
 room, 940 artificial and 60 real other voices: his calls are 0.75-0.92 alike, over loud music too, the others 0.13-0.28 on average and at
-most 2 in 100 above the limit. In the trial with the app's own code 84 calls of strangers between his were all refused, and because they
+most 1 in 100 above the limit. In the trial with the app's own code 84 calls of strangers between his were all refused, and because they
 are, a weaker call is enough for him: all 21 of the recording are heard, instead of 19. From the other end of the room or beside a loud
-fan his own stay above 0.5. It is no lock: a very similar voice or a recording of him gets in. "Only my
-voice" in the menu of the window switches it off; when it fails or nothing has been recorded, everybody can call.
+fan his own stay above 0.5. A voice changes from day to day (an hour after the recording a call of his was 0.63), so every answered call
+from 0.55 on is learned from; the 40 newest count as much as the recording. It is no lock: a very similar voice or a recording of him gets in. "Only my
+voice" in the menu of the window, or "listen to everyone" / "herkesi dinle" and "only listen to me" / "sadece beni dinle", switches it; when
+it fails or nothing has been recorded, everybody can call. The laptop tells the server with everything it sends whom it listens to, so
+that Jarvis can answer the question.
 
 ### Was he really called?
 

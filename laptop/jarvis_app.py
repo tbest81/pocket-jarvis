@@ -163,6 +163,8 @@ def _understood(sound, need, called):
         STATE["ui"] = "idle"
         return None
     log("heard:", text)
+    if called:                                                               # answered: so it was a call of his
+        threading.Thread(target=voice_id.remember, args=(np.concatenate(list(audio_mod._woken_by) or [sound]),), daemon=True).start()
     command = _fix_misheard(text)
     return "close doc" if CLOSE_DOC_RE.match(command) else command, over
 

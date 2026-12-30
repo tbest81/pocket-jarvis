@@ -22,6 +22,7 @@ import urllib.request
 import webbrowser
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
+import voice_id
 from common import DATA, setting
 
 TOKEN_FILE = os.path.join(DATA, "spotify_token.json")
@@ -461,6 +462,9 @@ def handle(text):
     """Return a spoken reply if text is a local laptop command, otherwise None."""
     if TRADE_WORDS.search(text):
         return None
+    mine = voice_id.command(text)
+    if mine:
+        return mine
     s = _turkish(text.strip().strip(" .,!?"))
     s = FIXMAP.get(s.lower(), s)
     s = re.sub(r"\s*%", " percent", s)

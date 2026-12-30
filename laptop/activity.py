@@ -9,6 +9,7 @@ import re
 import sys
 import time
 
+import voice_id
 from common import log
 from server_link import server_call
 
@@ -201,7 +202,7 @@ def loop():
                 watch.look(t, *seen)
             if t - sent >= SEND * min(5, 1 + failed):
                 sent, n = t, len(watch.done)
-                got = server_call("/activity", {"spans": watch.spans()}, timeout=20)
+                got = server_call("/activity", {"spans": watch.spans(), "hears": voice_id.who()}, timeout=20)
                 del watch.done[:n]
                 failed = 0
                 if bool(got.get("on")) != on:

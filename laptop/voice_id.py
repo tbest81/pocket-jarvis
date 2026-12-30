@@ -5,10 +5,11 @@ the same voice point in the same direction. His voice is learned once from the r
 calls in it. Recording, model and profile stay in ~/jarvis-data on this computer. Without a recording everybody can call, as before.
 
 Measured on 30 Dec with his 21 calls, in silence and over loud music, and with 940 artificial and 60 real other voices sent through his
-room: his calls 0.75-0.92 (never below 0.52 from the other end of the room or beside a loud fan), the others 0.13-0.28 on average, 2 of
-100 above LIMIT. It is no lock: a very similar voice, or a recording of him, gets in."""
+room: his calls 0.75-0.92 (never below 0.52 from the other end of the room or beside a loud fan), the others 0.13-0.28 on average, fewer
+than 1 of 100 above LIMIT. It is no lock: a very similar voice, or a recording of him, gets in."""
 import hashlib
 import os
+import re
 import threading
 import time
 from collections import deque
@@ -25,10 +26,13 @@ MODEL = os.path.join(DATA, "voice-model.onnx")
 PROFILE = os.path.join(DATA, "my-voice.npz")
 RECORDING = os.path.join(DATA, "room-test.npz")
 OFF = os.path.join(DATA, "any-voice.txt")        # there while everybody may call (right click on the window)
-LIMIT = 0.45                                     # a call less like his than this is not his
+LIMIT = 0.50                                     # a call less like his than this is not his
+SURELY, KEEP = 0.55, 40                          # from here on a call is learned from; so many of the newest are kept
 NOT_HIM = 0.25                                   # what is said after an answer, without a call: songs reach 0.20, other people about 0.3
 LEAST, ENOUGH = 1.0, 5                           # seconds of speech that can be compared; calls that make a profile
 _model, _him = [None], [None]
+_calls = {"calls": [], "later": [], "of": 0.0}         # the recorded ones, the newest answered ones, the time of the recording
+_lock = threading.Lock()
 
 
 # ---------------------------------------------------------------- sound -> 192 numbers
@@ -114,6 +118,32 @@ def talk(sound):
     return _safely(compare)
 
 
+def remember(two_seconds):
+    """A call of his that was answered: his voice is not the same every day (0.80 in the recording, 0.63 an hour later), so the newest
+    calls count as much as the recorded ones. Only what is surely his is taken, nobody else came that near."""
+    def add():
+        like = likeness(two_seconds)
+        if like is None or like < SURELY:
+            return None
+        with _lock:
+            _calls["later"] = [*_calls["later"], _unit(np.sum(_views(two_seconds), 0)).astype("float32")][-KEEP:]
+            _use()
+            _store()
+        log("voice: learned from this call (%.2f), %d so far" % (like, len(_calls["later"])))
+        return like
+    return _safely(add)
+
+
+def _use():
+    parts = [_unit(np.sum(_calls[k], 0)) for k in ("calls", "later") if len(_calls[k])]
+    _him[0] = _unit(np.sum(parts, 0))
+
+
+def _store():
+    np.savez(PROFILE + ".new.npz", calls=_calls["calls"], later=_calls["later"], of=_calls["of"], model=SHA256)
+    os.replace(PROFILE + ".new.npz", PROFILE)
+
+
 def _safely(compare):
     """A fault in here must never make Jarvis deaf: then everybody can call again."""
     if not active():
@@ -126,14 +156,39 @@ def _safely(compare):
         return None
 
 
-def toggle():
-    """Only his voice, or everybody's (the menu of the window). It is remembered."""
-    if os.path.exists(OFF):
+def who():
+    """For the server, so that Jarvis knows it: whose call wakes him now?"""
+    return "him" if active() else "everybody" if known() else "everybody, his voice is not known here"
+
+
+def only_him(on):
+    """Only his voice, or everybody's (the menu of the window, or said to Jarvis). It is remembered."""
+    if on and os.path.exists(OFF):
         os.remove(OFF)
-    else:
+    elif not on:
         with open(OFF, "w", encoding="utf-8") as f:
             f.write("Everybody can call Jarvis while this file is here.")
     log("voice: only the owner's voice wakes me" if active() else "voice: everybody can wake me")
+
+
+_ONLY = re.compile(r"^(?:please\s+)?(?:only\s+(?:listen|respond|answer)\s+to\s+(?:me|my voice)|"
+                   r"listen\s+(?:only\s+to\s+(?:me|my voice)|to\s+(?:me|my voice)\s+only)|"
+                   r"(?:sadece|yaln[ıi]z(?:ca)?|bir tek)\s+ben(?:i|im\s+sesimi)\s+dinle)$", re.I)
+_ALL = re.compile(r"^(?:please\s+)?(?:listen\s+to\s+every(?:one|body)(?:'s\s+voice)?|herkes(?:i|in\s+sesini)\s+dinle)$", re.I)
+
+
+def command(text):
+    """"only listen to me" / "sadece beni dinle" and "listen to everyone" / "herkesi dinle"; None = something else was said."""
+    said = " ".join(text.strip(" .,!?").split())
+    if _ONLY.match(said):
+        if not known():
+            return "I do not know your voice on this computer yet, sir."
+        only_him(True)
+        return "Only your voice wakes me now, sir."
+    if _ALL.match(said):
+        only_him(False)
+        return "Anyone can call me now, sir."
+    return None
 
 
 # ---------------------------------------------------------------- learning his voice
@@ -167,7 +222,8 @@ def learn(file, ear):
     if len(prints) < ENOUGH:
         log("voice: only %d calls found in the recording, everybody can wake me" % len(prints))
         return None
-    np.savez(PROFILE, calls=prints.astype("float32"), of=os.path.getmtime(file), model=SHA256)
+    _calls.update(calls=prints.astype("float32"), later=[], of=os.path.getmtime(file))
+    _store()
     return prints
 
 
@@ -177,7 +233,8 @@ def _profile(ear):
     try:
         with np.load(PROFILE) as d:
             if str(d["model"]) == SHA256 and new in (None, float(d["of"])):
-                return d["calls"]
+                _calls.update(calls=list(d["calls"]), later=list(d["later"]) if "later" in d.files else [], of=float(d["of"]))
+                return _calls["calls"]
     except (OSError, ValueError, KeyError):
         pass
     return learn(RECORDING, ear()) if new else None
@@ -209,9 +266,10 @@ def start(ear):
         _model[0] = ort.InferenceSession(MODEL, o, providers=["CPUExecutionProvider"])
         calls = _profile(ear)
         if calls is not None:
-            _him[0] = _unit(np.sum(calls, 0))
-            who = "only the owner's voice wakes me" if active() else "switched off by hand, everybody can wake me"
-            log("voice: %s (%d calls known, ready after %.1fs)" % (who, len(calls), time.time() - t0))
+            _use()
+            who_now = "only the owner's voice wakes me" if active() else "switched off by hand, everybody can wake me"
+            log("voice: %s (%d calls known, %d of them new, ready after %.1fs)" % (
+                who_now, len(calls) + len(_calls["later"]), len(_calls["later"]), time.time() - t0))
     except Exception as e:
         log("voice: not checked, everybody can wake me:", repr(e)[:200])
 

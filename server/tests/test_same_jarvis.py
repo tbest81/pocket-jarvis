@@ -127,3 +127,20 @@ def test_the_voice_can_be_changed_on_the_laptop_too(mind):
         assert brain.ask("your voice sounds good") == "Fine, sir."
     finally:
         storage.write_text(voice.VOICE_FILE, before)
+
+
+def test_he_knows_whose_voice_wakes_the_laptop(monkeypatch):
+    """30 Dec: "you know my voice now, I think?" was answered with a guess."""
+    storage.save(pc.HEARS, None)
+    assert pc.NOW() == ""                                                  # never heard of a laptop: nothing to say
+    pc.hears(None)                                                         # an older app does not tell it
+    assert pc.NOW() == ""
+    pc.hears("him")
+    assert "only his own voice wakes you" in pc.NOW() and "not running now" not in pc.NOW()
+    pc.hears("everybody")
+    assert "anybody who says" in pc.NOW() and "learned" not in pc.NOW()
+    pc.hears("everybody, his voice is not known here")
+    assert "has not been learned there yet" in pc.NOW()
+    storage.save(pc.HEARS, {"who": "him", "t": time.time() - 3600})
+    assert "not running now" in pc.NOW() and pc.NOW() in registry.rules()
+    storage.save(pc.HEARS, None)

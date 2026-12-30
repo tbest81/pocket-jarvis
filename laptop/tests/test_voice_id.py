@@ -133,9 +133,9 @@ def test_without_a_profile_or_switched_off_everybody_may_call(m):
     plays(m, quiet(1), tone(OTHER, .8), quiet(1))
     assert v.likeness(tone(OTHER, 2)) is None and m.wait_for_wake() is True and "his voice" not in m.lines[-1]
     knows_him(m)
-    v.toggle()
+    v.only_him(False)
     assert v.known() and not v.active() and v.likeness(tone(OTHER, 2)) is None and v.talk(tone(OTHER, 2)) is None
-    v.toggle()
+    v.only_him(True)
     assert v.active() and v.likeness(tone(OTHER, 2)) < v.LIMIT < v.likeness(tone(HIS, 2))
 
 
@@ -306,3 +306,64 @@ def test_the_menu_switches_it(m, monkeypatch, known, pick, off):
     window = types.SimpleNamespace(ctl=types.SimpleNamespace(state={}, on_quit=lambda: quits.append(1)), mode="full")
     hud.HUD.show_menu(window, None)
     assert any("Only my voice" in x for x in shown) is known and os.path.exists(m.voice_id.OFF) is off and len(quits) == (pick == "Quit")
+
+
+# ---------------------------------------------------------------- learning from day to day, and what Jarvis knows of it
+def test_he_learns_from_calls_that_are_surely_his(m, monkeypatch):
+    v = m.voice_id
+    recording(m, *[HIS] * 6)
+    starts(m, monkeypatch)
+    today = tone(HIS, 1.9) + tone(OTHER, 1.9, .035)                           # his voice is a little different today
+    before = v.likeness(today)
+    assert v.SURELY < before < .95
+    for _ in range(3):
+        assert v.remember(today) is not None
+    assert v.likeness(today) > before + .02 and "learned from this call" in m.lines[-1]
+    assert v.remember(tone(OTHER, 2)) is None and len(v._calls["later"]) == 3  # nobody else is learned
+    assert starts(m, monkeypatch) == 0 and len(v._calls["later"]) == 3 and "3 of them new" in m.lines[-1]        # after a restart too
+    for _ in range(v.KEEP + 5):
+        v.remember(today)
+    assert len(v._calls["later"]) == v.KEEP and v.likeness(tone(HIS, 2)) > .9  # and the recorded calls keep half of the weight
+    recording(m, *[HIS] * 7)
+    os.utime(v.RECORDING, (5, 5))
+    assert starts(m, monkeypatch) == 1 and not len(v._calls["later"])          # a new recording: from the beginning
+
+
+def test_only_an_answered_call_is_learned_from(m, monkeypatch):
+    learned = []
+    monkeypatch.setattr(m.voice_id, "remember", learned.append)
+    monkeypatch.setattr(m.threading, "Thread", lambda target, args, daemon: types.SimpleNamespace(start=lambda: target(*args)))
+    m.audio_mod._woken_by.append(np.ones(B, "float32"))
+    for text, called, count in (("what time is it", True, 1), ("what time is it", False, 1), ("", True, 1)):
+        monkeypatch.setattr(m, "transcribe", lambda *a, text=text: text)
+        m._understood(tone(HIS, 2, .2), 1, called)
+        assert len(learned) == count
+    assert len(learned[0]) == B
+
+
+@pytest.mark.parametrize("text, only", [
+    ("only listen to me", True), ("Listen only to me.", True), ("listen to my voice only", True), ("sadece beni dinle", True),
+    ("Yalnızca benim sesimi dinle!", True), ("listen to everyone", False), ("listen to everybody's voice", False), ("herkesi dinle", False),
+    ("only listen to music", None), ("listen to me", None), ("sadece beni mi dinliyorsun?", None), ("do you listen to everyone?", None)])
+def test_he_can_say_whom_to_listen_to(m, text, only):
+    v = knows_him(m)
+    v.only_him(only is False)
+    said = m.lc.handle(text) if only is not None else v.command(text)
+    assert v.active() is (only is not None and only) and (said is None) is (only is None)
+    assert v.who() == ("him" if v.active() else "everybody")
+
+
+def test_a_voice_that_is_not_known_cannot_be_the_only_one(m):
+    v = m.voice_id
+    v._him[0] = None
+    assert "do not know your voice" in v.command("only listen to me") and v.who() == "everybody, his voice is not known here"
+
+
+def test_the_server_is_told_whom_he_listens_to(m, monkeypatch):
+    link, sent = sys.modules["server_link"], []
+    knows_him(m)
+    monkeypatch.setattr(link, "_connected", lambda: None)
+    monkeypatch.setattr(link.requests, "post", lambda url, json, timeout: sent.append(json) or types.SimpleNamespace(
+        json=lambda: {"reply": "ok"}))
+    link.think("hello", spoken=True)
+    assert sent[0]["hears"] == "him" and sent[0]["via"] == "pc-voice"

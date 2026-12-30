@@ -829,7 +829,7 @@ class HUD(QWidget):
         if act == a1:
             self.ctl.on_toggle_listening()
         elif act and act == voice:
-            voice_id.toggle()
+            voice_id.only_him(not voice_id.active())
         elif act == a2:
             self.bar.popup()
         elif act == a3:

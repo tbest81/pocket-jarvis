@@ -12,7 +12,7 @@ import time
 import urllib.error
 import urllib.request
 
-from .. import config
+from .. import config, storage
 from ..claims import claim
 from ..log import log
 
@@ -167,6 +167,27 @@ def pc_power(action: str, target: str = "") -> str:
 
 
 TOOLS = [pc_command, pc_screenshot, pc_send_file, pc_power]
+HEARS = "pc_hears.json"                    # {"who": whose "hey jarvis" wakes the laptop, "t": when it said so}
+
+
+def hears(who):
+    """The laptop tells it with everything it sends: "him" (his voice is checked there) or "everybody"."""
+    if who:
+        storage.save(HEARS, {"who": str(who)[:60], "t": time.time()})
+
+
+def NOW():
+    st = storage.load(HEARS, None)
+    if not st:
+        return ""
+    whose = ('only his own voice wakes you: every "hey jarvis" is compared with his voice on the laptop, anybody else\'s is ignored '
+             "(no lock: a very similar voice may get in)" if st["who"] == "him" else 'anybody who says "hey jarvis" wakes you' + (
+                 ", because his voice has not been learned there yet" if "not known" in st["who"] else ""))
+    return "HIS LAPTOP'S MICROPHONE: %s. %s; pc_command does the same with 'only listen to me' and 'listen to everyone'.%s" % (
+        whose, "He switches it there by saying 'only listen to me' / 'sadece beni dinle' or 'listen to everyone' / 'herkesi dinle'",
+        "" if time.time() - st["t"] < 600 else " (That was so when the Jarvis app last ran; it is not running now.)")
+
+
 RULE = ("PC: his laptop can be controlled with pc_command, pc_screenshot, pc_send_file and pc_power when he asks for "
         "something ON THE PC (usually from WhatsApp). Report the tool's actual result; if it starts with FAILED, "
         "say it did NOT work. A powered-off PC cannot be turned on remotely. For pc_power confirmations ask him and "

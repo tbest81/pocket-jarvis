@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import brain, config, notify, registry
 from .log import log
+from .skills import pc
 
 _status = {"t": 0.0, "body": None}
 _status_lock = threading.Lock()
@@ -52,6 +53,8 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
         except Exception:
             return self._send(400, {"error": "bad JSON"})
+        if self.path in ("/ask", "/activity"):
+            pc.hears(req.get("hears"))
         if self.path == "/ask":
             return self._send(200, {"reply": brain.ask(req.get("text", ""), via=req.get("via"))})
         if self.path == "/note":

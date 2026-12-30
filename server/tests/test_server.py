@@ -72,6 +72,13 @@ def test_ask_endpoint_and_commands():
     assert post("/ask", {"text": "hello"})["reply"] == "Fine, sir."
     assert "Nothing saved" in post("/ask", {"text": "memory?"})["reply"]
     assert post("/ask", {"text": "close doc"})["reply"] == "Document closed, sir."
+    from jarvis import storage
+    from jarvis.skills import activity, pc
+    for path, who in (("/ask", "him"), ("/activity", "everybody")):                    # whose "hey jarvis" wakes the laptop
+        activity._change(lambda s: s.update(on=False))
+        post(path, {"text": "memory?", "spans": [], "hears": who})
+        assert storage.load(pc.HEARS, {})["who"] == who
+    activity._change(lambda s: s.update(on=True))
     assert post("/ask", {"text": "remember: likes tea"})["reply"].startswith("Noted")
     assert "likes tea" in post("/ask", {"text": "memory?"})["reply"]
     assert post("/ask", {"text": "forget 1"})["reply"].startswith("Forgot")

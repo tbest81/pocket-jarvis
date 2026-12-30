@@ -12,6 +12,7 @@ import wave
 import numpy as np
 import requests
 
+import voice_id
 from common import API, BOT_URL, SERVER, SR, log
 from speech_text import NONSPEECH
 
@@ -157,7 +158,7 @@ def think(text, spoken=False):
         text = "remember: " + m.group(2)
     _connected()
     try:
-        r = requests.post(API, json={"text": text, "via": "pc-voice" if spoken else "pc"}, timeout=120)
+        r = requests.post(API, json={"text": text, "via": "pc-voice" if spoken else "pc", "hears": voice_id.who()}, timeout=120)
         reply = r.json()["reply"]
     except Exception as e:
         log("api error", e)
