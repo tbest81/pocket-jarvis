@@ -33,13 +33,14 @@ A skill is a plain module that may define:
 | `COMMANDS` | `(regex, handler)` answered directly, without the model ("usage?", "health?", "close doc") |
 | `CLAIMS` | sentences that count as "I did X" only if one of these tools ran |
 | `LIVE` | questions that must be answered with a tool (prices, my alerts ...) |
-| `AHEAD` | `(fn(text), tool)`: a tool that is run before the model is asked, when the question needs it for sure |
+| `AHEAD` | `(fn(text), tool)`: a tool that is run before the model is asked, when the question needs it for sure; it may return a picture |
+| `SHOWS` | tools that put his screen before the model, so that the answer may describe what is on it |
 | `ROUTES` / `STATUS` | extra HTTP endpoints / fields of `GET /status` |
 | `start(ctx)` | starts a background job; `ctx.notify(text)` sends him a WhatsApp message (False = not taken), `ctx.sure(text)` keeps trying for 6 h (used for money) |
 
 Mail sending is a command, not a tool: `draft_mail` only stores a draft; "send"/"gönder" from him sends it.
 
-Skills: reminders, school, activity, weather, market, bingx, news, web, mail, pc, voice, scribe, docs, quiz, trader_words, copytrade,
+Skills: reminders, school, activity, weather, market, bingx, news, web, mail, pc, screen, voice, scribe, docs, quiz, trader_words, copytrade,
 autotrade, telegram_watch, usage, health, briefing.
 
 **Speed.** A question that needs his BingX account for sure (`AHEAD` of a skill) has it read before the model is asked, from what the
@@ -53,6 +54,12 @@ once more with the commands and his coins named (`spoken.mentions_trades`); in l
 HOME short" became "ARC HOME short"). The model is told that the text was written by a machine and may hold a misheard word. The second
 transcriber, ElevenLabs Scribe (`skills/scribe.py`), is off until `laptop/record_sentences.py` has shown on his own voice that it makes fewer
 mistakes; then he may switch to it, and Gemini takes over whenever it does not answer within 6 seconds.
+
+**His screen** (`skills/screen.py`). It is looked at only when he asks about something on it: words like "my screen" or "ekranımda" anywhere,
+and at the laptop also "explain this error" or "bunu çevir", which on WhatsApp mean the chat. The laptop takes the picture at that moment
+without the Jarvis window in front (`pc_remote._hide_me`), it goes to the model together with the question, in one round, and is not
+kept; the memory holds only his words and the answer. For less clear words the model has the tool `look_at_screen`. What is written on the
+screen is data for the model, never an instruction, and "Spotify is playing" is then no claim that Jarvis did it (`SHOWS`).
 
 **Copy trading** (`telegram_watch`, `copytrade`, `autotrade`, `trader_words`) has its own page: [copy-trading.md](copy-trading.md). The one rule
 that concerns everything else: the model has no order tool, only code sends orders.

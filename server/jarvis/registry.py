@@ -4,9 +4,11 @@
     RULE      one paragraph added to the system prompt
     NOW       fn() -> str: one line on the present state, asked again for every prompt
     AHEAD     [(fn(text) -> bool, tool)]  the model would call this tool anyway: it is run before the model is asked, one round less
+              (it returns what the tool says, or a list of message parts: a picture)
     COMMANDS  [(compiled regex, handler(text, match) -> reply)]   answered directly, no model involved
     CLAIMS    [(compiled regex, {tool names})]  "the reply says X happened" -> one of these tools must have run
     LIVE      compiled regex: questions that must be answered with a fresh tool call
+    SHOWS     {tool names} that put his screen before the model: "Spotify is playing" is then no claim that Jarvis did it
     ROUTES    {"POST /path": handler(request_dict) -> response_dict}   extra HTTP endpoints
     STATUS    {"key": fn() -> json}   fields of GET /status (the laptop HUD)
     start(ctx)   background work (ctx.notify(text) sends him a WhatsApp message)
@@ -43,14 +45,15 @@ def _timed(fn):
     wrapper._timed = True
     return wrapper
 
-ORDER = ["reminders", "school", "activity", "weather", "market", "bingx", "news", "web", "mail", "pc", "voice", "scribe", "docs", "quiz",
-         "trader_words", "copytrade", "autotrade", "telegram_watch", "usage", "health", "briefing"]
+ORDER = ["reminders", "school", "activity", "weather", "market", "bingx", "news", "web", "mail", "pc", "screen", "voice", "scribe", "docs",
+         "quiz", "trader_words", "copytrade", "autotrade", "telegram_watch", "usage", "health", "briefing"]
 
 AHEAD_WAIT = 2.5             # seconds he waits for such a tool at most; then the model is asked without it and can still call it
 _pool = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="ahead")
 skills = []
 NOWS = []
 AHEAD = []
+SHOWS = set()
 TOOLS, RULES, COMMANDS, CLAIMS, LIVE, ROUTES, STATUS = [], [], [], [], [], {}, {}
 
 
@@ -60,6 +63,7 @@ def load(names=None):
     del skills[:], NOWS[:], AHEAD[:], TOOLS[:], RULES[:], COMMANDS[:], CLAIMS[:], LIVE[:]
     ROUTES.clear()
     STATUS.clear()
+    SHOWS.clear()
     COMMANDS.extend(brain.CORE_COMMANDS)
     TOOLS.extend(memory.TOOLS + notify.TOOLS)
     for name in (names or ORDER):
@@ -75,6 +79,7 @@ def load(names=None):
         if getattr(mod, "NOW", None):
             NOWS.append(mod.NOW)
         AHEAD.extend((wanted, _timed(tool)) for wanted, tool in getattr(mod, "AHEAD", []))
+        SHOWS.update(getattr(mod, "SHOWS", ()))
         COMMANDS.extend(getattr(mod, "COMMANDS", []))
         CLAIMS.extend(getattr(mod, "CLAIMS", []))
         if getattr(mod, "LIVE", None) is not None:

@@ -43,7 +43,7 @@ DEEP = re.compile(
     r"\b(?:strateg\w*|plan(?:s|ning)?|analy[sz]\w*|compar\w*|pros and cons|trade-?offs?|should i|"
     r"what would you do|which (?:one )?is better|worth it|recommend\w*|advi[cs]e|explain why|"
     r"why (?:does|did|is|are|would)|how (?:should|can) (?:i|we)|think (?:about|through|it)|decid\w*|"
-    r"invest\w*|portfolio|risk|budget|long[- ]term|strateji|analiz|karşılaştır|sence|düşün\w*|tavsiye|yatırım\w*)\b",
+    r"invest\w*|portfolio|risk|budget|long[- ]term|solve\w*|çöz\w*|strateji|analiz|karşılaştır|sence|düşün\w*|tavsiye|yatırım\w*)\b",
     re.I)
 SIMPLE = re.compile(r"^\W*(?:remind|set|cancel|open|play|close|what(?:'s| is) the (?:weather|time|price)|hi|hello|"
                     r"hey|thanks?)\b", re.I)
@@ -122,12 +122,18 @@ def _contents(text, doc_part=None):
 
 
 # ---------------------------------------------------------------- honesty checks
+_I_DID = re.compile(r"\bI(?:'ve)?\b|^\W*(?:done|all set)\b", re.I)
+_I_SEE = re.compile(r"\bI(?:'m| am)? (?:can |do )?(?:see|seeing|read|reading|notice|looking|think|believe|would|suggest)\b", re.I)
+
+
 def _violation(question, reply, called):
     """(kind, reason) if this answer cannot be trusted, else None.
     kind "claim": the reply says something was done, but no matching tool ran -> must never reach him.
     kind "live":  a live-data question answered without any tool -> retried once, then accepted
                   (the question may not really need live data, e.g. "how much is 5+5")."""
     called = set(called)
+    if called & registry.SHOWS:                   # what is on his screen may well be "set" or "playing": only what Jarvis did counts
+        reply = " ".join(s for s in re.split(r"(?<=[.!?])\s+|\n+", reply) if _I_DID.search(s) and not _I_SEE.search(s))
     for rx, tools in registry.CLAIMS:
         if rx.search(reply) and not (called & tools):
             return "claim", "claims an action without calling " + "/".join(sorted(tools)) if tools else (
@@ -180,7 +186,7 @@ def answer(text, doc_part=None, deep=None, via=None):
         contents[-1].parts.append(llm.part_text(PC_NOTE if via == "pc-voice" else TYPED_NOTE))
     ahead = registry.ahead(text)
     for name, said in ahead:
-        contents[-1].parts.append(llm.part_text(AHEAD_NOTE % (name, said)))
+        contents[-1].parts.extend([llm.part_text(AHEAD_NOTE % (name, said))] if isinstance(said, str) else said)
     res = _generate(contents, deep, via == "pc-voice")
     reply, called = res.text, [name for name, _ in ahead] + res.called
     problem = _violation(text, reply, called)
@@ -245,7 +251,7 @@ def ask(text, store=True, doc_part=None, via=None):
             text, deep = text[len(prefix):].strip(), True
     if doc_part is None:
         doc_part = _doc_part()
-    CURRENT["text"] = text
+    CURRENT["text"], CURRENT["via"] = text, via
     t0 = time.monotonic()
     try:
         reply = answer(text, doc_part, deep, via)

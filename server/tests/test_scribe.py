@@ -108,6 +108,15 @@ def test_the_second_listening_cannot_put_a_coin_beside_the_one_he_named(monkeypa
     assert voice.by_gemini(b"RIFFsound", "audio/wav", False) == text and not left
 
 
+def test_gemini_is_not_told_the_name_and_silence_has_a_word(monkeypatch):
+    """30 Dec: told the name, it wrote "Jarvis, open Wikipedia." for three seconds of silence."""
+    asked, says = [], ["Carvis, what's up?", "<none>"]
+    monkeypatch.setattr(voice, "_written", lambda part, prompt, seconds: asked.append(prompt) or says.pop(0))
+    assert voice._route_transcribe({"audio_b64": SOUND}) == {"text": "Jarvis, what's up?"}
+    assert voice._route_transcribe({"audio_b64": SOUND}) == {"text": ""}
+    assert not any("jarvis" in p.lower() for p in asked) and "<none>" in asked[0]
+
+
 def test_asked_aloud_the_fast_models_join_after_the_first_strong_one(monkeypatch):
     """30 Dec: "What's your opinion?" was answered after ten seconds, two strong models were waited for one after the other."""
     chains = []

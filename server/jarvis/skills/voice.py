@@ -35,13 +35,14 @@ SPEAK_MAX = 400
 LOW_SHARE = 0.10
 CACHE_DIR = config.data_path("tts_cache")
 NONSPEECH = re.compile(r"^\W*(?:[<\[(][^>\])]*[>\])]|noise|silence|inaudible|unintelligible|music|no speech)?\W*$", re.I)
+# It does not name the assistant: told the name, it wrote "Jarvis, open Wikipedia." for silence and "Jarvis, I know I have to study" for
+# "Take a note, I have to study" (30 Dec, record_sentences.py). And silence has a word of its own, <none>, that it can write down.
 TRANSCRIBE_PROMPT = (
-    "Transcribe this voice message exactly as spoken, in its original language. The speaker usually talks to his "
-    "assistant in ENGLISH (with a Turkish accent); he uses Turkish only for names, song or video titles, or when a "
-    "whole sentence is clearly Turkish, so prefer an English reading when the audio is ambiguous. The assistant is "
-    "named Jarvis, so a name at the start that sounds like Jarvis (e.g. Servis, Carvis) is 'Jarvis'; never write a name "
-    "that is not said. Output only the transcript. If it is silent, only a noise or music, or too unclear to make out, "
-    "output nothing; never guess what he might have said.")
+    "Transcribe this voice message exactly as spoken, in its original language. The speaker mostly talks ENGLISH (with a "
+    "Turkish accent); he uses Turkish only for names, song or video titles, or when a whole sentence is clearly Turkish, so "
+    "prefer an English reading when the audio is ambiguous. Many recordings have no speech in them. If it is silent, only a "
+    "noise, breathing or music, or too unclear to make out, output exactly <none>; never guess what he might have said. "
+    "Otherwise output only the transcript, every word of it and none that is not said.")
 # The microphone on the laptop is always on and its small "hey jarvis" detector is often wrong. On 29 Dec it took talk in the
 # room for a call twice, and TRANSCRIBE_PROMPT, which expects the name, wrote "Jarvis." for a bump. So here nothing is expected.
 # It only writes down; whether he was called is decided here by the name in the first words. (The first version let the model
@@ -58,6 +59,8 @@ CALLED = re.compile(
     r"^(?:\W*|.{0,80}?[.!?,]\s*|.{0,80}?\b(?P<hey>(?:h?ey|hay|hi|ok|okay)\W+))"
     r"(?:jarv\w*|[jcgçh]h?[aeı]r?v[ie][sşz]h?|(?(hey)(?:servis|service|travis|jairus|charles)|jairus))\b[\s:,.!?-]*(?P<said>.*)$",
     re.I | re.S)
+# The same name at the very start, as Gemini writes it when it does not expect it: "Carvis, what's up", "Hey Servis, ..."
+ACCENT = re.compile(r"^(\W*(?:(?:h?ey|hi|ok|okay)\W+)?)(?:[jcgçh]h?[aeı]r?v[ie][sşz]h?|servis(?=\s*,)|service(?=\s*,))\b", re.I)
 
 
 # ---------------------------------------------------------------- transcription
@@ -69,7 +72,7 @@ def _written(part, asked, seconds):
 def by_gemini(audio, mime, wake):
     part = llm.types.Part.from_bytes(data=audio, mime_type=mime)
     asked = WAKE_PROMPT if wake else TRANSCRIBE_PROMPT
-    text = _written(part, asked, 25)
+    text = ACCENT.sub(r"\1Jarvis", _written(part, asked, 25))
     if spoken.mentions_trades(text):          # his commands are in no dictionary: once more, now with their names
         try:
             again = _written(part, asked + spoken.hint(), 8)

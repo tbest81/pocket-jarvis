@@ -8,7 +8,7 @@ token from jarvis-data/pc_token.txt.
 Routes (POST, JSON):
   /ping                          -> {"ok": true}
   /cmd       {"text"}           -> run a local command (music, volume, open site/app, YouTube)
-  /screenshot                    -> {"jpg_b64"}
+  /screenshot {"without_me"?}    -> {"jpg_b64"}; without_me: what is behind the Jarvis window instead of the window
   /power     {"action","target"} -> lock | sleep | shutdown | restart | cancel | close_app
   /file      {"name"}           -> {"name","mime","b64"} from Desktop / Downloads / Documents
   /save      {"name","b64"}     -> saves a file sent on WhatsApp into Downloads (never overwrites)
@@ -117,12 +117,35 @@ def save_download(name, data, folder=None):
     return path
 
 
+def _hide_me(hide):
+    """The Jarvis windows stay on the monitor but are left out of pictures: when he types "explain this error" into the window, the
+    error is behind it. Where Windows cannot do that, they are simply in the picture."""
+    try:
+        import ctypes
+        from PySide6.QtGui import QGuiApplication
+        for w in QGuiApplication.topLevelWindows():
+            if w.isVisible():
+                ctypes.windll.user32.SetWindowDisplayAffinity(ctypes.c_void_p(int(w.winId())), 0x11 if hide else 0)
+        if hide:                                   # the next picture Windows puts together is the first one without them
+            for _ in range(3):
+                ctypes.windll.dwmapi.DwmFlush()
+    except Exception as e:
+        print("the Jarvis window could not be left out of the picture:", repr(e)[:120], flush=True)
+
+
 def grab_screen(q):
     """Runs in the GUI thread (Qt can only grab the screen there): puts a JPEG, or what went wrong, into the queue."""
+    alone = getattr(q, "without_me", False)
     try:
         from PySide6.QtCore import QBuffer, QIODevice, Qt
         from PySide6.QtGui import QGuiApplication
-        pm = QGuiApplication.primaryScreen().grabWindow(0)
+        if alone:
+            _hide_me(True)
+        try:
+            pm = QGuiApplication.primaryScreen().grabWindow(0)
+        finally:
+            if alone:
+                _hide_me(False)
         if pm.width() > 1600:
             pm = pm.scaledToWidth(1600, Qt.SmoothTransformation)
         buf = QBuffer()
@@ -133,9 +156,10 @@ def grab_screen(q):
         q.put(e)
 
 
-def screenshot_jpeg():
+def screenshot_jpeg(without_me=False):
     import common
     q = queue.Queue()
+    q.without_me = without_me
     common.BRIDGE.shot.emit(q)
     item = q.get(timeout=10)
     if isinstance(item, Exception):
@@ -151,7 +175,7 @@ def notify_on_pc(text):
 
 
 def serve(lc, screenshot):
-    """lc: the local_commands module (or None); screenshot(): returns JPEG bytes, thread-safe."""
+    """lc: the local_commands module (or None); screenshot(without_me): returns JPEG bytes, thread-safe."""
     tok = token()
 
     class H(BaseHTTPRequestHandler):
@@ -183,7 +207,7 @@ def serve(lc, screenshot):
                             quiet.on = False
                     return self._reply(200, {"reply": out or "That is not a PC command I know."})
                 if self.path == "/screenshot":
-                    return self._reply(200, {"jpg_b64": base64.b64encode(screenshot()).decode("ascii")})
+                    return self._reply(200, {"jpg_b64": base64.b64encode(screenshot(bool(req.get("without_me")))).decode("ascii")})
                 if self.path == "/power":
                     return self._reply(200, {"reply": _power(req.get("action", ""), req.get("target", ""))})
                 if self.path == "/file":
