@@ -163,3 +163,33 @@ def test_nobody_there_is_not_a_broken_request_either(monkeypatch):
     with pytest.raises(llm.LLMUnavailable):                                    # "try again later", not "something in my set-up is broken"
         llm.race("hi", models=["a", "b"], deadline_s=5)
     assert llm._rejected(TypeError("a tool nobody can describe"))
+
+
+def test_a_small_model_that_was_slow_is_asked_later_for_a_while(monkeypatch):
+    """30 Dec: the first one let him wait almost every time, and each answer took two seconds longer."""
+    models, asked = ["a-lite", "b-lite", "big"], []
+
+    def request(model, contents, config_obj):
+        asked.append(model)
+        took = 0.8 if model == "a-lite" else 0.01
+        time.sleep(took)
+        return "answer of " + model, took
+    monkeypatch.setattr(llm, "_request", request)
+    monkeypatch.setattr(llm, "_count", lambda *a: None)
+    assert llm.quick(models) == models
+    assert llm.race("?", models=llm.quick(models), deadline_s=5, hedge_after=0.55)[1] == "b-lite" and asked == ["a-lite", "b-lite"]
+    assert llm.quick(models) == ["b-lite", "a-lite", "big"]                          # never the big one before them: its answers are few
+    assert llm.race("?", models=llm.quick(models), deadline_s=5, hedge_after=0.55)[1] == "b-lite" and asked[2:] == ["b-lite"]
+    now = time.monotonic()
+    monkeypatch.setattr(llm.time, "monotonic", lambda: now + llm.SLOW_FOR + 1)
+    assert llm.quick(models) == models
+
+
+def test_who_was_asked_only_a_moment_ago_is_not_slow(monkeypatch):
+    def request(model, contents, config_obj):
+        took = 0.7 if model == "a-lite" else 0.6
+        time.sleep(took)
+        return "x", took
+    monkeypatch.setattr(llm, "_request", request)
+    monkeypatch.setattr(llm, "_count", lambda *a: None)
+    assert llm.race("?", models=["a-lite", "b-lite"], deadline_s=5, hedge_after=0.4)[1] == "a-lite" and not llm._slow

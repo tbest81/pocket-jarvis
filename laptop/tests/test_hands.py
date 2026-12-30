@@ -144,6 +144,14 @@ def test_addresses_that_are_not_opened(desk, url, why):
     assert d.step({"open": url}) == {"error": why} and not d.opened
 
 
+def test_a_window_that_came_in_between_is_not_the_end(desk, capsys):
+    """30 Dec: he had clicked somewhere else; no picture was taken, and the job went on blind."""
+    d = desk(WEB, CHAT)
+    d.on_sleep = lambda: d.now > 1000.5 and d.on_sleep and (d.show(CHAT), setattr(d, "on_sleep", lambda: None))
+    got = d.step({"click": [0.5, 0.2]}, log=["model: {}"])
+    assert got["jpg_b64"] and d.front() == WEB and "job:   | model: {}" in capsys.readouterr().out
+
+
 def test_stop_ends_it_at_once(desk):
     d = desk(WEB)
     assert hands.command("stop") is None                       # no job: it is the music he means

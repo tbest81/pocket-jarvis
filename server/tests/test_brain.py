@@ -239,6 +239,19 @@ def test_who_asks_aloud_waits_less(monkeypatch, spoken, wait):
     assert got == [wait] and config.SPOKEN_HEDGE < config.DEEP_HEDGE
 
 
+@pytest.mark.parametrize("text, via, hurry", [
+    ("şu anki market hakkında ne düşünüyorsun?", "pc-voice", False), ("what do you think about bitcoin", "pc-voice", False),
+    ("borsa sence nasıl", "pc-voice", False), ("what do you think about my new shoes", "pc-voice", True),
+    ("sence bugün ne yapsam", "pc-voice", True), ("what do you think about my new shoes", None, False)])
+def test_the_strong_models_get_their_time_for_the_market(monkeypatch, text, via, hurry):
+    """He had it set up that way: an answer about the market may take longer, it should be the better one."""
+    got = []
+    monkeypatch.setattr(brain, "_generate", lambda contents, deep, hurry=False: got.append((deep, hurry)) or llm.Result("Hm.", ["x"], "m"))
+    monkeypatch.setattr(registry, "ahead", lambda text: [])
+    brain.answer(text, via=via)
+    assert got == [(True, hurry)]
+
+
 def test_a_command_the_laptop_does_not_know_has_failed(monkeypatch):
     from jarvis.skills import pc
     said = {"dance": "That is not a PC command I know.", "pause": "Paused."}

@@ -41,6 +41,13 @@ def quiet_comments(monkeypatch, request):
 
 
 @pytest.fixture(autouse=True)
+def no_slow_models():
+    """Which model was slow in one test must not change the order in the next."""
+    from jarvis import llm
+    llm._slow.clear()
+
+
+@pytest.fixture(autouse=True)
 def fresh_bingx():
     """What bingx.py remembers between two looks must not travel from one test to the next."""
     from jarvis.skills import bingx

@@ -150,11 +150,16 @@ def test_asked_aloud_the_fast_models_join_after_the_first_strong_one(monkeypatch
     monkeypatch.setattr(brain, "_strong_rest_until", [0])
     fast = config.FAST_MODELS[0]
     for via in ("pc-voice", None):
-        brain.answer("what's your opinion on the market, should I buy?", via=via)
+        brain.answer("what's your opinion on these shoes, should I take them?", via=via)
     monkeypatch.setattr(llm, "run", lambda contents, models, **k: llm.Result("Fine, sir.", [], fast))
-    brain.answer("what's your opinion on the market, should I buy?", via="pc-voice")
+    brain.answer("what's your opinion on these shoes, should I take them?", via="pc-voice")
     assert brain._strong_rest_until == [0]                    # one of them was slow, not all: on WhatsApp they are asked as before
-    brain.answer("what's your opinion on the market, should I buy?")
+    brain.answer("what's your opinion on these shoes, should I take them?")
     assert brain._strong_rest_until[0] > 0
     assert chains[0][:2] == [config.STRONG_MODELS[0], fast] and chains[1][:3] == [*config.STRONG_MODELS[:2], fast]
     assert sorted(chains[0]) == sorted(chains[1])
+    del chains[:]
+    monkeypatch.setattr(brain, "_strong_rest_until", [0])
+    monkeypatch.setattr(llm, "run", lambda contents, models, **k: chains.append(models) or llm.Result("Fine, sir.", [], models[0]))
+    brain.answer("what's your opinion on the market, should I buy?", via="pc-voice")
+    assert chains[0][:3] == [*config.STRONG_MODELS[:2], fast]                   # there he wants them to be waited for, aloud as well

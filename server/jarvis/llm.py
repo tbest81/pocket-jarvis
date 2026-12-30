@@ -87,6 +87,19 @@ def _rest(model):
     log("llm", "%s quota used up, skipping it for %d min" % (model, config.QUOTA_REST // 60))
 
 
+_slow = {}           # model -> time.monotonic() until which the other small ones are asked first
+SLOW_FOR = 5 * 60
+
+
+def quick(models):
+    """The same models, but a small one that let him wait in the last minutes comes after the other small ones. (30 Dec: one afternoon the
+    first of them was slow almost every time, and each answer took two seconds longer.) Only for what he waits for."""
+    now = time.monotonic()
+    with _resting_lock:
+        small = sorted((m for m in models if "lite" in m), key=lambda m: _slow.get(m, 0) > now)
+    return small + [m for m in models if "lite" not in m]
+
+
 HEDGE_AFTER = 2.5    # seconds: if the model has not answered by then, ask the next model too and take the first
                      # (measured: a healthy lite answer takes 0.6-1.2 s, a struggling one 5-7 s)
 
@@ -114,12 +127,13 @@ def race(contents, *, models, deadline_s, config_obj=None, hedge_after=None):
     Safe to race because requests never execute tools themselves (see run()). Returns (response, model)."""
     hedge_after = HEDGE_AFTER if hedge_after is None else hedge_after
     end = time.monotonic() + deadline_s
-    pending = {}                                  # future -> model
+    pending, began = {}, {}                       # future -> model; model -> when it was asked
     queue = _usable(models)
     last = "no model tried"
 
     def launch():
         model = queue.pop(0)
+        began[model] = time.monotonic()
         pending[_pool.submit(_request, model, contents, config_obj)] = model
 
     launch()
@@ -152,6 +166,10 @@ def race(contents, *, models, deadline_s, config_obj=None, hedge_after=None):
                 continue
             _count(model, False)
             events.ok("model")
+            now = time.monotonic()
+            with _resting_lock:
+                _slow.pop(model, None)
+                _slow.update({m: now + SLOW_FOR for m in pending.values() if now - began[m] > secs + 0.5})
             log("llm", "%s answered in %.1fs" % (model, secs))
             return resp, model
         if not done and queue and time.monotonic() >= next_hedge:

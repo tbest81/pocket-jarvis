@@ -79,6 +79,8 @@ def here(lc, text):
 def step(req, shot):
     """shot(without_me) -> JPEG of the screen."""
     desk, job = browser._desk(), str(req.get("job") or "")
+    for line in req.get("log") or []:                        # what the server thinks about it: so voice.log tells the whole job
+        log("job:   |", str(line)[:400])
     if req.get("end"):
         if _job["id"] == job:
             _job["id"] = ""
@@ -225,6 +227,9 @@ def _look(desk, shot, kind, before=""):
     if _job["stopped"] == _job["id"]:
         return {"error": "stopped"}
     win = _in_front(desk)
+    if not win and (kind or _job["opened"]):                 # something else came to the front (30 Dec: and it went on without a picture)
+        win = browser._browser(desk)
+        win = win if win and desk.show(win) else None
     if not win:
         return {"title": ""}
     if browser.MONEY.search(desk.about(win)[1]):

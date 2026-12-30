@@ -78,7 +78,8 @@ def look_at_screen(question: str) -> str:
     got = _picture()
     if isinstance(got, str):
         return got
-    said = llm.text_of(llm.call([got, READ % str(question)[:500]], models=config.FAST_MODELS, deadline_s=20, hedge_after=config.CHAT_HEDGE))
+    said = llm.text_of(llm.call([got, READ % str(question)[:500]], models=llm.quick(config.FAST_MODELS), deadline_s=20,
+                                hedge_after=config.CHAT_HEDGE))
     return "On his screen: " + said if said else "FAILED - I have the picture of the screen but could not read it."
 
 

@@ -48,6 +48,12 @@ DEEP = re.compile(
 SIMPLE = re.compile(r"^\W*(?:remind|set|cancel|open|play|close|what(?:'s| is) the (?:weather|time|price)|hi|hello|"
                     r"hey|thanks?)\b", re.I)
 
+# Questions about the market and his money are worth waiting for: the strong models get their time, aloud as well (he set it so)
+MARKET = re.compile(
+    r"\b(?:market\w*|borsa\w*|piyasa\w*|bist\w*|nasdaq|stocks?|hisse\w*|crypto\w*|kripto\w*|(?:alt)?coin\w*|btc\w*|bitcoin\w*|eth|"
+    r"ethereum\w*|trad(?:e|es|ing)|positions?|pozisyon\w*|i[şs]lem\w*|invest\w*|yat[ıi]r[ıi]m\w*|portf\w*|leverage|kald[ıi]ra[çc]\w*|"
+    r"faiz\w*|dolar\w*|alt[ıi]n\w*|gold|economy|ekonomi\w*|money|para\w*|budget|b[üu]t[çc]e\w*)\b", re.I)
+
 HONEST_FAIL = "I am sorry, sir, I could not actually do that just now. Please ask me again in a moment."
 HONEST_FAIL_TR = "Kusura bakma, sir, bunu şu an yapamadım. Birazdan tekrar söyler misin?"
 BRAIN_DOWN = ("I cannot reach my language model right now (Google's servers are busy or not answering), sir. "
@@ -173,11 +179,11 @@ def _hides_a_failure(res):
 def _generate(contents, deep, spoken_to=False):
     """llm.Result for these contents. Deep questions race the strong models first, with the fast models
     joining later as backups; if a fast model ends up answering, the strong ones rest for a while.
-    spoken_to: he stands there and waits, so the fast models join after the first strong one."""
+    spoken_to: he stands there and waits, so the fast models join after the first strong one (not for the MARKET)."""
     system = prompt.build(registry.rules())
     if deep and time.time() >= _strong_rest_until[0]:
         # two strong models first, then the fast ones join: a stalled strong chain costs at most ~8 s, spoken ~4 s
-        fast = [m for m in config.FAST_MODELS if m not in config.STRONG_MODELS]
+        fast = [m for m in llm.quick(config.FAST_MODELS) if m not in config.STRONG_MODELS]
         first = 1 if spoken_to else 2             # (30 Dec: "what's your opinion?" was answered after ten seconds)
         chain = config.STRONG_MODELS[:first] + fast + config.STRONG_MODELS[first:]
         res = llm.run(contents, models=chain, deadline_s=config.FAST_DEADLINE, system=system, tools=registry.TOOLS,
@@ -186,7 +192,7 @@ def _generate(contents, deep, spoken_to=False):
             _strong_rest_until[0] = time.time() + config.STRONG_REST
             log("brain", "strong models too slow (%s answered); strong rest %d min" % (res.model, config.STRONG_REST // 60))
         return res
-    return llm.run(contents, models=config.FAST_MODELS, deadline_s=config.FAST_DEADLINE,
+    return llm.run(contents, models=llm.quick(config.FAST_MODELS), deadline_s=config.FAST_DEADLINE,
                    system=system, tools=registry.TOOLS, hedge_after=config.CHAT_HEDGE)
 
 
@@ -231,7 +237,8 @@ def answer(text, doc_part=None, deep=None, via=None):
     ahead = registry.ahead(text)
     for name, said in ahead:
         contents[-1].parts.extend([llm.part_text(AHEAD_NOTE % (name, said))] if isinstance(said, str) else said)
-    res = _generate(contents, deep, via == "pc-voice")
+    hurry = via == "pc-voice" and not MARKET.search(text)
+    res = _generate(contents, deep, hurry)
     reply, called = res.text, [name for name, _ in ahead] + res.called
     problem = _violation(text, reply, called) or _hides_a_failure(res)
     if problem is None:
@@ -242,7 +249,7 @@ def answer(text, doc_part=None, deep=None, via=None):
             "that you cannot.)" % why)
     contents[-1].parts.append(llm.part_text(note))
     try:
-        res2 = _generate(contents, deep, via == "pc-voice")
+        res2 = _generate(contents, deep, hurry)
     except (llm.LLMUnavailable, llm.LLMBadRequest):
         return HONEST_FAIL_TR if in_turkish(text) else HONEST_FAIL
     reply2, called2 = res2.text, called + res2.called

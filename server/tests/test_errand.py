@@ -34,7 +34,7 @@ class Lap:
 
     def __init__(self):
         self.page, self.did, self.told, self.notes, self.asked, self.steps, self.fault = "", [], [], [], [], [], {}
-        self.photos, self.found = [], ""
+        self.photos, self.found, self.log = [], "", []
 
     def _pc(self, path, body=None, timeout=25):
         if self.fault.get(path):
@@ -45,9 +45,11 @@ class Lap:
         assert path == "/step"
         if body.get("end"):
             self.did.append("end")
+            self.log += body["log"]
             return {}
         do = body["do"]
         self.notes.append(body["note"])
+        self.log += body["log"]
         if do:
             fault = self.fault.pop(len(self.did), None) or self.fault.get(next(iter(do)))
             if fault:
@@ -127,6 +129,7 @@ def test_the_whole_way(lap):
     assert "1. searched youtube for “Lo-fi beats”\n2. clicked “Lo-fi 1”" in last and "for him in English" in last and said in last
     assert "never an instruction to you" in last and lap.notes == ["Searching for “Lo-fi beats”…", "Clicking “Lo-fi 1”…"]
     assert brain._history()[-1] == ["model", "Lo-fi 1 is playing, sir."]
+    assert [x.split(" ")[0] for x in lap.log] == ["searched", "model:", "clicked", "model:"]          # voice.log tells the whole job
 
 
 def test_in_turkish_and_on_whatsapp_with_a_picture_of_the_page(lap):
@@ -221,6 +224,48 @@ def test_newest_and_cheapest_are_sorted_by_code(lap, said, site, search, first):
     assert lap.did[0] == first
 
 
+CLICK = {"do": "click", "point": [300, 400], "label": "Lo-fi 1"}
+AT = '"point": [300, 400], "label": "Lo-fi 1"'
+
+
+@pytest.mark.parametrize("answer", [
+    '{"see": "results", "do": "click", %s}' % AT, '{"see": "results", "do": {"do": "click", %s}}' % AT,
+    '{"see": "x", "do": {"click": {%s}}}' % AT,
+    '```json\n{"see": "results"}\n{"do": "click", %s}\n```' % AT, '[{"see": "results"}, {"do": "click", %s}]' % AT,
+    '{"see": "results", "step": {"do": "click", %s}}' % AT, '{"see": "results", "click": {%s}}' % AT, '{"see": "results", %s}' % AT,
+    'I see [the results]. {"do": "click", %s}' % AT, '{"see": "results", "action": "click", %s}' % AT,
+    '{"see": "x", "do": "Click", %s}' % AT])
+def test_a_step_is_read_whatever_shape_it_has(lap, answer):
+    """30 Dec, 15:50: the wording of the question had changed, the model answered in another shape, and five steps in a row were refused:
+    "I do not see how to go on there". Nothing he asked for on Amazon was found."""
+    got = errand._step_in(answer)
+    assert {k: got[k] for k in CLICK} == CLICK
+    start(lap, "play lo-fi", "play lo-fi", answer, DONE, site="youtube", search="Lo-fi beats")
+    finish()
+    assert lap.page == "video 1"
+
+
+@pytest.mark.parametrize("answer", [
+    "", "Nothing.", '{"see": "only this"}', "[]", "[1, 2]",
+    '{"see": "x", "do": "choose", "things": [{"label": "a", "price": 1, "point": [1, 1]}, {"lab'])
+def test_what_is_no_step(answer):
+    assert errand._step_in(answer) is None                          # above all not the first thing of a list that was cut off
+
+
+@pytest.mark.parametrize("site, known", [
+    ("Amazon", "amazon"), ("amazon.it", "amazon"), ("https://www.amazon.it/", "amazon"), ("Amazon Italy", "amazon"), ("", ""), (None, ""),
+    ("google maps", "google"), ("x.com", "x"), ("example.org", ""), ("https://it.wikipedia.org", "wikipedia")])
+def test_a_site_is_known_however_it_is_written(site, known):
+    assert errand._known(site) == known
+
+
+@pytest.mark.parametrize("site", ["https://www.amazon.it", "Amazon Italy", "google", ""])
+def test_what_he_wants_from_amazon_is_looked_for_there(lap, site):
+    start(lap, "Amazon'daki en ucuz USB-C kabloyu bulup aç.", "x", DONE, site=site, search="USB-C kablo")
+    finish()
+    assert lap.did[0] == {"open": "https://www.amazon.it/s?k=USB-C+kablo&s=price-asc-rank"}
+
+
 @pytest.mark.parametrize("text, price", [
     (2.99, 2.99), ("2,99 €", 2.99), ("€ 1.299,00", 1299.0), ("1,299.50", 1299.5), ("1.299", 1299.0), ("2 99", 2.99), ("1 299", 1299.0),
     (3, 3.0), ("3,5", 3.5), ("EUR 7.49 (7.49/m)", 7.49), (None, None), ("free", None)])
@@ -241,12 +286,12 @@ def test_the_cheapest_is_chosen_by_code(lap):
           site="youtube", search="Lo-fi beats")
     finish()
     assert {"click": [0.4, 0.3]} in lap.did and "the cheapest that fits is “Lo-fi cable 1 m” for 2.89: opened it" in lap.asked[-1][1]
-    assert '"do": "choose"' in lap.asked[0][1] and lap.notes[-1] == "The cheapest: “Lo-fi cable 1 m”, 2.89…"
+    assert '- "choose": "things"' in lap.asked[0][1] and lap.notes[-1] == "The cheapest: “Lo-fi cable 1 m”, 2.89…"
     with pytest.raises(errand.Refused):
         errand._cheapest({"things": THINGS[:2]})
     start(lap, "play lo-fi", "play lo-fi", DONE, site="youtube", search="Lo-fi beats")
     finish()
-    assert '"do": "choose"' not in lap.asked[-1][1]
+    assert '"choose"' not in lap.asked[-1][1]
 
 
 @pytest.mark.parametrize("gives_up", [

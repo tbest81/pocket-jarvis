@@ -99,6 +99,9 @@ is held back (`brain._hides_a_failure`).
 ... video" are the first result, both also "in full screen"; anything else after "play" is a song on Spotify, but never a sentence about a
 video or full screen (`NO_SONG`: then the server gets it). "Pause" and "continue" mean the video when YouTube is in front and no song plays.
 
+The model's answer is read in whatever shape it comes (`_step_in`), and every step, what the model said and why something was refused is in
+the laptop's `voice.log` as well ("job:").
+
 For "the cheapest" the model writes down everything on the page with its price, and the code picks the cheapest one that fits and is no
 advertisement (`_cheapest`). When it wants to stop half way it is told once to go on by itself.
 

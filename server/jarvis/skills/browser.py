@@ -88,7 +88,8 @@ def _find(what):
     except Exception as e:
         return _why_not(e)
     t1 = time.time()
-    said = llm.text_of(llm.call([got, POINT.format(what=str(what)[:200])], models=EYES, deadline_s=15, hedge_after=config.CHAT_HEDGE))
+    said = llm.text_of(llm.call([got, POINT.format(what=str(what)[:200])], models=llm.quick(EYES), deadline_s=15,
+                                hedge_after=config.CHAT_HEDGE))
     try:
         d = json.loads(re.search(r"[\[{].*[\]}]", said, re.S).group())
         d = d[0] if isinstance(d, list) and d and isinstance(d[0], dict) else d
