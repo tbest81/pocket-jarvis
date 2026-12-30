@@ -222,13 +222,15 @@ def run(contents, *, models, deadline_s, system, tools, max_calls=10, hedge_afte
         system_instruction=system, tools=list(tools),
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
     contents = list(contents)
-    called, asked, worked = [], False, False
+    called, asked, worked, model = [], False, False, None
     for _ in range(max_calls + 1):
         left = end - time.monotonic()
         if left < 1.5:
             raise LLMUnavailable("ran out of time after tools %s" % called)
-        resp, model = race(contents, models=models, deadline_s=min(left, step_s), config_obj=cfg,
-                           hedge_after=hedge_after)
+        # the one that was quick enough goes on: a strong model that let him wait four seconds would do so again after every tool
+        # (30 Dec: 15 seconds for one question about the market)
+        chain = [model] + [m for m in models if m != model] if model else models
+        resp, model = race(contents, models=chain, deadline_s=min(left, step_s), config_obj=cfg, hedge_after=hedge_after)
         calls = _function_calls(resp)
         if not calls:
             return Result(text_of(resp), called, model, asked and not worked)

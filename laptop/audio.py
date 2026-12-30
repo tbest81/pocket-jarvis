@@ -258,6 +258,9 @@ class Meanwhile(threading.Thread):
             while not self.over and not self.called:
                 sure = ear.hears(stream.read(BLOCK)[0][:, 0])
                 self.called = bool(sure) and _his(ear, sure)
+            if self.called:                    # in these two seconds Jarvis speaks too: the server would not find the call in them
+                _woken_by.clear()
+                _score[0] = 1.0
         except Exception as e:
             log("he is not heard while I speak:", repr(e)[:120])
 

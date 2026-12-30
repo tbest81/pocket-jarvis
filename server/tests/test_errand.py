@@ -221,6 +221,50 @@ def test_newest_and_cheapest_are_sorted_by_code(lap, said, site, search, first):
     assert lap.did[0] == first
 
 
+@pytest.mark.parametrize("text, price", [
+    (2.99, 2.99), ("2,99 €", 2.99), ("€ 1.299,00", 1299.0), ("1,299.50", 1299.5), ("1.299", 1299.0), ("2 99", 2.99), ("1 299", 1299.0),
+    (3, 3.0), ("3,5", 3.5), ("EUR 7.49 (7.49/m)", 7.49), (None, None), ("free", None)])
+def test_a_price(text, price):
+    assert errand._price(text) == price
+
+
+THINGS = [{"label": "Sponsored cable", "price": "0,50", "point": [100, 100], "ad": True, "fits": True},
+          {"label": "Cover for a plug", "price": 0.7, "point": [100, 200], "ad": False, "fits": False},
+          {"label": "Lo-fi cable 4 m", "price": "3,99 €", "point": [200, 300], "ad": False, "fits": True},
+          {"label": "Lo-fi cable 1 m", "price": "2 89", "point": [300, 400], "ad": False, "fits": True},
+          {"label": "No price", "price": None, "point": [400, 400], "fits": True}, {"label": "No point", "price": 0.1, "fits": True}]
+
+
+def test_the_cheapest_is_chosen_by_code(lap):
+    """30 Dec: it opened a cable of four metres, said that there were cheaper ones, and stopped."""
+    start(lap, "find the cheapest cable on YouTube", "the cheapest cable", {"do": "choose", "things": THINGS}, DONE,
+          site="youtube", search="Lo-fi beats")
+    finish()
+    assert {"click": [0.4, 0.3]} in lap.did and "the cheapest that fits is “Lo-fi cable 1 m” for 2.89: opened it" in lap.asked[-1][1]
+    assert '"do": "choose"' in lap.asked[0][1] and lap.notes[-1] == "The cheapest: “Lo-fi cable 1 m”, 2.89…"
+    with pytest.raises(errand.Refused):
+        errand._cheapest({"things": THINGS[:2]})
+    start(lap, "play lo-fi", "play lo-fi", DONE, site="youtube", search="Lo-fi beats")
+    finish()
+    assert '"do": "choose"' not in lap.asked[-1][1]
+
+
+@pytest.mark.parametrize("gives_up", [
+    {"do": "stuck", "say": "There are cheaper ones."}, {"do": "done", "say": "Daha ucuzları için geri dönmemiz gerekiyor."},
+    {"do": "done", "say": "We need to go back to the results, sir."}])
+def test_it_does_not_give_up_what_it_can_do_itself(lap, gives_up):
+    start(lap, "play lo-fi", "play lo-fi", gives_up, PLAY, DONE, site="youtube", search="Lo-fi beats")
+    finish()
+    assert lap.page == "video 1" and lap.told == [("Lo-fi 1 is playing, sir.", True, False)]
+    assert "you wanted to stop here: “%s”" % gives_up["say"] in lap.asked[1][1]
+
+
+def test_when_it_is_stuck_twice_he_is_told(lap):
+    start(lap, "play lo-fi", "play lo-fi", {"do": "stuck", "say": "You have to sign in, sir."}, site="youtube", search="Lo-fi beats")
+    finish()
+    assert lap.told == [("You have to sign in, sir.", True, False)] and len(lap.asked) == 2
+
+
 def test_what_the_laptop_has_found_out_is_told_to_the_model(lap):
     lap.found = "opened the newest video of the channel UZI: “New one”, of 2026-12-26"
     start(lap, "play the newest video of Uzi", "play it", DONE, site="youtube", search="Uzi")

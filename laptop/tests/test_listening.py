@@ -145,7 +145,7 @@ def speaks(m, monkeypatch):
         return np.full((n, 1), .05, dtype="float32"), False
     monkeypatch.setattr(a, "stream", types.SimpleNamespace(read=read, read_available=0))
     monkeypatch.setattr(a, "oww", types.SimpleNamespace(
-        reset=lambda: None, predict=lambda f: {"hey_jarvis": .9 if told.reads > told.calls_after else 0.0}))
+        reset=lambda: None, predict=lambda f: {"hey_jarvis": .3 if told.reads > told.calls_after else 0.0}))
     monkeypatch.setattr(a.sd, "OutputStream", Speaker, raising=False)
     monkeypatch.setattr(a, "_tts_chunks", lambda text: text.split("|"))
     monkeypatch.setattr(a, "_speakable", lambda text: text)
@@ -169,6 +169,8 @@ def test_hey_jarvis_ends_what_is_being_said(m, speaks):
     m.STATE.update(follow=True, follow_until=time.time() + 5)
     sound, need, called = m._next_sound()
     assert len(sound) == m.SR and need == 1 and called and "cut" not in m.STATE and not m.STATE["follow"]
+    # in the two seconds that woke him Jarvis spoke as well: the server took "hey jarvis" for something else, and he was not heard
+    assert not m.audio_mod.unsure() and len(m.audio_mod.with_wake(sound)) == len(sound)
 
 
 @pytest.mark.parametrize("why", ["nobody calls", "somebody else", "another thread", "not listening"])

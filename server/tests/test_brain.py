@@ -211,6 +211,34 @@ def test_a_failed_tool_is_not_told_as_done(reply, honest):
     assert (brain._hides_a_failure(failed) is None) is honest and brain._hides_a_failure(llm.Result(reply, ["pc_command"], "m")) is None
 
 
+def test_the_model_that_was_quick_enough_goes_on(monkeypatch):
+    """30 Dec: a question about the market took 15 seconds. After each tool the slow strong model was waited for again."""
+    asked = []
+
+    def look() -> str:
+        """x"""
+        return "ok"
+
+    def race(contents, *, models, **k):
+        asked.append(models)
+        call = llm.types.FunctionCall(name="look", args={})
+        part = llm.types.Part(function_call=call) if len(asked) < 3 else llm.types.Part(text="Hi.")
+        said = llm.types.Candidate(content=llm.types.Content(role="model", parts=[part]))
+        return llm.types.GenerateContentResponse(candidates=[said]), "b"
+    monkeypatch.setattr(llm, "race", race)
+    assert llm.run([], models=["a", "b", "c"], deadline_s=9, system="", tools=[look]).model == "b"
+    assert asked == [["a", "b", "c"], ["b", "a", "c"], ["b", "a", "c"]]
+
+
+@pytest.mark.parametrize("spoken, wait", [(True, config.SPOKEN_HEDGE), (False, config.DEEP_HEDGE)])
+def test_who_asks_aloud_waits_less(monkeypatch, spoken, wait):
+    got = []
+    monkeypatch.setattr(llm, "run", lambda contents, **k: got.append(k["hedge_after"]) or llm.Result("Hm.", [], config.STRONG_MODELS[0]))
+    monkeypatch.setattr(brain, "_strong_rest_until", [0.0])
+    brain._generate([], True, spoken)
+    assert got == [wait] and config.SPOKEN_HEDGE < config.DEEP_HEDGE
+
+
 def test_a_command_the_laptop_does_not_know_has_failed(monkeypatch):
     from jarvis.skills import pc
     said = {"dance": "That is not a PC command I know.", "pause": "Paused."}

@@ -99,6 +99,9 @@ is held back (`brain._hides_a_failure`).
 ... video" are the first result, both also "in full screen"; anything else after "play" is a song on Spotify, but never a sentence about a
 video or full screen (`NO_SONG`: then the server gets it). "Pause" and "continue" mean the video when YouTube is in front and no song plays.
 
+For "the cheapest" the model writes down everything on the page with its price, and the code picks the cheapest one that fits and is no
+advertisement (`_cheapest`). When it wants to stop half way it is told once to go on by itself.
+
 "The newest video of ..." is not left to the eye: the first result of a search is the most relevant one. `laptop/youtube.py` asks YouTube for the
 channel of that name and its newest video (without Shorts), for a job and for "play the newest video of ..." alone; "cheapest" and "newest"
 elsewhere use the sorted search of the site (`SITES`).

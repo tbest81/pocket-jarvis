@@ -60,6 +60,11 @@ def test_what_is_sent(eleven, monkeypatch):
     assert body.count("\r\nHOME\r\n") == 1 and 'filename="a.ogg"\r\nContent-Type: audio/ogg\r\n\r\nRIFFsound\r\n' in body
 
 
+def test_no_name_sounds_like_his_call():
+    """30 Dec: with the artist "Heijan" among the names "hey jarvis" was written down as "Heijan versiyonu", and he was not heard."""
+    assert not [n for n in scribe.ARTISTS if n.lower().startswith(("hey", "hei", "ey", "jar", "car"))]
+
+
 def test_the_names_he_says_are_known(eleven, monkeypatch):
     """30 Dec: "Search for Mertcan Bahar" was written down as "Mercan Bahar"."""
     storage.write_text(scribe.NAMES, "")

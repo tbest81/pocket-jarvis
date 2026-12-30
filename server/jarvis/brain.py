@@ -181,7 +181,7 @@ def _generate(contents, deep, spoken_to=False):
         first = 1 if spoken_to else 2             # (30 Dec: "what's your opinion?" was answered after ten seconds)
         chain = config.STRONG_MODELS[:first] + fast + config.STRONG_MODELS[first:]
         res = llm.run(contents, models=chain, deadline_s=config.FAST_DEADLINE, system=system, tools=registry.TOOLS,
-                      hedge_after=config.DEEP_HEDGE)
+                      hedge_after=config.SPOKEN_HEDGE if spoken_to else config.DEEP_HEDGE)
         if res.model not in config.STRONG_MODELS and not spoken_to:
             _strong_rest_until[0] = time.time() + config.STRONG_REST
             log("brain", "strong models too slow (%s answered); strong rest %d min" % (res.model, config.STRONG_REST // 60))
