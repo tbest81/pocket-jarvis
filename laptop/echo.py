@@ -116,7 +116,7 @@ class CleanStream:
     def __init__(self, mic, loop):
         self.mic, self.loop, self.filter = mic, loop, Canceller()
         self.waiting, self.at, self.off = deque(), None, 0
-        self.silent, self.sum = 0, [0.0, 0.0, 0]              # for the log: raw and cleaned power, blocks with music
+        self.silent, self.gains = 0, None                     # for the log: how much quieter each block with music became
         self.told = time.time()
 
     def __getattr__(self, name):                              # start, stop, close, read_available
@@ -147,14 +147,16 @@ class CleanStream:
         self.silent = 0 if playing else self.silent + 1
         if self.silent > PARTS:                               # nothing is played: nothing to take out
             return mic
-        if playing and self.silent == 0 and self.sum[2] == 0:
-            self.filter.learn()                               # music again: the volume may be another one now
+        if playing and self.silent == 0 and self.gains is None:
+            self.filter.learn()
+            self.gains = []
         out = self.filter.clean(mic, ref)
-        self.sum = [self.sum[0] + float(np.mean(mic ** 2)), self.sum[1] + float(np.mean(out ** 2)), self.sum[2] + 1]
-        if time.time() - self.told > 60 and self.sum[2] > 200:
-            raw, left, _ = self.sum
-            log("echo: the laptop's own sound is %.0f dB quieter for me" % (10 * np.log10((raw + 1e-12) / (left + 1e-12))))
-            self.told, self.sum = time.time(), [0.0, 0.0, 1]
+        if self.gains is not None:
+            self.gains.append(float((np.mean(mic ** 2) + 1e-12) / (np.mean(out ** 2) + 1e-12)))
+        if time.time() - self.told > 60 and len(self.gains or []) > 200:
+            # the middle block, not the sum: that was mostly his own voice, and said "0 dB" where the music was 8 dB quieter (30 Dec)
+            log("echo: the laptop's own sound is %.0f dB quieter for me" % (10 * np.log10(np.median(self.gains))))
+            self.told, self.gains = time.time(), []
         return out
 
 

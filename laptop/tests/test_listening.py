@@ -45,6 +45,37 @@ def test_neither_music_nor_a_goodbye_leaves_him_listening(m):
     assert not m.STATE["follow"] and m.spoken[-1] == "Anytime, sir."
 
 
+def waits(m, scores):
+    """wait_for_wake() with these scores, one per frame of 80 ms; then listening is switched off. -> (woken?, frames it looked at)"""
+    seen = []
+
+    def predict(frame):
+        seen.append(1)
+        if len(seen) >= len(scores):
+            m.STATE["listening"] = False
+        return {"hey_jarvis": scores[min(len(seen), len(scores)) - 1]}
+    m.audio_mod.oww = type("Wake", (), {"reset": lambda self: None, "predict": lambda self, frame: predict(frame)})()
+    m.audio_mod.stream = type("Mic", (), {"read": lambda self, n: (np.full((n, 1), .05, dtype="float32"), False)})()
+    m.audio_mod._score[0] = 0.0
+    return m.wait_for_wake(), len(seen)
+
+
+@pytest.mark.parametrize("scores, woken, score, frames", [
+    ([0, .02, .2, .42, .5, .3, 0, 0], True, .5, 6),             # his usual call: the best of the next frames counts
+    ([0, .41, .81, .9, 0], True, .81, 3),                       # sure at once: no need to wait, nor to ask the server
+    ([0, .98, 0, 0], True, .98, 2), ([.16, 0, 0, 0, 0, 0], True, .16, 4),
+    ([0, .14, .1, .03, .14, 0], False, 0, 6)])                  # talk in the room
+def test_a_call_is_judged_by_its_best_moment(m, scores, woken, score, frames):
+    assert waits(m, scores) == (woken, frames)
+    assert m.audio_mod._score[0] == score and m.audio_mod.unsure() is (score < .6)
+
+
+def test_what_he_says_while_the_score_is_looked_at_is_not_lost(m):
+    waits(m, [0, 0, .2, .3, .3, .3, 0])
+    kept = np.concatenate(list(m.audio_mod._woken_by))
+    assert len(kept) >= 6 * 1280 and len(m.audio_mod.with_wake(np.zeros(1600, "float32"))) == len(kept) + 1600
+
+
 @pytest.mark.parametrize("called, text, seconds, made_up", [
     (False, "can you find the lyrics for the song X Y Z?", 1.7, True), (False, "I'll see you in the next video.", 1.6, True),
     (True, "can you find the lyrics for the song X Y Z?", 1.7, True), (True, "I'll see you in the next video.", 1.6, False),

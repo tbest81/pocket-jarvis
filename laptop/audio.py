@@ -89,11 +89,15 @@ def listen(max_wait, long_ok=False):
 # Hearing and speaking now happen on the server: Gemini transcribes (much better
 # with Turkish names than local Whisper), ElevenLabs speaks with the same voice as
 # WhatsApp (set there with /voice). Locally only the tiny "hey jarvis" detector runs.
-WAKE_THRESHOLD = 0.3   # his 'hey jarvis' scores 0.34-0.93; talk in the room mostly 0.00-0.03, but 29 Dec also 0.35 and 0.49
+WAKE_THRESHOLD = 0.15
+# Measured in his room on 30 Dec (record_room.py): 21 calls, best scores 0.20-0.81 in silence and 0.11-0.98 over loud music; with 0.3,
+# the threshold until then, 4 of them were lost, with this one 1. Without echo.py 13 of the 15 over music were. Talk in the room scores
+# 0.00-0.03, on 29 Dec also 0.35 and 0.49, and in 12 days of voice.log 41 times 0.15-0.29 (missed calls among them).
 # So a weak score alone cannot tell them apart. What woke it is kept and sent with the command, and below SURE the server says
 # whether "Jarvis" was called in it (transcribe(..., wake=True)); if not, nothing is answered. From SURE on he is believed
 # without asking: on 29 Dec the server refused two clear calls (0.94 and 0.92) and Jarvis seemed broken.
 SURE = 0.6
+RISING = 3             # frames (80 ms) after the threshold in which the score still rises: 0.41 at first is 0.81 two frames later
 _score = [0.0]
 _woken_by = deque(maxlen=int(2.0 * SR / BLOCK))
 # The laptop mic records very quietly (speech peaks ~0.03-0.1), and the wake model expects
@@ -181,6 +185,7 @@ def wait_for_wake():
     gain = _wake_gain()
     buf = np.zeros(0, dtype=np.int16)
     best, best_t, peak = 0.0, time.time(), 0.0
+    top, more = 0.0, 0
     while True:
         if not STATE["listening"]:
             return False
@@ -195,10 +200,12 @@ def wait_for_wake():
             frame, buf = buf[:1280], buf[1280:]
             score = max(oww.predict(frame).values())
             best = max(best, score)
-            if score >= WAKE_THRESHOLD:
-                _score[0] = float(score)
-                log("wake word (%.2f, gain %.0f)" % (score, gain))
-                return True
+            if top or score >= WAKE_THRESHOLD:       # the next frames say how sure it is; what comes in meanwhile is in _woken_by
+                top, more = max(top, float(score)), more + 1
+                if top >= SURE or more > RISING:
+                    _score[0] = top
+                    log("wake word (%.2f, gain %.0f)" % (top, gain))
+                    return True
         if time.time() - best_t >= 3.0:          # diagnostics: something was said but not enough
             if best >= 0.05 or peak >= 0.05:
                 log("wake check: best score %.2f, mic peak %.3f (gain %.0f)" % (best, peak, gain))

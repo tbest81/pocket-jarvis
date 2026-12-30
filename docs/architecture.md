@@ -94,13 +94,15 @@ knowing his voice would help (tried with the real model). `laptop/echo.py` there
 (WASAPI loopback, package `soundcard`), learns with a frequency-domain Kalman filter how it reaches the microphone, and
 subtracts it before the wake word and the recording see it. In a computed room, music four times as loud as the voice, 18 of 20 calls
 are heard instead of none. Without the package, or when it fails, the microphone is used as before; `voice.log` says how many dB
-it takes away.
+it takes away. `laptop/record_room.py` records the microphone and the music side by side, to try both on the real room: on 30 Dec 2 of
+15 calls over music were heard as recorded, 12 behind the filter, 14 with the lower threshold below, and 6 of 6 in silence instead of 4.
 
 ### Was he really called?
 
-The "hey jarvis" detector on the laptop is small and the microphone quiet: real calls score 0.34-0.93, and on 29 Dec talk in the
-room scored 0.35 and 0.49, so a weak score alone does not tell them apart. The two seconds that woke him are therefore sent along
-with the command. From a score of 0.6 on (`SURE` in `audio.py`) he is believed. Below it the server looks for the name
+The "hey jarvis" detector on the laptop is small and the microphone quiet: real calls score 0.11-0.98, most of them 0.3-0.5, and on 29
+Dec talk in the room scored 0.35 and 0.49, so a weak score alone does not tell them apart. Jarvis wakes at 0.15 and takes the best
+score of the next frames. The two seconds that woke him are sent along with the command. From a score of 0.6 on (`SURE` in
+`audio.py`) he is believed. Below it the server looks for the name
 (`transcribe(..., wake=True)`): the model only writes down what it hears (`WAKE_PROMPT` in `skills/voice.py`), and `CALLED` finds
 the name, also as his accent makes it sound ("Carvis"), at the start, after "hey" or after a full stop. Without it the answer is
 `called: false`, nothing is said, and `voice.log` has the line "not called" with what was heard instead. This is one request, as
