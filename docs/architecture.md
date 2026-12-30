@@ -189,7 +189,7 @@ ids, so that nothing is done twice after a restart.
 | `echo.py` | takes the laptop's own music out of the microphone sound |
 | `voice_id.py` | is it the owner who calls? The speaker model, his profile, learning it from the recording |
 | `record_room.py` | records the owner's calls, in silence and over music |
-| `record_sentences.py` | he reads twelve sentences, both transcribers write them down, the mistakes are counted; `record_sentences.py gemini` goes back |
+| `record_sentences.py` | he reads twelve sentences and the wrongly written words are counted, for Gemini and, where its key may listen, for Scribe; `again` takes the same recordings once more, `gemini` goes back from Scribe |
 | `activity.py` | which kind of program is in front and for how long, for the server's `skills/activity.py` |
 | `talk.py` | what makes the window and WhatsApp one Jarvis: noting local commands, showing both conversations, files and pictures |
 | `audio.py` | microphone stream, recording a command, the openWakeWord "hey jarvis" detector (loaded without its training libraries, which made start-up slow), playing answers |

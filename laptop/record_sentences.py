@@ -1,24 +1,36 @@
-"""Who writes him down better, Gemini or ElevenLabs Scribe? He reads the sentences below, both listen to the same recording, and if Scribe
-makes fewer mistakes he may switch to it (server: skills/scribe.py). Jarvis may stay open. In this folder:
+"""How well is he written down? He reads twelve sentences, the server's transcriber (Gemini) writes them down, and the wrong words are
+counted. ElevenLabs Scribe hears the same recordings when its key may do that; if it makes fewer mistakes he can switch to it
+(server: skills/scribe.py). Jarvis may stay open. In this folder:
 
-    .venv\\Scripts\\python.exe record_sentences.py
+    .venv\\Scripts\\python.exe record_sentences.py            read them (about two minutes)
+    .venv\\Scripts\\python.exe record_sentences.py again      the same recordings once more, nothing to read
+    .venv\\Scripts\\python.exe record_sentences.py gemini     back from Scribe to Gemini
 
-About two minutes. "record_sentences.py gemini" goes back to Gemini. Nothing is kept but the numbers in voice.log."""
+The recordings stay on this computer: ~/jarvis-data/sentences.npz. The result is on the screen and in voice.log."""
+import os
 import re
 import sys
+import time
 
 import numpy as np
 import sounddevice as sd
 
 import server_link
-from common import SR, log
+from common import DATA, LOG, SR
 
+FILE = os.path.join(DATA, "sentences.npz")
 SENTENCES = (
     "How is our HOME short doing?", "What are my trades right now?", "trade durum", "What is your opinion, should I close it?",
     "Bugün hava nasıl olacak?", "Open Spotify and play Travis Scott.", "Müziği biraz kıs, sonra kaldığım yerden devam et.",
     "Are you listening only to my voice?", "Take a note, I have to study for the chemistry exam.",
     "Yarın bana alışverişi hatırlat.", "Lower the volume a little and tell me the news.", "")          # "" = he says nothing
 NAMES = {"gemini": "Gemini", "scribe": "Scribe"}
+
+
+def note(*a):
+    """Into voice.log like the app's own lines; the screen is for him."""
+    with open(LOG, "a", encoding="utf-8") as f:
+        print(time.strftime("%m-%d %H:%M:%S"), *a, file=f)
 
 
 def words(text):
@@ -45,47 +57,81 @@ def _record():
     return np.concatenate(parts or [np.zeros(SR, "float32")])
 
 
-def verdict(got):
-    """got: {"gemini": [(mistakes, seconds)], "scribe": [...]} -> (line for him, is Scribe worth switching to?)"""
-    wrong = {k: sum(m for m, _ in v) for k, v in got.items()}
-    wait = {k: float(np.median([s for _, s in v])) for k, v in got.items()}
-    line = ", ".join("%s: %d yanlış kelime, %.1f saniye" % (NAMES[k], wrong[k], wait[k]) for k in NAMES)
-    better = wrong["scribe"] < wrong["gemini"] or (wrong["scribe"] == wrong["gemini"] and wait["scribe"] < wait["gemini"] - 0.3)
-    return line, better
-
-
-def main():
-    if sys.argv[1:] in (["gemini"], ["scribe"]):
-        print("✅ Bundan sonra seni %s yazacak." % NAMES[server_link.server_call("/stt_use", {"engine": sys.argv[1]})["engine"]])
-        return
+def read_aloud():
     print("%d cümle var. Enter'a bas, cümleyi normal konuşur gibi oku, bitince yine Enter'a bas." % len(SENTENCES))
-    got = {k: [] for k in NAMES}
+    sounds = []
     for n, want in enumerate(SENTENCES, 1):
         input("\n%d/%d  %s\n   Hazırsan Enter'a bas. " % (n, len(SENTENCES), want or "(Bu sefer HİÇBİR ŞEY söyleme, 3 saniye bekle.)"))
-        heard = server_link.server_call("/stt_try", {"audio_b64": server_link._wav_b64(_record()), "mime": "audio/wav"})
+        sounds.append(_record())
+    np.savez_compressed(FILE, *[(np.clip(s, -1, 1) * 32767).astype("int16") for s in sounds], texts=np.array(SENTENCES))
+    return SENTENCES, sounds
+
+
+def kept():
+    """What he read the last time: (texts, sounds)."""
+    with np.load(FILE) as f:
+        texts = [str(t) for t in f["texts"]]
+        return texts, [f["arr_%d" % i].astype("float32") / 32767 for i in range(len(texts))]
+
+
+def listen(texts, sounds):
+    """Both on every recording. Returns {"gemini": [(mistakes, seconds)], "scribe": [...]}, without those who could not listen to all."""
+    got, lost = {k: [] for k in NAMES}, {}
+    for n, (want, sound) in enumerate(zip(texts, sounds), 1):
+        try:
+            heard = server_link.server_call("/stt_try", {"audio_b64": server_link._wav_b64(sound), "mime": "audio/wav"})
+        except Exception as e:
+            heard = {k: {"error": repr(e)[:150]} for k in NAMES}
         for k, name in NAMES.items():
-            one = heard.get(k) or {"error": "cevap yok"}
+            one = heard.get(k) or {"error": "no answer"}
             if "error" in one:
-                print("   ⚠️ %s dinleyemedi: %s" % (name, one["error"]))
-                if k == "scribe":
-                    print("\nBu satırı Claude'a at. Jarvis eskisi gibi Gemini ile çalışmaya devam ediyor.")
-                    return
+                note("sentence %d, %s failed: %s" % (n, k, one["error"]))
+                lost.setdefault(k, one["error"])
                 continue
             bad = mistakes(want, one["text"])
             got[k].append((bad, one["secs"]))
-            print("   %s %s: %s" % ("✅" if not bad else "❌", name, one["text"] or "(boş)"))
-            log("sentence %d, %s, %d wrong, %.1fs: %s" % (n, k, bad, one["secs"], one["text"][:80]))
-    if len(got["gemini"]) < len(SENTENCES):
-        print("\nGemini her cümlede cevap vermedi, karşılaştırma eksik. Bu ekranı Claude'a at.")
-        return
-    line, better = verdict(got)
-    log("sentences:", line)
-    print("\n" + line)
-    if not better:
-        print("Gemini senin sesinde daha kötü değil, her şey olduğu gibi kalıyor.")
-    elif input("Scribe seni daha iyi anlıyor. Onu kullanayım mı? (e/h) ").strip().lower().startswith("e"):
-        print("✅ Bundan sonra seni %s yazacak." % NAMES[server_link.server_call("/stt_use", {"engine": "scribe"})["engine"]])
-    else:
+            note("sentence %d, %s, %d wrong, %.1fs: %s" % (n, k, bad, one["secs"], one["text"][:80]))
+            print("%s %2d. %s: %s" % ("✅" if not bad else "❌", n, name, one["text"] or "(boş)"))
+    if "gemini" in lost:
+        print("\n⚠️ Gemini her cümleyi yazamadı: %s" % lost["gemini"])
+    if "scribe" in lost:
+        print("\nℹ️ Scribe dinleyemedi (%s). Sorun değil, Jarvis zaten Gemini ile çalışıyor." % (
+            "ElevenLabs anahtarının buna izni yok" if "401" in lost["scribe"] else lost["scribe"][:100]))
+    return {k: v for k, v in got.items() if k not in lost}
+
+
+def line(name, one, total):
+    return "%s: %d kelimeden %d yanlış, cevap %.1f saniyede" % (
+        name, total, sum(m for m, _ in one), float(np.median([s for _, s in one])))
+
+
+def better(got):
+    """Is Scribe worth switching to? Fewer mistakes, or as many and clearly quicker."""
+    if len(got) < 2:
+        return False
+    (g, gs), (s, ss) = (((sum(m for m, _ in v), float(np.median([t for _, t in v]))) for v in (got["gemini"], got["scribe"])))
+    return s < g or s == g and ss < gs - 0.3
+
+
+def use(engine):
+    print("✅ Bundan sonra seni %s yazacak." % NAMES[server_link.server_call("/stt_use", {"engine": engine})["engine"]])
+
+
+def main():
+    server_link.log = note
+    if sys.argv[1:] in (["gemini"], ["scribe"]):
+        return use(sys.argv[1])
+    texts, sounds = kept() if sys.argv[1:] == ["again"] else read_aloud()
+    print("\nDinliyor, yarım dakika sürer.\n")
+    got = listen(texts, sounds)
+    print()
+    for k in got:
+        said = line(NAMES[k], got[k], sum(len(words(t)) for t in texts))
+        note("sentences:", said)
+        print(said)
+    if better(got):
+        if input("Scribe seni daha iyi anlıyor. Onu kullanayım mı? (e/h) ").strip().lower().startswith("e"):
+            return use("scribe")
         print("Tamam, Gemini kalıyor.")
 
 
