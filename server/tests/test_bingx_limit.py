@@ -3,6 +3,7 @@ exceeded. Please retry after ..."). Here a small BingX at the other end of the w
 import json
 import os
 import sys
+import threading
 import types
 import urllib.parse
 
@@ -137,6 +138,49 @@ def test_three_open_positions_and_the_screen_cost_few_questions(wire):
     five_minutes(wire)
     assert wire.last() < 300 and bingx.asked() == wire.last()                # 739 with the code of that night
     assert bingx.status()["equity"] == 124 and len(bingx.status()["positions"]) == 3
+
+
+# What BingX allows an account in one second for each address the bot uses (its list, read on 30 Dec 2026). Once more, and it is shut
+# for 300 seconds.
+ALLOWED = {"/openApi/swap/v2/trade/order": 10, "/openApi/swap/v2/user/positions": 10, "/openApi/swap/v3/user/balance": 5,
+           "/openApi/swap/v2/user/balance": 5, "/openApi/swap/v2/user/income": 5, "/openApi/swap/v2/trade/openOrders": 5,
+           "/openApi/swap/v2/trade/order/test": 5, "/openApi/swap/v2/trade/leverage": 5, "/openApi/swap/v2/trade/marginType": 2,
+           "/openApi/swap/v1/positionSide/dual": 2}
+
+
+@pytest.mark.parametrize("path", sorted(ALLOWED))
+def test_an_address_is_asked_half_as_often_as_bingx_allows(wire, monkeypatch, path):
+    """30 Dec, since the fourth position: the watcher and _sync() read all stops in the same second, and BingX shut that address."""
+    monkeypatch.setattr(bingx, "_turns", {})
+    at_ = []
+    monkeypatch.setattr(wire, "open", lambda req, timeout=0: at_.append(wire.now) or wire.say({}))
+    for i in range(24):                                                       # by turns from the two modules, which have a door each
+        (lambda: bingx._get(path, signed=True), lambda: at._call_once("GET", path, {}))[i % 2]()
+    most = max(sum(t <= u < t + 1 for u in at_) for t in at_)
+    assert len(at_) == 24 and 1 <= most <= ALLOWED[path] // 2 and at_[-1] - at_[0] < 26
+
+
+def test_every_address_of_the_account_is_on_that_list():
+    import inspect
+    import re
+    used = set(re.findall(r'"(/openApi/swap/v\d/(?:user|trade|positionSide)/[^"]+)"', inspect.getsource(at) + inspect.getsource(bingx)))
+    assert used <= set(ALLOWED) and "/openApi/swap/v2/trade/openOrders" in used
+
+
+def test_those_who_ask_at_the_same_moment_wait_one_after_the_other(monkeypatch):
+    waits = []
+    monkeypatch.setattr(bingx, "_turns", {})
+    monkeypatch.setattr(bingx, "time", types.SimpleNamespace(time=lambda: 100.0, sleep=waits.append))
+    jobs = [threading.Thread(target=bingx.wait_turn, args=("/stops",)) for _ in range(8)]
+    for j in jobs:
+        j.start()
+    for j in jobs:
+        j.join(5)
+    assert sorted(round(w, 2) for w in waits) == [1.05, 1.05, 2.1, 2.1, 3.15, 3.15]
+    bingx.wait_turn("/another")
+    monkeypatch.setattr(bingx, "time", types.SimpleNamespace(time=lambda: 40.0, sleep=waits.append))
+    bingx.wait_turn("/stops")                                                 # the clock was set back: nobody waits a minute for that
+    assert len(waits) == 6
 
 
 def test_after_a_refusal_nothing_is_asked_until_bingx_answers_again(wire):

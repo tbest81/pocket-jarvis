@@ -145,6 +145,7 @@ def _call_once(method, path, params):
         raise BingXError("nokey", "no trading key")
     if method == "GET" and bingx.busy_for():      # an order is tried all the same: perhaps only reading is refused
         raise BingXError("100410", "asked too often, it answers again in %d s" % (bingx.busy_for() + 1))
+    bingx.wait_turn(path)
     bingx._asked.append(time.time())
     p = {k: v for k, v in (params or {}).items() if v is not None}
     p["timestamp"] = str(int(time.time() * 1000))
@@ -158,7 +159,7 @@ def _call_once(method, path, params):
         body = e.read().decode("utf-8", "replace")
     j = json.loads(body)
     if isinstance(j, dict) and str(j.get("code", "0")) != "0":
-        bingx.note_refusal(j.get("code"), j.get("msg"))
+        bingx.note_refusal(j.get("code"), j.get("msg"), path)
         raise BingXError(j.get("code"), str(j.get("msg"))[:150])
     return j.get("data") if isinstance(j, dict) else j
 

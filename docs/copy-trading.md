@@ -134,7 +134,8 @@ trade from a made-up post. A restart in the middle of it (`check_cut_off`) close
 | a close fails (outage, market shut) | repeated until the position is gone |
 | the disk is full | closes and commands are still carried out, and the self-check says so |
 | BingX shows no positions for a moment | believed only when the stop is gone too, or after minutes |
-| BingX refuses the account for asking too often | nothing is asked until it answers again, orders wait and are measured anew |
+| Many positions, all looked at in the same second | every address of BingX is asked at most half as often as it allows (`bingx.wait_turn`): one question too many and BingX shuts it for 5 minutes |
+| BingX refuses the account for asking too often all the same | nothing is asked until it answers again, orders wait and are measured anew |
 | the server was down for more than 20 minutes | closes are still carried out, new trades only told |
 | the trading key is no longer taken, the reader is silent, a chat is lost, a data file is damaged | the self-check or the reader tells him |
 | the whole server is down, or WhatsApp takes no messages for 10 minutes | an outside watcher mails him; the stops are orders on BingX and stay |

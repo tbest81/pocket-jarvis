@@ -97,11 +97,29 @@ def _first(d):
     return d if isinstance(d, dict) else {}
 
 
-# 28 Dec, three positions open and the laptop app on: about 2 account calls a second, and BingX refused the whole account for
-# 5 minutes, twice ("100410 Account rate limit exceeded. Please retry after ..."). Both keys share that limit.
+# BingX lets an account ask each address so many times a second (5 for most); one more and that address is shut for five minutes ("100410
+# Account rate limit exceeded. Please retry after ..."). Both keys share that. 28 Dec: twice. 30 Dec: more than once in an hour, since the
+# fourth position: the watcher and autotrade._sync() each read the stops of all positions one after the other, and when both did it in the
+# same second there were eight questions for the stops. So the calls wait for their turn: half of what is allowed, because two such
+# halves can still arrive within one of BingX's seconds.
+PER_SECOND = {"/openApi/swap/v2/trade/order": 5, "/openApi/swap/v2/user/positions": 5,             # 10 allowed
+              "/openApi/swap/v2/trade/marginType": 1, "/openApi/swap/v1/positionSide/dual": 1}     # 2 allowed
+_turns, _turn_lock = {}, threading.Lock()       # address -> when it was asked, the calls that are still waiting included
 _busy = [0.0]                                   # BingX answers this account again from this time on
 _refused = collections.deque(maxlen=20)         # when it cut us off
 _asked = collections.deque(maxlen=3000)         # times of the account calls, for the health report
+
+
+def wait_turn(path):
+    """Waits until this address may be asked again."""
+    with _turn_lock:
+        times, now = _turns.setdefault(path, collections.deque(maxlen=10)), time.time()
+        most = PER_SECOND.get(path, 2)
+        at = max(now, times[-most] + 1.05) if len(times) >= most else now
+        at = at if at - now < 30 else now       # the clock was set back
+        times.append(at)
+    if at > now:
+        time.sleep(at - now)
 
 
 def busy_for():
@@ -119,14 +137,15 @@ def _pace():
     return SLOW if _refused and time.time() - _refused[-1] < 6 * 3600 else POLL
 
 
-def note_refusal(code, msg):
+def note_refusal(code, msg, path=""):
     if str(code) != "100410":
         return
     now, m = time.time(), re.search(r"\b1\d{12}\b", str(msg))
     until = min(max(int(m.group()) / 1000 if m else now + 30, now + 1), now + 600)
     if not busy_for():
         _refused.append(now)
-        log("bingx", "asked too often: BingX answers again in %d s (%d account calls in the last 5 min)" % (until - now, asked()))
+        log("bingx", "asked too often (%s): BingX answers again in %d s (%d account calls in the last 5 min)" % (
+            path.rsplit("/", 1)[-1], until - now, asked()))
     _busy[0] = max(_busy[0], until)
 
 
@@ -145,6 +164,7 @@ def _get(path, params=None, signed=False):
             raise RuntimeError("no_key")
         if busy_for():                          # asking again now would not be answered
             raise RuntimeError("BingX error 100410: asked too often, it answers again in %d s" % (busy_for() + 1))
+        wait_turn(path)
         _asked.append(time.time())
         p["timestamp"] = str(int(time.time() * 1000))
         p["recvWindow"] = "10000"
@@ -166,7 +186,7 @@ def _get(path, params=None, signed=False):
         raise RuntimeError("unreadable reply: " + body[:100])
     if isinstance(j, dict) and str(j.get("code", "0")) != "0":
         if signed:
-            note_refusal(j.get("code"), j.get("msg"))
+            note_refusal(j.get("code"), j.get("msg"), path)
         raise RuntimeError("BingX error %s: %s" % (j.get("code"), str(j.get("msg"))[:120]))
     return j.get("data") if isinstance(j, dict) else j
 
