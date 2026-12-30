@@ -77,7 +77,10 @@ WORDS = {
     "a little up": "scroll up a bit|biraz yukarı çık", "bottom": "scroll to the bottom|en alta in", "top": "go back to the top|en üste çık",
     "down": "scroll down|Can you scroll down, please?|aşağı kaydır|aşağı in", "up": "scroll up|yukarı kaydır",
     "zoom in": "zoom in|sayfayı büyüt", "zoom out": "zoom out|uzaklaştır", "zoom reset": "reset zoom|normal boyuta dön",
-    "full screen": "make it full screen|exit full screen|tam ekran yap", "enter": "press enter|enter'a bas", "escape": "press escape",
+    "full screen": "make it full screen|full screen|tam ekran yap",
+    "leave full screen": "get off full screen|get off in full screen.|get out of the full screen|exit full screen|turn off full screen|"
+                         "turn full screen off|close full screen|make it normal size|tam ekrandan çık|tam ekranı kapat",
+    "enter": "press enter|enter'a bas", "escape": "press escape",
     "google": "search bitcoin on google|google'da hava durumu ara", "site": "open wikipedia.org|youtube.com'u aç", "again": "more|bir daha"}
 
 
@@ -188,6 +191,17 @@ def test_the_video_is_paused_with_its_own_key(desk, said, reply):
     assert browser.command(said) == reply and d.did == [(WEB, (0x4B,), 1)] and not browser.goes_on(reply)      # a film is not his words
     d = desk(OLD)
     assert browser.command(said) is None and not d.did
+
+
+@pytest.mark.parametrize("after, keys, reply", [
+    ([0.98], [0x1B], "Out of full screen."), ([1.0, 0.98], [0x1B, 0x7A], "Out of full screen."),
+    ([1.0, 1.0, 1.02], [0x1B, 0x7A, 0x46], "Out of full screen."),
+    ([1.0] * 3, [0x1B, 0x7A, 0x46], "I could not get out of full screen, sir.")])
+def test_out_of_full_screen(desk, after, keys, reply):
+    """30 Dec: "get off full screen" was no command here, and nothing happened."""
+    d = desk(ME, WEB)
+    d.share = lambda w: after.pop(0)
+    assert browser.command("get off full screen") == reply and d.did == [(WEB, (k,), 1) for k in keys]
 
 
 def test_does_he_look_at_a_video(desk):

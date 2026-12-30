@@ -206,8 +206,8 @@ class Answer(str):
 
 
 class Result:
-    def __init__(self, text, called, model):
-        self.text, self.called, self.model = text, called, model
+    def __init__(self, text, called, model, failed=False):
+        self.text, self.called, self.model, self.failed = text, called, model, failed      # failed: tools ran, and none of them did it
 
 
 def run(contents, *, models, deadline_s, system, tools, max_calls=10, hedge_after=None, step_s=None):
@@ -222,7 +222,7 @@ def run(contents, *, models, deadline_s, system, tools, max_calls=10, hedge_afte
         system_instruction=system, tools=list(tools),
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
     contents = list(contents)
-    called = []
+    called, asked, worked = [], False, False
     for _ in range(max_calls + 1):
         left = end - time.monotonic()
         if left < 1.5:
@@ -231,9 +231,9 @@ def run(contents, *, models, deadline_s, system, tools, max_calls=10, hedge_afte
                            hedge_after=hedge_after)
         calls = _function_calls(resp)
         if not calls:
-            return Result(text_of(resp), called, model)
+            return Result(text_of(resp), called, model, asked and not worked)
         contents.append(resp.candidates[0].content)          # keeps the model's own call (and thought signature)
-        parts, out = [], None
+        parts, out, asked = [], None, True
         for fc in calls:
             fn = by_name.get(fc.name)
             if fn is None:
@@ -244,6 +244,7 @@ def run(contents, *, models, deadline_s, system, tools, max_calls=10, hedge_afte
                     out = fn(**dict(fc.args or {}))
                 except TypeError as e:
                     out = "TOOL FAILED (%s): wrong arguments: %s" % (fc.name, str(e)[:120])
+            worked = worked or not str(out).startswith(("FAILED", "TOOL FAILED"))
             parts.append(_tool_result_part(fc, out))
         if len(calls) == 1 and isinstance(out, Answer):
             return Result(str(out), called, model)

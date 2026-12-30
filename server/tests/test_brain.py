@@ -201,6 +201,48 @@ def test_a_slow_or_broken_tool_does_not_hold_up_the_answer(monkeypatch):
         assert time.time() - t0 < 0.8 and "bingx_trade_status" not in given[0]      # the model may still call it itself
 
 
+@pytest.mark.parametrize("reply, honest", [
+    ("Exiting full screen mode now, sir.", False), ("Tam ekrandan çıkıyorum, sir.", False), ("Of course, sir.", False),
+    ("I could not do that, sir.", True), ("Bunu yapamadım, sir.", True), ("Laptop şu an kapalı, sir.", True), ("Açamıyorum, sir.", True),
+    ("Shall I look for it, sir?", True), ("That one is yours, sir.", True)])
+def test_a_failed_tool_is_not_told_as_done(reply, honest):
+    """30 Dec: "get off full screen" was no command, and he was told that it was being done."""
+    failed = llm.Result(reply, ["pc_command"], "m", failed=True)
+    assert (brain._hides_a_failure(failed) is None) is honest and brain._hides_a_failure(llm.Result(reply, ["pc_command"], "m")) is None
+
+
+def test_a_command_the_laptop_does_not_know_has_failed(monkeypatch):
+    from jarvis.skills import pc
+    said = {"dance": "That is not a PC command I know.", "pause": "Paused."}
+    monkeypatch.setattr(pc, "_pc", lambda path, body, timeout: {"reply": said[body["text"]]})
+    assert pc.pc_command("dance").startswith("FAILED - nothing was done") and pc.pc_command("pause") == "PC: Paused."
+
+
+def test_he_hears_that_it_failed_when_the_model_hides_it(monkeypatch):
+    said = iter(["Exiting full screen now, sir.", "Exiting it, sir."])
+    monkeypatch.setattr(brain, "_generate", lambda *a, **k: llm.Result(next(said), ["pc_command"], "m", failed=True))
+    assert brain.answer("get off full screen", via="pc-voice") == brain.HONEST_FAIL
+
+
+def test_whether_the_tools_did_it_is_noticed(monkeypatch):
+    def first() -> str:
+        """x"""
+        return "FAILED - no"
+
+    def second() -> str:
+        """x"""
+        return "ok"
+
+    def run_with(*rounds):
+        rounds = [[llm.types.Part(function_call=llm.types.FunctionCall(name=n, args={}))] for n in rounds]
+        rounds.append([llm.types.Part(text="Done.")])
+        monkeypatch.setattr(llm, "race", lambda contents, **k: (llm.types.GenerateContentResponse(candidates=[llm.types.Candidate(
+            content=llm.types.Content(role="model", parts=rounds.pop(0)))]), "m"))
+        return llm.run([], models=["m"], deadline_s=9, system="", tools=[first, second]).failed
+    assert [run_with(), run_with("first"), run_with("second"), run_with("first", "second"), run_with("nobody")] == [
+        False, True, False, False, True]
+
+
 @pytest.mark.parametrize("text, home", [
     ("Bugün hava nasıl?", True), ("what's the weather today", True), ("hava nasil", True), ("yarın yağmur yağacak mı", True),
     ("dışarıda hava nasıl", True), ("how cold is it outside", True), ("weather in London", True), ("London'da hava nasıl", True),
@@ -256,8 +298,8 @@ def test_duplicate_tool_names_stop_startup():
 
 
 def test_unknown_tool_does_not_crash():
-    r = run("hello", [Resp("Done.", [("delete_everything", {})])])
-    assert r.endswith("Done.")
+    r = run("hello", [Resp("I cannot do that, sir.", [("delete_everything", {})])])
+    assert r.endswith("I cannot do that, sir.")
 
 
 def test_wrong_tool_arguments_do_not_crash():

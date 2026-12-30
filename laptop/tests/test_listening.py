@@ -2,6 +2,9 @@
 listening, and the last second of the song became "can you find the lyrics for the song ...?", which he then answered aloud."""
 import os
 import sys
+import threading
+import time
+import types
 
 import numpy as np
 import pytest
@@ -111,3 +114,72 @@ def test_an_uh_is_no_word(said, text):
     """30 Dec: with "uh" in the middle "the newest video" was not recognised, and a song started."""
     import speech_text
     assert speech_text._fix_misheard(said) == text
+
+
+class Speaker:
+    """sounddevice's OutputStream: what was played, and how it ended."""
+    made = []
+
+    def __init__(self, **k):
+        self.blocks, self.end = 0, None
+        Speaker.made.append(self)
+
+    start = close = lambda self: None                                                                # noqa: E731
+    stop = lambda self: setattr(self, "end", "stop")                                                  # noqa: E731
+    abort = lambda self: setattr(self, "end", "abort")                                                # noqa: E731
+
+    def write(self, block):
+        self.blocks += 1
+        time.sleep(0.002)
+
+
+@pytest.fixture
+def speaks(m, monkeypatch):
+    """audio.say() with sentences of 100 blocks; .calls_after: after so many blocks of the microphone "hey jarvis" is heard."""
+    a, told = m.audio_mod, types.SimpleNamespace(calls_after=10 ** 9, reads=0, fetched=[], his=True)
+    Speaker.made = []
+
+    def read(n):
+        told.reads += 1
+        time.sleep(0.001)
+        return np.full((n, 1), .05, dtype="float32"), False
+    monkeypatch.setattr(a, "stream", types.SimpleNamespace(read=read, read_available=0))
+    monkeypatch.setattr(a, "oww", types.SimpleNamespace(
+        reset=lambda: None, predict=lambda f: {"hey_jarvis": .9 if told.reads > told.calls_after else 0.0}))
+    monkeypatch.setattr(a.sd, "OutputStream", Speaker, raising=False)
+    monkeypatch.setattr(a, "_tts_chunks", lambda text: text.split("|"))
+    monkeypatch.setattr(a, "_speakable", lambda text: text)
+    monkeypatch.setattr(a, "spoken_part", lambda text: text)
+    monkeypatch.setattr(a, "_fetch_wav", lambda chunk: told.fetched.append(chunk) or (16000, np.zeros(80000, dtype="float32"), "v"))
+    monkeypatch.setattr(a.voice_id, "likeness", lambda sound: .8 if told.his else .1)
+    monkeypatch.setattr(a.voice_id, "active", lambda: True)
+    monkeypatch.setattr(a, "_reader", [threading.get_ident()])
+    m.STATE.pop("cut", None)
+    told.say = a.say
+    return told
+
+
+def test_hey_jarvis_ends_what_is_being_said(m, speaks):
+    """30 Dec: "I cannot say yes before it has finished"."""
+    speaks.calls_after = 20
+    speaks.say("one|two|three")
+    assert m.STATE["cut"] is True and Speaker.made[0].end == "abort" and Speaker.made[0].blocks < 90
+    m.listen = lambda wait, long_ok=False: np.full(m.SR, .1, dtype="float32")
+    m.wait_for_wake = lambda: pytest.fail("he has called already")
+    m.STATE.update(follow=True, follow_until=time.time() + 5)
+    sound, need, called = m._next_sound()
+    assert len(sound) == m.SR and need == 1 and called and "cut" not in m.STATE and not m.STATE["follow"]
+
+
+@pytest.mark.parametrize("why", ["nobody calls", "somebody else", "another thread", "not listening"])
+def test_otherwise_it_is_said_to_the_end(m, speaks, monkeypatch, why):
+    if why != "nobody calls":
+        speaks.calls_after = 5
+    speaks.his = why != "somebody else"
+    if why == "another thread":                                  # a greeting: the voice loop is listening itself at that moment
+        monkeypatch.setattr(m.audio_mod, "_reader", [0])
+    m.STATE["listening"] = why != "not listening"
+    speaks.say("one|two")
+    assert "cut" not in m.STATE and Speaker.made[0].end == "stop" and Speaker.made[0].blocks == 200 and speaks.fetched == ["one", "two"]
+    assert bool(speaks.reads) is (why in ("nobody calls", "somebody else"))
+    assert not [t for t in threading.enumerate() if t.name == "meanwhile"]

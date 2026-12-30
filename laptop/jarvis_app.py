@@ -92,7 +92,8 @@ def _get_ready():
 
 def _next_sound():
     """Waits for "hey jarvis", or right after an answer for his next words: (sound, words it must have, was he called?) or None."""
-    if TO_SAY:
+    cut = STATE.pop("cut", False)                 # he called while Jarvis was speaking: he is heard at once
+    if TO_SAY and not cut:
         return talk.speak_up(say, FOLLOW_UP)
     if not STATE["listening"]:
         STATE["ui"] = "paused"
@@ -100,13 +101,13 @@ def _next_sound():
         flush()
         time.sleep(0.5)
         return None
-    if STATE["follow"] and time.time() < STATE.get("follow_until", 0):
+    if not cut and STATE["follow"] and time.time() < STATE.get("follow_until", 0):
         sound = listen(max(0.5, STATE["follow_until"] - time.time()))
         need = max(1, STATE.get("follow_min", 2))
         STATE["follow"] = False
         return None if sound is None else (sound, need, False)
     STATE["follow"] = False
-    if not wait_for_wake():
+    if not cut and not wait_for_wake():
         return None
     STATE["ui"] = "listening"
     STATE["ack"] = time.time()

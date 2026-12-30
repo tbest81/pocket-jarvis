@@ -157,10 +157,19 @@ def test_what_changes_something_waits_for_his_answer(lap, answer, page, reply):
             return {"do": "done", "say": "Done, sir."}
         return PLAY if "said NO" in lap.asked[-1][1] else SUBSCRIBE
     start(lap, "subscribe to lo-fi", "subscribe to lo-fi", after, site="youtube", search="Lo-fi beats")
-    assert lap.told == [("Shall I really click “Subscribe”, sir?", True, True)] and lap.page == RESULTS
+    assert lap.told == [("Click “Subscribe”, sir?", True, True)] and lap.page == RESULTS
     assert brain.ask(answer, via="pc-voice") == reply
     finish()
     assert lap.page == page and len(lap.told) == (1 if reply == "Stopped, sir." else 2)
+
+
+@pytest.mark.parametrize("via, said, label, question", [
+    ("pc-voice", "send it", "Send this message to everybody in the group", "Click “Send this … group”, sir?"),
+    ("pc", "gönder şunu bana", "Mesajı herkese hemen şimdi gönder", "“Mesajı herkese … gönder” tıklayayım mı, sir?")])
+def test_a_question_that_is_read_aloud_is_short(lap, via, said, label, question):
+    """30 Dec: the whole name of a product was read out, seven seconds in which he could not answer."""
+    start(lap, said, said, dict(SUBSCRIBE, label=label), via=via, site="youtube", search="Lo-fi beats")
+    assert lap.told[-1][0] == question and errand._now[0].asks == label
 
 
 def test_what_he_said_no_to_is_not_asked_again(lap):
@@ -199,7 +208,12 @@ def test_nothing_is_agreed_to_and_he_is_not_bothered_with_it(lap, label):
     ("Amazon'da USB-C kablo ara ve en ucuzunu seç", "amazon", "USB-C kablo",
      {"open": "https://www.amazon.it/s?k=USB-C+kablo&s=price-asc-rank"}),
     ("look for a usb cable on Amazon and open one", "amazon.it", "usb cable", {"open": "https://www.amazon.it/s?k=usb+cable"}),
-    ("the cheapest flight", "google", "flight", {"open": "https://www.google.com/search?q=flight"})])
+    ("the cheapest flight", "google", "flight", {"open": "https://www.google.com/search?q=flight"}),
+    ("Amazon'daki en ucuz USB-C kabloyu bulup benim için açar mısın?", "", "USB-C kablo",
+     {"open": "https://www.amazon.it/s?k=USB-C+kablo&s=price-asc-rank"}),
+    ("find the cheapest usb cable on Amazon", "google", "amazon usb cable",
+     {"open": "https://www.amazon.it/s?k=usb+cable&s=price-asc-rank"}),
+    ("google'da amazon hisse ara", "google", "amazon hisse", {"open": "https://www.google.com/search?q=amazon+hisse"})])
 def test_newest_and_cheapest_are_sorted_by_code(lap, said, site, search, first):
     """30 Dec: "the newest video" was the one on top of the results, and it was called the newest."""
     start(lap, said, said, DONE, site=site, search=search)
@@ -253,7 +267,14 @@ def test_no_answer_is_no_yes(lap, monkeypatch):
 
 
 @pytest.mark.parametrize("step, asks", [
-    (PLAY, ""), (SUBSCRIBE, "Subscribe"), (dict(SUBSCRIBE, changes=False), "Subscribe"), (dict(PLAY, changes=True), "Lo-fi 1"),
+    (PLAY, ""), (SUBSCRIBE, "Subscribe"), (dict(SUBSCRIBE, changes=False), "Subscribe"), (dict(PLAY, changes=True), ""),
+    ({"do": "click", "label": "Cavo Usb C", "kind": "link", "changes": True}, ""),                       # both asked about on 30 Dec
+    ({"do": "click", "label": "Hoco X88 3A USB Type-A to Type C Charging Data Cable 1m Black", "kind": "link", "changes": True}, ""),
+    ({"do": "click", "label": "Long USB cable for charging", "kind": "other", "changes": True}, ""),
+    ({"do": "click", "label": "Delete my account for ever", "kind": "link", "changes": True}, "Delete my account for ever"),
+    ({"do": "click", "label": "Hesabımı kalıcı olarak sil", "kind": "button", "changes": True}, "Hesabımı kalıcı olarak sil"),
+    ({"do": "click", "label": "Dark mode", "kind": "button", "changes": True}, "Dark mode"),
+    ({"do": "click", "label": "Sort by: Featured", "kind": "button", "changes": True}, ""),
     ({"do": "click", "label": "How to buy a used car", "kind": "video"}, ""),
     ({"do": "click", "label": "Buy now", "kind": "link"}, "Buy now"), ({"do": "click", "label": "Giriş yap", "kind": "link"}, "Giriş yap"),
     ({"do": "click", "label": "Sepete ekle", "kind": "button"}, "Sepete ekle"), ({"do": "click", "label": "", "kind": "button"}, ""),

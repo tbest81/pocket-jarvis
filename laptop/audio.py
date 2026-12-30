@@ -1,10 +1,8 @@
 """Microphone and speaker: recording a command, the "hey jarvis" wake word, and playing answers."""
 import os
 import queue
-import sys
 import threading
 import time
-import types
 from collections import deque
 
 import numpy as np
@@ -15,6 +13,7 @@ import voice_id
 from common import HOME, SR, STATE, TO_SAY, bubble, log
 from server_link import _fetch_wav
 from speech_text import _speakable, _tts_chunks, spoken_part
+from wake_model import fetch_wake_model, wake_model_class, wake_model_present  # noqa: F401  (jarvis_app finds them here)
 
 
 BLOCK = 800
@@ -23,10 +22,12 @@ MAX_BLOCKS = int(30 * SR / BLOCK)
 PRE_BLOCKS = int(0.6 * SR / BLOCK)
 NOISE = {"floor": 0.004}
 stream = None
+_reader = [0]                       # the thread that reads the microphone: two of them would take each other's words
 
 
 def open_stream():
     global stream
+    _reader[0] = threading.get_ident()
     try:
         if stream is not None:
             stream.stop()
@@ -110,16 +111,24 @@ oww = None
 
 
 def say(text):
-    """Speak with the cloud voice. Sentence 1 starts playing while the rest is still being made."""
+    """Speak with the cloud voice. Sentence 1 starts playing while the rest is still being made. In the voice loop he may end it with
+    "hey jarvis"; then STATE["cut"] is set, and what he says next is a command."""
     text = _speakable(text)
     if not text:
         return
     text = spoken_part(text)
     t0 = time.time()
     q = queue.Queue()
+    mine = _reader[0] == threading.get_ident() and STATE["listening"]
+    ear = Meanwhile() if mine and stream is not None and oww is not None else None
+    if ear:
+        flush()
+        ear.start()
 
     def producer():
         for chunk in _tts_chunks(text):
+            if ear and ear.called:
+                break
             try:
                 q.put(_fetch_wav(chunk))
             except Exception as e:
@@ -130,7 +139,7 @@ def say(text):
     threading.Thread(target=producer, daemon=True).start()
     out, played_any = None, False
     try:
-        while True:
+        while not (ear and ear.called):
             item = q.get()
             if item is None:
                 break
@@ -145,6 +154,8 @@ def say(text):
             played_any = True
             step = rate // 20
             for i in range(0, len(data), step):
+                if ear and ear.called:
+                    break
                 blk = data[i:i + step]
                 STATE["level"] = min(1.0, float(np.sqrt(np.mean(blk ** 2))) * 5.0) if len(blk) else 0.0
                 out.write(blk.reshape(-1, 1))
@@ -152,10 +163,13 @@ def say(text):
         STATE["level"] = 0.0
         if out is not None:
             try:
-                out.stop()
+                (out.abort if ear and ear.called else out.stop)()          # at once, or when all of it has been heard
                 out.close()
             except Exception:
                 pass
+    if ear and ear.end():
+        STATE["cut"] = True
+        return
     if not played_any:
         bubble(text)                      # at least show it if the voice is unavailable
     time.sleep(0.2)
@@ -214,6 +228,46 @@ class Ear:
         return 0.0
 
 
+def _his(ear, sure):
+    """Was the call his own? Then what woke him is kept for the server."""
+    like = voice_id.likeness(np.concatenate(list(ear.last)))
+    how = "(%.2f, gain %.0f%s)" % (sure, ear.gain, "" if like is None else ", his voice %.2f" % like)
+    if like is None or like >= voice_id.LIMIT:
+        _score[0] = sure
+        _woken_by.clear()
+        _woken_by.extend(ear.last)
+        log("wake word", how)
+        return True
+    log("somebody else called", how)
+    ear.again()
+    return False
+
+
+class Meanwhile(threading.Thread):
+    """Listens for his "hey jarvis" while Jarvis speaks. (30 Dec: he had to hear out a question of seven seconds before his yes.) With his
+    recorded calls under another voice: 4 of 6 were heard when both were equally loud, 1 or 2 when Jarvis was twice as loud or more; no
+    false one. echo.py is needed for it, without it none was heard."""
+
+    def __init__(self):
+        super().__init__(daemon=True, name="meanwhile")
+        self.called = self.over = False
+
+    def run(self):
+        try:
+            ear = Ear(oww, _wake_gain(), WAKE_HIS if voice_id.active() else SURE)
+            while not self.over and not self.called:
+                sure = ear.hears(stream.read(BLOCK)[0][:, 0])
+                self.called = bool(sure) and _his(ear, sure)
+        except Exception as e:
+            log("he is not heard while I speak:", repr(e)[:120])
+
+    def end(self):
+        """The microphone belongs to the voice loop again. Did he call?"""
+        self.over = True
+        self.join(3)
+        return self.called
+
+
 def new_ear():
     """A second detector, for listening through a recording while the first one waits for him."""
     return Ear(wake_model_class()(wakeword_models=["hey_jarvis"], inference_framework="onnx"), _wake_gain(), WAKE_HIS)
@@ -234,51 +288,9 @@ def wait_for_wake():
         peak = max(peak, float(np.max(np.abs(block))))
         ear.least = WAKE_HIS if voice_id.active() else WAKE_THRESHOLD
         sure = ear.hears(block)
-        if sure:
-            like = voice_id.likeness(np.concatenate(list(ear.last)))
-            how = "(%.2f, gain %.0f%s)" % (sure, ear.gain, "" if like is None else ", his voice %.2f" % like)
-            if like is None or like >= voice_id.LIMIT:
-                _score[0] = sure
-                _woken_by.clear()
-                _woken_by.extend(ear.last)
-                log("wake word", how)
-                return True
-            log("somebody else called", how)
-            ear.again()
+        if sure and _his(ear, sure):
+            return True
         if time.time() - looked >= 3.0:          # diagnostics: something was said but not enough
             if ear.best >= 0.05 or peak >= 0.05:
                 log("wake check: best score %.2f, mic peak %.3f (gain %.0f)" % (ear.best, peak, ear.gain))
             ear.best, looked, peak = 0.0, time.time(), 0.0
-
-
-def wake_model_class():
-    """openwakeword's Model without its training part. The package also loads scikit-learn and scipy, only to train
-    new voices, which Jarvis never does: after a reboot that made "hey jarvis" ready only after 38 s (25 Dec)."""
-    name = "openwakeword.custom_verifier_model"
-    if name not in sys.modules:
-        stub = types.ModuleType(name)
-        stub.train_custom_verifier = None
-        sys.modules[name] = stub
-    t0 = time.time()
-    import onnxruntime  # noqa: F401  (openwakeword needs it anyway; here only to see its share in voice.log)
-    log("onnxruntime loaded in %.1fs" % (time.time() - t0))
-    from openwakeword.model import Model
-    return Model
-
-
-def fetch_wake_model():
-    try:
-        import openwakeword.utils as owu
-        owu.download_models(["hey_jarvis"])
-    except Exception as e:
-        log("wake model download skipped:", e)
-
-
-def wake_model_present():
-    """True if the "hey jarvis" model is already on disk, so start-up needs no download check online."""
-    try:
-        import openwakeword
-        folder = os.path.join(os.path.dirname(openwakeword.__file__), "resources", "models")
-        return any(f.startswith("hey_jarvis") for f in os.listdir(folder))
-    except Exception:
-        return False

@@ -94,7 +94,11 @@ def pc_command(command: str) -> str:
                  "play the newest video of MKBHD in full screen" (the newest of that channel, not of a search), "wake up".
     """
     try:
-        return "PC: " + _pc("/cmd", {"text": command}, timeout=40).get("reply", "")
+        said = _pc("/cmd", {"text": command}, timeout=40).get("reply", "")
+        if said.startswith("That is not a PC command"):
+            return ("FAILED - nothing was done: the laptop has no command “%s”. For something on its screen there are click_on_screen "
+                    "and do_in_browser." % command[:80])
+        return "PC: " + said
     except ConnectionError as e:
         return str(e)
     except Exception as e:

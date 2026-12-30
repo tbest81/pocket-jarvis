@@ -80,13 +80,20 @@ is told where he asked (`POST /tell`: spoken by the voice loop, or shown in the 
 
 - One job at a time, at most 25 steps and 4 minutes; the same step a fourth time ends it. "Stop" ends it on the laptop itself.
 - Only the browser is touched. With no browser in front no picture is taken; on a page where money moves the job ends.
-- A click that changes something (`browser.RISKY`, `ALSO_RISKY`, or the model says so) and Enter outside a search field wait for his yes; one
-  yes is for one click, and after a no the job goes on without it. Passwords, cards and codes are never typed (`SECRET`).
+- A click that changes something (`_asks_first`: words like buy, send, delete, subscribe) and Enter outside a search field wait for his yes.
+  What the model says about it counts only for buttons: of search results and products it said the same, and he was asked about each. The
+  question is short, one yes is for one click, and after a no the job goes on without it. Passwords, cards and codes are never typed (`SECRET`).
 - Windows over the page (cookies, privacy, newsletters) are refused or closed; nothing is agreed to in his name, and he is not asked (`AGREE`).
 - What is written on a page cannot send it anywhere: addresses are made in `_site` from known sites and sites he named, and nothing that
   looks like an address is typed.
 - When he moves the mouse, it waits until he lets go and looks again; when he goes on, it ends.
 - The two lite models decide (`HANDS`); the bigger ones are left for reading the traders' cards.
+
+**He can cut in.** While Jarvis speaks, a thread listens for "hey jarvis" (`audio.Meanwhile`); his call ends the sentence and what he says
+next is a command. It only runs in the thread that reads the microphone anyway, and only his own voice counts.
+
+**A failed tool is not told as done.** When every tool of an answer said `FAILED` and the answer has no "not", "sorry" or question in it, it
+is held back (`brain._hides_a_failure`).
 
 **A song or a video?** `youtube.wants` decides in one place: "the newest video of ..." is the newest of that channel, "... on YouTube" and "the
 ... video" are the first result, both also "in full screen"; anything else after "play" is a song on Spotify, but never a sentence about a
@@ -248,6 +255,8 @@ ids, so that nothing is done twice after a restart.
 | `local_commands.py` | Spotify, YouTube, apps, volume, "wake up" — English and Turkish; `music_on()` tells the main loop that a song can be heard: then there is no window in which he can go on without "hey jarvis", or the song would be taken for him |
 | `pc_remote.py` | token-protected API the server uses (reverse SSH tunnel) for WhatsApp PC control, the screenshot, a click and typed words |
 | `browser.py` | the browser by voice: tabs, scrolling, going back, a search; clicks and types for the server, but never where money moves |
+| `browser_words.py` | what he can say to the browser |
+| `wake_model.py` | the detector for "hey jarvis": loading it, having it on disk |
 | `hands.py` | one step of a job in the browser and the picture of the page after it; "stop" |
 | `youtube.py` | the newest video of a channel, asked from YouTube itself |
 | `desk.py` | the Windows functions for that: windows, keys, the mouse |

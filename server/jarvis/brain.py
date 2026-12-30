@@ -133,6 +133,11 @@ _YAPTIM = re.compile(r"\b(?:kurdum|ayarlad[ıi]m|ekledim|kaydettim|sildim|iptal 
 _LATER = re.compile(r"\bI(?:'m| am) on it\b|^\W*on it\b|\bI(?:'ll| will) (?:let you know|tell you|report back|get back to you) "
                     r"(?:when|once|as soon as) (?:it is|it'?s|I(?:'m| am|'ve| have)) (?:done|finished|ready|found)\b|"
                     r"\bbitince (?:sana )?(?:haber ver|s[öo]yle|bildir)\w*", re.I)
+# A tool that did nothing says FAILED. 30 Dec: "get off full screen" was no command of the laptop, and he heard "Exiting full screen now".
+# Any "not", "sorry" or question in the answer will do; only one without a doubt in it is held back.
+_ADMITS = re.compile(r"\b(?:not|cannot|never|nothing|no|none|unable|fail\w*|unfortunately|sorry|afraid|offline|unreachable|error|problem|"
+                     r"missing|yours\w*|de[ğg]il|yok|maalesef|malesef|[üu]zg[üu]n\w*|hata\w*|sorun\w*|kapal[ıi]|kendin|sende)\b|n['’]t\b|\?|"
+                     r"\w{2,}m[aeıiuü](?:d[ıi]|yor|z\b|y[ıi]|m[ıi][şs])\w*", re.I)
 _I_SEE = re.compile(r"\bI(?:'m| am)? (?:can |do )?(?:see|seeing|read|reading|notice|looking|think|believe|would|suggest)\b", re.I)
 
 
@@ -156,6 +161,12 @@ def _violation(question, reply, called):
         for rx in registry.LIVE:
             if rx.search(question):
                 return "live", "live-data question answered without any tool"
+    return None
+
+
+def _hides_a_failure(res):
+    if res.failed and not _ADMITS.search(res.text):
+        return "claim", "sounds as if it was done, but the tool said FAILED: nothing was done"
     return None
 
 
@@ -222,7 +233,7 @@ def answer(text, doc_part=None, deep=None, via=None):
         contents[-1].parts.extend([llm.part_text(AHEAD_NOTE % (name, said))] if isinstance(said, str) else said)
     res = _generate(contents, deep, via == "pc-voice")
     reply, called = res.text, [name for name, _ in ahead] + res.called
-    problem = _violation(text, reply, called)
+    problem = _violation(text, reply, called) or _hides_a_failure(res)
     if problem is None:
         return reply or "I have nothing to say, sir."
     why = problem[1]
@@ -235,7 +246,7 @@ def answer(text, doc_part=None, deep=None, via=None):
     except (llm.LLMUnavailable, llm.LLMBadRequest):
         return HONEST_FAIL_TR if in_turkish(text) else HONEST_FAIL
     reply2, called2 = res2.text, called + res2.called
-    problem2 = _violation(text, reply2, called2)
+    problem2 = _violation(text, reply2, called2) or _hides_a_failure(res2)
     if reply2 and (problem2 is None or problem2[0] == "live"):
         return reply2
     log("brain", "still claims an action without a tool after retry -> honest failure")

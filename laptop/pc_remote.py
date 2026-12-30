@@ -210,6 +210,7 @@ def serve(lc, screenshot):
                     finally:
                         if quiet is not None:
                             quiet.on = False
+                    print(time.strftime("%m-%d %H:%M:%S"), "from the server:", text[:120], "->", str(out)[:120], flush=True)
                     return self._reply(200, {"reply": out or "That is not a PC command I know."})
                 if self.path == "/screenshot":
                     if req.get("to_click"):
