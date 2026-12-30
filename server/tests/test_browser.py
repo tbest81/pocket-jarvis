@@ -17,12 +17,15 @@ from jarvis.skills import browser, pc  # noqa: E402
 def lap(monkeypatch):
     """The laptop and the eye that finds things on its screen. .sees is the eye's answer, .did what the laptop was told to do."""
     class Lap:
-        did, asked, model, fault = [], [], [], None
+        did, asked, model, pictures, fault, shop = [], [], [], [], None, False
         sees = {"point": [250, 600], "label": "Lo-fi beats", "kind": "video", "sure": True}
-    Lap.did, Lap.asked, Lap.model = [], [], []
+    Lap.did, Lap.asked, Lap.model, Lap.pictures = [], [], [], []
 
     def _pc(path, body=None, timeout=25):
         if path == "/screenshot":
+            Lap.pictures.append(body)
+            if Lap.shop:
+                raise RuntimeError("money")
             return {"jpg_b64": base64.b64encode(b"picture").decode()}
         if Lap.fault:
             raise Lap.fault
@@ -32,6 +35,7 @@ def lap(monkeypatch):
     def call(parts, **k):
         Lap.asked.append(parts[1])
         assert parts[0].inline_data.data == b"picture" and k["models"] == browser.EYES
+        assert browser.EYES[0] == "gemini-3.5-flash-lite" and k["hedge_after"] < 2         # the big one first: 8.6 s for one click
         return type("R", (), {"text": Lap.sees if isinstance(Lap.sees, str) else json.dumps(Lap.sees)})
 
     def run(contents, **k):
@@ -102,6 +106,13 @@ def test_what_is_not_there(lap):
     assert lap.say("click on the menu") == "Clicked “Menu”, sir." and lap.did == [("/click", {"x": 0.2, "y": 0.1})]
 
 
+def test_on_an_exchange_page_he_is_not_even_asked(lap):
+    """30 Dec, with BingX open: "Shall I really click Open Short, sir?" - and after a yes it would have been refused."""
+    lap.shop, lap.sees = True, dict(lap.sees, label="Open Short", kind="button")
+    assert lap.say("can you click the short button, please?") == "I do not click or type where money moves, sir. That one is yours."
+    assert lap.pictures == [{"to_click": True, "without_me": True}] and not lap.asked and not lap.did and not browser._asked
+
+
 def test_where_money_moves_and_a_laptop_that_is_off(lap):
     lap.fault = RuntimeError("money")
     lap.sees = dict(lap.sees, label="Open Short", kind="button")
@@ -118,6 +129,7 @@ def test_where_money_moves_and_a_laptop_that_is_off(lap):
     ("Type see you tomorrow and press enter.", [("/type", {"text": "see you tomorrow", "enter": True})]),
     ("type lo-fi beats in the search box and search", [("/click", {"x": 0.6, "y": 0.25}),
                                                        ("/type", {"text": "lo-fi beats", "enter": True})]),
+    ("write Travis Scott in the search bar", [("/click", {"x": 0.6, "y": 0.25}), ("/type", {"text": "Travis Scott", "enter": False})]),
     ("arama kutusuna galatasaray yaz ve ara", [("/click", {"x": 0.6, "y": 0.25}), ("/type", {"text": "galatasaray", "enter": True})]),
     ("buraya merhaba yaz", [("/type", {"text": "merhaba", "enter": False})])])
 def test_typing(lap, said, did):

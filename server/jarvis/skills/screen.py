@@ -49,11 +49,16 @@ def asked(text):
     return bool(SCREEN.search(text) or brain.CURRENT.get("via") in ("pc", "pc-voice") and THIS.search(text))
 
 
+def picture(**more):
+    """The screen as it is now."""
+    got = base64.b64decode(pc._pc("/screenshot", dict(more, without_me=True), timeout=8)["jpg_b64"])
+    return llm.types.Part.from_bytes(data=got, mime_type="image/jpeg")
+
+
 def _picture():
-    """The screen as it is now, or why it cannot be seen."""
+    """The same, or why it cannot be seen."""
     try:
-        got = base64.b64decode(pc._pc("/screenshot", {"without_me": True}, timeout=8)["jpg_b64"])
-        return llm.types.Part.from_bytes(data=got, mime_type="image/jpeg")
+        return picture()
     except ConnectionError as e:
         return str(e)
     except Exception as e:

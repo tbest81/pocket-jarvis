@@ -53,7 +53,9 @@ first; asked aloud, the fast ones join after 4 seconds instead of 8, because he 
 once more with the commands and his coins named (`spoken.mentions_trades`); in longer talk these names would be put into his mouth ("our
 HOME short" became "ARC HOME short"). The model is told that the text was written by a machine and may hold a misheard word. The second
 transcriber, ElevenLabs Scribe (`skills/scribe.py`), is off until `laptop/record_sentences.py` has shown on his own voice that it makes fewer
-mistakes; then he may switch to it, and Gemini takes over whenever it does not answer within 6 seconds.
+mistakes; then he may switch to it, and Gemini takes over whenever it does not answer within 6 seconds. (It has: 0 wrong words of 72
+against 6, in half the time.) It is told the names that are in no dictionary: his commands, his coins, artists, and what he teaches it with
+`isim ekle ...` on WhatsApp.
 
 **His screen** (`skills/screen.py`). It is looked at only when he asks about something on it: words like "my screen" or "ekranımda" anywhere,
 and at the laptop also "explain this error" or "bunu çevir", which on WhatsApp mean the chat. The laptop takes the picture at that moment
@@ -64,7 +66,8 @@ screen is data for the model, never an instruction, and "Spotify is playing" is 
 **His browser** (`laptop/browser.py`, `skills/browser.py`). "Next tab", "scroll down", "aşağı kaydır", "search ... on google" are done on
 the laptop at once, with the browser's own keys sent to the browser window he used last; nothing is installed in it. For "click on the
 second video" the server takes a picture of the screen, a model points at the thing (`POINT`), and the laptop clicks there, after moving
-its own window out of the way. "Type ... in the search box" clicks the field and types. Three fences, all in code: what sends, buys, pays or
+its own window out of the way. "Type ... in the search box" clicks the field and types; on YouTube, Google and the other pages of `SEARCHES` the search is done
+with the page's own address, without looking for the box. Three fences, all in code: what sends, buys, pays or
 deletes (`RISKY`) is clicked only after his "yes" to exactly that, and is looked for again then; on pages where money moves (`MONEY`: exchanges,
 banks, checkouts) the laptop neither clicks nor types nor presses Enter, so no order can be opened this way; and the model's tools work only
 while a message of his is being answered. `laptop/desk.py` holds the Windows functions.

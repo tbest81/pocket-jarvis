@@ -212,6 +212,7 @@ def test_what_the_skills_want_read_ahead_is_collected_and_logged(capsys):
     """registry.load() runs again after a change: nothing may be in the list twice."""
     registry.load()
     registry.load()
-    assert [tool.__name__ for _, tool in registry.AHEAD] == ["bingx_trade_status", "look_at_screen"] and registry.ahead("günaydın") == []
-    registry.AHEAD[0][1]()
+    names = [tool.__name__ for _, tool in registry.AHEAD]
+    assert names == ["get_weather", "bingx_trade_status", "look_at_screen"] and registry.ahead("günaydın") == []
+    registry.AHEAD[1][1]()
     assert "[tool] bingx_trade_status" in capsys.readouterr().out

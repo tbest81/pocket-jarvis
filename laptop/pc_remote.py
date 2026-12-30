@@ -8,7 +8,8 @@ token from jarvis-data/pc_token.txt.
 Routes (POST, JSON):
   /ping                          -> {"ok": true}
   /cmd       {"text"}           -> run a local command (music, volume, open site/app, YouTube)
-  /screenshot {"without_me"?}    -> {"jpg_b64"}; without_me: what is behind the Jarvis window instead of the window
+  /screenshot {"without_me"?, "to_click"?} -> {"jpg_b64"}; without_me: what is behind the Jarvis window instead of the window;
+                                    to_click: {"error": "money"} on a page where nothing is clicked
   /click     {"x","y"}          -> clicks that point of the screen (0 to 1), {"title"} of the window or {"error"}
   /type      {"text","enter"?}  -> types it where the cursor is, {"title"} or {"error"} (both: browser.py)
   /power     {"action","target"} -> lock | sleep | shutdown | restart | cancel | close_app
@@ -209,6 +210,10 @@ def serve(lc, screenshot):
                             quiet.on = False
                     return self._reply(200, {"reply": out or "That is not a PC command I know."})
                 if self.path == "/screenshot":
+                    if req.get("to_click"):
+                        import browser
+                        if browser.money_in_front():
+                            return self._reply(200, {"error": "money"})
                     return self._reply(200, {"jpg_b64": base64.b64encode(screenshot(bool(req.get("without_me")))).decode("ascii")})
                 if self.path == "/click":
                     import browser

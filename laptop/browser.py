@@ -76,6 +76,19 @@ SAID = [(name, re.compile(rx, re.I)) for name, rx in (
              r"(?P<u2>[\w-]+(?:(?:\.| dot | nokta )[\w-]+)+(?:/\S*)??)(?:'\w{1,3})? (?:a[çc]|gir)\w*"),
     ("again", r"(?:scroll )?(?:more|again)|once more|one more time|bir(?: kere)? daha|bi daha|bira?z daha"),
 )]
+# "write Travis Scott in the search bar" on these pages is done with the page's own address, at once and without looking for the box
+SEARCHES = [(re.compile(rx, re.I), name, url) for rx, name, url in (
+    (r"\byoutube\b", "YouTube", "https://www.youtube.com/results?search_query="), (r"\bamazon\b", "Amazon", "https://www.amazon.it/s?k="),
+    (r"\bwikipedia\b", "Wikipedia", "https://en.wikipedia.org/w/index.php?search="), (r"\breddit\b", "Reddit", "https://www.reddit.com/search/?q="),
+    (r"\bgithub\b", "GitHub", "https://github.com/search?q="), (r"(?:^|/ )X\b(?= - )|\btwitter\b", "X", "https://x.com/search?q="),
+    (r"\bgoogle\b", "Google", "https://www.google.com/search?q="))]
+_BOX = r"(?:the |this )?(?:youtube |google )?search (?:bar|box|field|area)"
+IN_THE_BOX = re.compile(r"(?:type|write|enter|put|search(?: for)?) (?P<a>.+?) (?:in|into|on|to) " + _BOX +
+                        r"(?: and (?:then )?(?:search|press enter|hit enter|enter|go)(?: it)?)?|"
+                        r"arama (?:kutusuna|[çc]ubu[ğg]una|yerine|k[ıi]sm[ıi]na) (?P<b>.+?) yaz\w*(?: ve (?:ara|enter\S* bas)\w*)?", re.I)
+SEARCH = re.compile(r"search(?: for)? (?P<a>.+)|(?P<b>.+?)(?:'[yn]?[ıiuü])? ara(?:t|r m[ıi]s[ıi]n)?", re.I)
+A_QUESTION = re.compile(r"\b(?:news|latest|about|price|weather|who|what|why|how|when|web|internet\w*|haber\w*|fiyat\w*|hava|"
+                        r"hakk[ıi]nda|kim|ne|bir?|ben[ia]|biz[ie]|onu|bunu|[şs]unu|annem\w*|babam\w*|karde[şs]\w*|numara\w*)\b", re.I)
 FILES = re.compile(r"\.(?:pdf|docx?|xlsx?|pptx?|txt|csv|py|png|jpe?g|gif|mp[34]|zip|exe)$", re.I)
 _BEFORE = re.compile(r"^(?:\W|\b(?:hey|ok|okay|now|and|then|please|jarvis|can you|could you|would you|l[üu]tfen|[şs]imdi|hadi|tamam|bana|"
                      r"kanka)\b)+", re.I)
@@ -124,7 +137,9 @@ def _fresh():
 def command(text):
     """Does it when it is about the browser, and says what was done. None: it is something else."""
     name, m = _meant(text)
-    if not name or name == "again" and not _fresh():
+    if not name:
+        return _search_here(plain(text))
+    if name == "again" and not _fresh():
         return None
     got = {k[0]: v for k, v in m.groupdict().items() if v}
     if name == "google":
@@ -164,6 +179,29 @@ def command(text):
     return said
 
 
+def _search_here(said):
+    """"Search for Travis Scott" with YouTube in front, and "write ... in the search bar" on any page of SEARCHES; else None."""
+    box = IN_THE_BOX.fullmatch(said)
+    m = box or SEARCH.fullmatch(said)
+    desk = _desk() if m else None
+    win = desk and (_behind(desk) if _mine(desk, desk.front()) else desk.front())
+    if not win or not _is_browser(desk, win):
+        return None
+    q, title = (m.group("a") or m.group("b")).strip(), desk.about(win)[1]
+    found = next(((name, url) for rx, name, url in SEARCHES if rx.search(title)), None)
+    if not found or not box and (found[0] != "YouTube" or A_QUESTION.search(q) or len(q.split()) > 6):
+        return None
+    with _one:
+        if not desk.show(win):
+            return "I could not bring the browser to the front, sir."
+        desk.press((CTRL, 0x4C), 1)                           # the address bar, so it stays in the same tab
+        time.sleep(0.15)
+        desk.write(found[1] + urllib.parse.quote_plus(q))
+        desk.press((0x0D,), 1)
+    _did[:] = "", time.time()
+    return "Searching %s for %s." % (found[0], q)
+
+
 def goes_on(reply):
     """After "scroll down" he may say "more" without calling again."""
     return bool(reply) and time.time() - _did[1] < 5 and reply != NO_BROWSER
@@ -175,6 +213,14 @@ def _open(url, said):
 
 
 # ---------------------------------------------------------------- for the server
+def money_in_front():
+    """Is the page he looks at one where nothing is clicked? Then nobody has to look for the button first (30 Dec: he was asked "shall I
+    really click Open Short?", and a yes would have been refused)."""
+    desk = _desk()
+    win = desk and (_behind(desk) if _mine(desk, desk.front()) else desk.front())
+    return bool(win) and bool(MONEY.search(desk.about(win)[1]))
+
+
 def click(x, y):
     """Clicks a point of the main screen; x and y from 0 to 1. {"title": whose window it was} or {"error": "money" / "no window"}."""
     desk = _desk()

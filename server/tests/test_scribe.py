@@ -60,6 +60,27 @@ def test_what_is_sent(eleven, monkeypatch):
     assert body.count("\r\nHOME\r\n") == 1 and 'filename="a.ogg"\r\nContent-Type: audio/ogg\r\n\r\nRIFFsound\r\n' in body
 
 
+def test_the_names_he_says_are_known(eleven, monkeypatch):
+    """30 Dec: "Search for Mertcan Bahar" was written down as "Mercan Bahar"."""
+    storage.write_text(scribe.NAMES, "")
+    monkeypatch.setattr(spoken, "_known", lambda: ["HOME-USDT"] * 3)
+    say = lambda text: next(h(text, m) for rx, h in scribe.COMMANDS if (m := rx.search(text)))                          # noqa: E731
+    assert {"Mertcan Bahar", "HOME", "Alfa", "Beta"} <= set(scribe._names()) and "Henüz" in say("isimler")
+    assert "“Dante Alighieri”" in say("isim ekle  dante   alighieri").replace("dante alighieri", "Dante Alighieri")
+    say("isim ekle Dante Alighieri")
+    say("add name: Lvbel <C5>")
+    assert scribe._added() == ["Dante Alighieri", "Lvbel C5"] and say("isimler") == "Öğrettiğin isimler: Dante Alighieri, Lvbel C5."
+    assert scribe._names().index("Dante Alighieri") < scribe._names().index("Ezhel") and scribe._names().count("Lvbel C5") == 1
+    assert "en fazla" in say("isim ekle a b c d e f") and len(scribe._added()) == 2
+    for i in range(120):
+        say("isim ekle Name%d" % i)
+    assert len(scribe._names()) <= scribe.MOST and "Name119" in scribe._names() and "Name3" not in scribe._names()
+    assert all(len(n) <= 50 and len(n.split()) <= 5 for n in scribe._names())
+    monkeypatch.setattr(scribe, "ARTISTS", ["Artist%d" % i for i in range(200)])
+    assert len(scribe._names()) == scribe.MOST < 100                       # from 100 names on every sentence costs more
+    storage.write_text(scribe.NAMES, "")
+
+
 @pytest.mark.parametrize("fault", [
     urllib.error.HTTPError(scribe.URL, 401, "no", {}, io.BytesIO(b'{"detail": {"status": "missing_permissions"}}')), TimeoutError("slow")])
 def test_gemini_takes_over_when_it_fails(eleven, fault):

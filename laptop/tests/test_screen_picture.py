@@ -82,6 +82,25 @@ def test_a_windows_that_cannot_do_it_still_gives_a_picture(windows, monkeypatch)
     assert picture(True) == b"jpeg"
 
 
+@pytest.mark.parametrize("money", [True, False])
+def test_no_picture_for_a_click_on_a_page_with_money(monkeypatch, money):
+    sys.modules.setdefault("sounddevice", types.ModuleType("sounddevice"))
+    import browser
+    monkeypatch.setattr(browser, "money_in_front", lambda: money)
+    monkeypatch.setattr(pc_remote, "PORT", 0)
+    monkeypatch.setattr(pc_remote, "token", lambda: "t")
+    taken = []
+    srv = pc_remote.serve(None, lambda without_me: taken.append(1) or b"jpeg")
+    try:
+        got = [json.loads(urllib.request.urlopen(urllib.request.Request(
+            "http://127.0.0.1:%d/screenshot" % srv.server_port, data=json.dumps(body).encode(),
+            headers={"X-Token": "t"}), timeout=5).read()) for body in ({"to_click": True}, {})]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert ("error" in got[0]) is money and "jpg_b64" in got[1] and len(taken) == (1 if money else 2)      # looking at it is fine
+
+
 def test_the_window_is_told_which_one(monkeypatch):
     """The picture is taken by the thread of the window; the wish travels with the queue."""
     import common

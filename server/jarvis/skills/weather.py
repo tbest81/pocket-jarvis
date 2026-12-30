@@ -1,5 +1,6 @@
 """Weather from Open-Meteo (free, no key)."""
 import json
+import re
 import urllib.parse
 import urllib.request
 
@@ -41,5 +42,26 @@ def get_weather(city: str = "") -> str:
         return "WEATHER FAILED: " + str(e)[:120]
 
 
+_WEATHER = re.compile(r"\b(?:weather|forecast|(?:will it|is it going to) rain|how (?:cold|warm|hot) is it|hava (?:durumu|nas[ıi]l|ka[çc]|"
+                      r"so[ğg]uk|s[ıi]cak)|ya[ğg]mur ya[ğg]\w*|ka[çc] derece)\b", re.I)
+_PLACE = re.compile(r"\b(?:in|at|for|near) (?!the\b|my\b|a\b|here\b|today\b|tomorrow\b)(\w+)|"
+                    r"\b(\w{3,}?)['’]?[dt][ae]\b(?=.*\b(?:hava|ya[ğg]mur|derece))", re.I)
+_HERE = ("bura", "şura", "dışarı", "disari", "saat", "hafta")
+
+
+def _at_home(text):
+    """Does he ask for the weather where he lives? With another place in the question the model has to say which."""
+    if not _WEATHER.search(text):
+        return False
+    places = [(m.group(1) or m.group(2)).lower() for m in _PLACE.finditer(text)]
+    return all(p.startswith(config.CITY.lower()[:4]) or p.startswith(_HERE) for p in places)
+
+
+def _here():
+    return get_weather()
+
+
+_here.__name__ = get_weather.__name__
+AHEAD = [(_at_home, _here)]                    # one round less: 30 Dec "bugün hava nasıl?" took five seconds
 TOOLS = [get_weather]
 LIVE = live(r"\b(?:weather|temperature|rain|forecast|hava durumu)\b")

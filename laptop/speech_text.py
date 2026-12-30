@@ -3,13 +3,6 @@ import random
 import re
 
 SPEAK_MAX = 650     # 400 cut normal answers mid-way (24 Dec); longer ones end with a pointer to the screen
-# Artists he plays: kept for item 8 (better speech recognition), to hint the transcriber at these names.
-ARTISTS = (
-    "Ati242 Uzi Era7capone Khontkar 13 Killoki Motive Lvbel C5 Blok3 Organize "
-    "Cakal ElMusto Swirf Ben Fero Heijan Muti Keisan Zen-G Gazapizm Contra Vio "
-    "Ceza Sagopa Kajmer Sanisher Ezhel Hidra Sehinsah Tepki Reynmen Mode XL "
-    "Server Uraz Young Bego No Microphone Patron Allame Mertcan Bahar Da Poet"
-)
 HALLUC = {"thank you", "thanks for watching", "thank you for watching", "thanks for listening", "please subscribe",
           "subscribe", "see you next time", "see you in the next video", "thanks",
           "you", "bye", "okay", "so", "yeah", "hmm", "uh", "oh", "um"}

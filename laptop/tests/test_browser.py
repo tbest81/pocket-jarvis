@@ -142,6 +142,44 @@ def test_searching_and_opening_a_site(desk):
     assert browser.command("open notes.pdf") is None and len(d.opened) == 3
 
 
+@pytest.mark.parametrize("title, said, url", [
+    ("Lo-fi - YouTube - Brave", "Search for Mertcan Bahar.", "https://www.youtube.com/results?search_query=Mertcan+Bahar"),
+    ("YouTube - Brave", "write Travis Scott in the search bar", "https://www.youtube.com/results?search_query=Travis+Scott"),
+    ("YouTube - Brave", "uzi ara", "https://www.youtube.com/results?search_query=uzi"),
+    ("cats - Google Search - Brave", "type dogs in the search box and search", "https://www.google.com/search?q=dogs"),
+    ("Amazon.it - Brave", "arama kutusuna usb kablo yaz ve ara", "https://www.amazon.it/s?k=usb+kablo"),
+    ("cats - Google Search - Brave", "search for dogs", None), ("YouTube - Brave", "search the latest news about cars", None),
+    ("YouTube - Brave", "beni ara", None), ("YouTube - Brave", "annemi ara", None),
+    ("My notes - Brave", "write hello in the search bar", None), ("YouTube - Brave", "write a note", None),
+    ("$1.20 | XUSDT YouTube - Brave", "what is this", None)])
+def test_a_search_on_the_page_he_has_open_is_done_at_once(desk, title, said, url):
+    """30 Dec: "Search for ..." with YouTube open went over the server and took 11 seconds."""
+    d = desk(ME, WEB, OLD)
+    d.titles[WEB] = ("brave.exe", title)
+    reply = browser.command(said)
+    if url is None:
+        assert reply is None and not d.did
+    else:
+        assert reply.startswith("Searching ") and d.did == [(WEB, (0x11, 0x4C), 1), (WEB, url), (WEB, (0x0D,), 1)] and not d.opened
+
+
+def test_only_the_window_in_front_counts_for_a_search(desk):
+    d = desk(CHAT, WEB)
+    assert browser.command("search for cats") is None and not d.did
+    d = desk(ME, CHAT, WEB)
+    d.titles[CHAT] = ("explorer.exe", "YouTube")                    # a folder of that name
+    assert browser.command("search for cats") is None and not d.did
+
+
+def test_the_page_with_money_is_known_before_anything_is_looked_for(desk):
+    desk(ME, SHOP, WEB)
+    assert browser.money_in_front()
+    desk(ME, WEB, SHOP)
+    assert not browser.money_in_front()
+    desk(ME)
+    assert not browser.money_in_front()
+
+
 def test_enter_goes_to_the_window_he_works_in_but_never_to_an_exchange(desk):
     d = desk(ME, CHAT, WEB)
     assert browser.command("press enter") == "Enter." and d.did == [(CHAT, (0x0D,), 1)]

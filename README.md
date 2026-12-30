@@ -106,6 +106,7 @@ Tavily (web search), BingX read-only key (and, for automatic copy trades, a seco
    `%USERPROFILE%\jarvis-data\laptop.env`, SSH key access to the server, then `install_shortcut.ps1`.
    `record_room.py`, run once with Jarvis closed, teaches it your voice; without it everybody can call.
    `record_sentences.py` compares Gemini and ElevenLabs Scribe on your voice and lets you pick the better transcriber.
+   A name it keeps writing down wrongly is taught once on WhatsApp: `isim ekle <name>`.
 
 ## Privacy and security
 

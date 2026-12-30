@@ -114,7 +114,7 @@ def test_honest_refusal_is_not_a_claim():
 
 
 def test_live_question_without_tool_is_retried():
-    r = run("what's the weather today?", [Resp("It is sunny, sir."), Resp("Overcast, 7 C, sir.", [("get_weather", {})])])
+    r = run("what's the weather in Rome?", [Resp("It is sunny, sir."), Resp("Overcast, 7 C, sir.", [("get_weather", {})])])
     assert r.endswith("Overcast, 7 C, sir.")
 
 
@@ -199,6 +199,20 @@ def test_a_slow_or_broken_tool_does_not_hold_up_the_answer(monkeypatch):
         t0 = time.time()
         assert run("my positions please", [Resp("Here you are.")]) == "Here you are."
         assert time.time() - t0 < 0.8 and "bingx_trade_status" not in given[0]      # the model may still call it itself
+
+
+@pytest.mark.parametrize("text, home", [
+    ("Bugün hava nasıl?", True), ("what's the weather today", True), ("hava nasil", True), ("yarın yağmur yağacak mı", True),
+    ("dışarıda hava nasıl", True), ("how cold is it outside", True), ("weather in London", True), ("London'da hava nasıl", True),
+    ("Ankara'da hava nasıl", False), ("ankarada hava nasil", False), ("weather in Rome", False), ("what's the forecast for Milan", False),
+    ("what are my trades", False), ("havaalanı nerede", False)])
+def test_the_weather_at_home_is_read_before_the_model_is_asked(monkeypatch, text, home):
+    """30 Dec: "bugün hava nasıl?" took five seconds, two rounds of the model for a tool that needs 0.2."""
+    from jarvis.skills import weather
+    monkeypatch.setattr(weather.config, "CITY", "London")
+    monkeypatch.setattr(weather, "get_weather", lambda city="": "It is 7 C in London.")
+    wanted, tool = weather.AHEAD[0]
+    assert bool(wanted(text)) is home and tool() == "It is 7 C in London." and tool.__name__ == "get_weather"
 
 
 def test_racing_never_runs_a_tool_twice(monkeypatch):
