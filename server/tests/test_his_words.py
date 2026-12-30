@@ -218,6 +218,104 @@ def test_a_card_that_fits_both_trades_is_of_the_open_one(w):
         assert not w.has() and len(w.ex.entries()) == (1 if hours == 1 else 2)
 
 
+def test_the_card_of_a_finished_trade_says_nothing_about_the_open_one(w):
+    """Its end was told in the other chat too, then its card once more there, while a newer trade of the coin is open: no second entry,
+    and its end once more does not close the open one."""
+    first, second = dict(NEW, entry="540.26", leverage="10"), dict(NEW, entry="598.55", leverage="10")
+    w.post("ZEC short", dict(first, price="540.26"), pictures=1, src="-2", ZEC=540.26)
+    w.post("ZEC kapattım", dict(SHUT, entry="540.26", leverage="10"), pictures=1, src="-2", hours=5, ZEC=495.9)
+    w.post("ZEC shortladım", dict(second, price="598.55"), pictures=1, src="-2", hours=.4, ZEC=598.55)
+    had = w.has()
+    w.post("ZEC stop oldu", SHUT, src="-1", hours=2.5, ZEC=557.65)
+    said = w.post("https://x.com/a/status/1", dict(first, price="557.65"), pictures=1, src="-1")
+    assert w.has() == had and "bitmiş işleminin kartını (giriş 540.26)" in said and "Şu an buna giremem: fiyat" in said
+    w.post("ZEC kapattım", dict(SHUT, entry="540.26", leverage="10"), pictures=1, src="-1")
+    assert w.has() == had
+    assert "kapatıldı" in w.post("ZEC kapattım", dict(SHUT, entry="598.55", leverage="10"), pictures=1, src="-2") and not w.has()
+
+
+def test_the_opening_told_after_the_addition_is_no_news_and_hides_none(w):
+    """Opened in words, added to with a card; then the other chat gets both, the opening first, with the numbers of another account."""
+    w.post("ZEC shortladım", dict(NEW, leverage="10"), src="-2", ZEC=126.43)
+    w.post("ZEC ekleme yaptım", dict(entry="131.51", price="136.59", leverage="10"), pictures=1, src="-2", hours=1, ZEC=136.59)
+    had, n = w.has(), len(w.ex.entries())
+    assert n == 2
+    w.post("ZEC short", dict(NEW, entry="126.58", price="136.59", leverage="10"), pictures=1, src="-1", hours=.1)
+    said = w.post("ZEC ekleme yaptım", dict(NEW, entry="131.75", price="136.59", leverage="10"), pictures=1, src="-1", hours=.02)
+    assert w.has() == had and len(w.ex.entries()) == n and "ikinci kez" in said and "sınırına" not in said
+
+
+@pytest.mark.parametrize("end_told", [False, True])
+def test_a_late_card_does_not_enter_a_trade_that_is_over(w, end_told):
+    """Opened and closed within the hour in one chat; the other one gets the card then, with the entry of another account (0.7% beside it).
+    In such a trade nobody would be there to close mine. It is offered, because it can also be a new one."""
+    w.post("ZEC short", dict(NEW, entry="480.26", price="480.26", leverage="20"), pictures=1, src="-2", ZEC=480.26)
+    w.post("ZEC stop oldu", dict(SHUT, entry="480.26", leverage="20"), pictures=1, src="-2", hours=.6, ZEC=478.0)
+    if end_told:
+        w.post("ZEC stop oldu", SHUT, src="-1", hours=.05)
+    said = w.post("https://x.com/a/status/1", dict(entry="476.9", price="477.6", leverage="20"), pictures=1, src="-1", hours=.1, ZEC=477.6)
+    assert not w.has() and len(w.ex.entries()) == 1 and "kendim girmedim" in said and "trade gir ZEC" in said
+    assert "Giriyorum" in w.order("trade gir ZEC") and w.has()
+
+
+@pytest.mark.parametrize("hours, entry, mine", [(8, "480.9", False), (8, "485.0", True), (26, "480.9", True)])
+def test_how_late_such_a_card_may_come(w, hours, entry, mine):
+    """Half a day later only with nearly the same entry, and never when the model is sure that it is new."""
+    w.post("ZEC short", dict(NEW, entry="480.26", price="480.26", leverage="20"), pictures=1, src="-2", ZEC=480.26)
+    w.post("ZEC kapattım", dict(SHUT, entry="480.26", leverage="20"), pictures=1, src="-2", hours=1, ZEC=478.0)
+    w.post("https://x.com/a/status/1", dict(entry=entry, price="482.0", leverage="20"), pictures=1, src="-1", hours=hours, ZEC=482.0)
+    assert bool(w.has()) == mine
+
+
+def test_the_late_end_of_a_trade_told_in_words_is_known_by_its_card(w):
+    """"ZEC short" without a card, closed with one; a newer trade is open when the other chat tells that end: it is not the newer one."""
+    w.post("ZEC short", dict(NEW, leverage="10"), src="-2", ZEC=229.9)
+    w.post("ZEC stop oldu", dict(SHUT, entry="229.97", leverage="10"), pictures=1, src="-2", hours=30, ZEC=222.3)
+    w.post("ZEC short", dict(NEW, entry="204.19", price="204.19", leverage="10"), pictures=1, src="-2", hours=2, ZEC=204.19)
+    had = w.has()
+    said = w.post("ZEC kapattım", dict(SHUT, entry="229.97", leverage="10"), pictures=1, src="-1", hours=7)
+    assert w.has() == had and "bitmiş işleminden bahsediyor" in said and "trade kapat ZEC" in said
+
+
+def test_an_old_card_of_the_same_chat_is_not_entered_either(w):
+    """A few cents beside the entry of the trade that ended an hour ago, and the price is no longer there: not opened just now."""
+    w.post("ZEC short", dict(NEW, entry="480.26", price="480.26", leverage="20"), pictures=1, ZEC=480.26)
+    w.post("ZEC kapattım", dict(SHUT, entry="480.26", leverage="20"), pictures=1, hours=2, ZEC=470.0)
+    said = w.post("ZEC", dict(entry="479.50", price="471.0", leverage="20"), pictures=1, hours=1, ZEC=471.0)
+    assert not w.has() and "kendim girmedim" in said and "trade gir ZEC" in said
+    assert "Giriyorum" in w.post("ZEC short", dict(NEW, entry="471.3", price="471.0", leverage="20"), pictures=1, hours=1) and w.has()
+
+
+def test_what_he_adds_moves_the_average_towards_the_price(inside):
+    """Both chats tell the addition within minutes; the card of the second account lies a hair on the other side: no second addition."""
+    inside.post("ZEC ekleme yaptım", dict(entry="484.10", price="488.2", leverage="20"), pictures=1, src="-2", ZEC=488.2)
+    n = len(inside.ex.entries())
+    inside.post("ZEC short", dict(NEW, entry="484.90", price="488.2", leverage="20"), pictures=1, src="-1", hours=.1)
+    said = inside.post("ZEC ekleme yaptım", dict(entry="483.80", price="488.2", leverage="20"), pictures=1, src="-1", hours=.01)
+    assert len(inside.ex.entries()) == n and "eklemiş: ortalama" not in said
+
+
+@pytest.mark.parametrize("entry, news", [("412", False), ("395", False), ("478.64", True)])
+def test_a_card_at_the_price_of_now_is_not_the_one_of_words_hours_ago(w, entry, news):
+    """"ZEC short" at 409; three hours later a card in the other chat: its card, or one opened just now, 17% higher? He was not told."""
+    w.post("ZEC short açtım", dict(NEW, leverage="20"), src="-2", ZEC=409.0)
+    n = len(w.ex.entries())
+    said = w.post("ZEC short", dict(NEW, entry=entry, price=entry if news else "430", leverage="20"), pictures=1, src="-1", hours=3.4,
+                  ZEC=478.64 if news else 430.0)
+    assert ("yeniden girmiş" in said) == news and len(w.ex.entries()) == n + news
+
+
+def test_the_card_of_the_opening_may_come_after_the_addition(w):
+    """All in one chat within minutes: "short", an addition with its card, then the card of the opening, 1.2% beside the price of then."""
+    w.post("ZEC shortladım", dict(NEW, leverage="10"), ZEC=126.43)
+    w.post("ZEC ekleme yaptım", dict(entry="129.02", price="131.6", leverage="10"), pictures=1, hours=.1, ZEC=131.6)
+    had, n = w.has(), len(w.ex.entries())
+    said = w.post("bu da girişim", dict(NEW, entry="124.91", price="131.6", leverage="10"), pictures=1, hours=.1)
+    assert n == 2 == len(w.ex.entries()) and w.has() == had and "yeniden girmiş" not in said and "sınırına" not in said
+    assert "eklemiş: ortalama girişi 130.35 (önce 129.02)" in w.post(
+        "ZEC ekleme", dict(entry="130.35", price="133.0", leverage="10"), pictures=1, hours=1, ZEC=133.0)       # what comes then is news
+
+
 def test_a_close_does_not_vanish_behind_an_unknown_coin(inside, monkeypatch):
     first, second = [dict(SHUT, symbol="ZECUSDT", side="short"), dict(NEW, symbol="NOPE", side="short", status="open")], []
     second.append(first[1])

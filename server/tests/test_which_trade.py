@@ -70,9 +70,17 @@ def test_the_other_chat_tells_each_cut_once(clock):
 @pytest.mark.parametrize("ago,off,src,told,behind", [
     (10 * MIN, .0, "channel", ["group"], True), (10 * MIN, .0, "group", ["group"], False), (10 * MIN, .0, "", ["group"], False),
     (10 * MIN, .0, "channel", [""], False), (10 * MIN, .2, "channel", ["group"], True),
-    (2 * HOUR, .0, "channel", ["group"], True), (2 * HOUR, .04, "channel", ["group"], False), (25 * HOUR, .0, "channel", ["group"], False)])
+    (2 * HOUR, .0, "channel", ["group"], True), (2 * HOUR, .04, "channel", ["group"], False),
+    (25 * HOUR, .04, "channel", ["group"], False)])
 def test_a_chat_is_only_catching_up(ago, off, src, told, behind):
     assert ct._catching_up(trade(told=told, moved=NOW - ago), src, NOW, off) is behind
+
+
+@pytest.mark.parametrize("seen", [False, True])
+def test_the_first_card_of_a_chat_may_come_days_later(seen):
+    """With the numbers of another account it looks like an addition. A chat that has shown this trade before is not only catching up."""
+    old = trade(told=["group"], moved=NOW - 60 * HOUR, at={"channel": 100.0} if seen else {"group": 100.0})
+    assert ct._catching_up(old, "channel", NOW, .013) is not seen
 
 
 @pytest.mark.parametrize("kw,entry,price,src,late", [

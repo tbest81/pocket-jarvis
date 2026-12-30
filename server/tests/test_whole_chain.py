@@ -53,6 +53,7 @@ class Chain(faults.World):
         super().restart()
         tw._tries.clear()
         at._tried.clear()
+        at._told_cut.clear()
         self.jobs.clear()
         self.now += 3
         at._born[0] = self.now

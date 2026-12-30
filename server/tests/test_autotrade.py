@@ -389,8 +389,17 @@ def test_a_missing_stop_is_placed_again(ex):
 def test_no_stop_at_all_closes_the_position(ex, monkeypatch):
     ex.attach_stop, real = False, at._place
     monkeypatch.setattr(at, "_place", lambda o: (None, "BingX 1: no") if o["type"] == "STOP_MARKET" else real(o))
-    said = run(plan())
+    fill = ex._fill
+
+    def with_target(o):                                          # BingX took the target of the entry and not its stop
+        fill(o)
+        if o.get("takeProfit"):
+            ex._new({"symbol": o["symbol"], "type": "TAKE_PROFIT_MARKET", "stopPrice": 18.0, "quantity": o["quantity"],
+                     "positionSide": "BOTH"})
+    monkeypatch.setattr(ex, "_fill", with_target)
+    said = run(plan(target=18.0))
     assert ex.pos[("INJ-USDT", "short")] == 0 and said[-1].startswith("🚨 INJ SHORT: stop konulamadı, pozisyonu kapattım")
+    assert [o["status"] for o in ex.orders.values() if o["type"] == "TAKE_PROFIT_MARKET"] == ["CANCELLED"]       # nothing is left behind
 
 
 def test_a_position_bigger_than_planned_is_cut_back(ex):
@@ -865,6 +874,69 @@ def test_the_check_waits_for_an_entry_still_on_its_way(check, monkeypatch):
     monkeypatch.setattr(at, "_lock", lambda sym: Lock())
     go()
     assert len(check.entries()) == 1 and not check.pos.get(("DOGE-USDT", "short")) and "✅ Geride" in check.said[-1]
+
+
+class Killed(BaseException):
+    pass
+
+
+def killed(*a, **k):
+    raise Killed
+
+
+@pytest.mark.parametrize("where", ["reading", "decided", "sent", "filled", "open", "closing"])
+def test_a_check_cut_off_by_a_restart_is_ended_by_the_next_process(check, monkeypatch, where):
+    """30 Dec: the update was installed twice in a row, the second one killed his check: no answer, and nothing would have closed
+    a position that was open by then."""
+    dies = {"decided": "_open", "sent": "_wait_fill", "filled": "_after_fill", "closing": "_close"}
+    was = check.read
+    if where in ("reading", "open"):
+        check.read = lambda text: killed() if where == "reading" or "kapattım" in text else was(text)
+    with monkeypatch.context() as m:
+        m.setattr(copytrade, "_check_over", killed)                                          # a killed process tidies nothing up
+        if where in dies:
+            m.setattr(at, dies[where], killed)
+        with pytest.raises(Killed):
+            go()
+    copytrade._checking.release()
+    check.read = was
+    assert at._load()["check"] == "DOGE-USDT" and "yarıda kalmış" in go()
+    now = time.time()
+    monkeypatch.setattr(at, "_born", [now + 1])
+    monkeypatch.setattr(at.time, "time", lambda: now + 200)
+    check.said.clear()
+
+    def a_round():
+        for job in (at._recover, at._reclose, at._sync, at._sweep, copytrade.check_cut_off, at._cut_off):
+            try:
+                job(check.said.append)
+            except at.BingXError:
+                pass                                                                         # as _watch() does
+    if where in ("open", "reading"):
+        with monkeypatch.context() as m:                                                     # BingX does not answer at first
+            m.setattr(at, "_position", lambda *a: (_ for _ in ()).throw(at.BingXError(-1, "down")))
+            a_round()
+        assert "KONTROL YARIDA" not in str(check.said)
+    a_round()
+    a_round()
+    assert not check.pos.get(("DOGE-USDT", "short")) and not at._load()["held"] and not copytrade._load()["signals"]
+    assert not check.stops("DOGE-USDT") and not at._load()["check"] and not at._load()["begun"] and not at._load()["closing"]
+    assert str(check.said).count("KONTROL YARIDA KALDI") == 1 and "Geride pozisyon yok" in check.said[-1]
+    assert "tam buna girerken" not in str(check.said)
+    monkeypatch.setattr(copytrade.time, "strftime", lambda *a: "later")
+    go()
+    assert check.said[-1].startswith("🟢 *KONTROL TAMAM*")
+
+
+def test_a_check_that_still_runs_is_left_alone(check):
+    at.checking("DOGE-USDT")
+    copytrade._checking.acquire()
+    copytrade.check_cut_off(check.said.append)
+    copytrade._checking.release()
+    assert not check.said and at._load()["check"]
+    check.pos[("DOGE-USDT", "short")] = 7                                                    # one that is not closed by it: he is told
+    copytrade.check_cut_off(check.said.append)
+    assert "kendin bak" in check.said[-1] and check.pos[("DOGE-USDT", "short")] == 7 and not at._load()["check"]
 
 
 def test_the_check_wants_live_mode_and_a_free_coin(check, monkeypatch):
@@ -2219,12 +2291,39 @@ def test_the_stop_still_works_after_a_partial_close(ex, hedge):
 
 def test_a_stop_bingx_does_not_take_leaves_the_old_one_and_is_not_tried_for_ever(ex, monkeypatch):
     run(plan())
-    at._reduce("INJ-USDT", "short", .5, lambda t: None)
-    asked, said = [], []
-    monkeypatch.setattr(at, "_place", lambda o: (asked.append(o), (None, "BingX 110406: a stop exists"))[1])
+    asked, said, real = [], [], at._place
+    monkeypatch.setattr(at, "_place", lambda o: real(o) if o["type"] == "MARKET" else (
+        asked.append(o), (None, "BingX 110406: a stop exists"))[1])
+    at._reduce("INJ-USDT", "short", .5, said.append)
     for _ in range(6):
         at._sync(said.append)
-    assert len(asked) == 3 and len(ex.stops("INJ-USDT")) == 1 and not said and at.held()
+    assert len(asked) == 3 and len(ex.stops("INJ-USDT")) == 1 and len(said) == 1 and at.held()
+
+
+def test_an_outage_is_no_refusal_of_the_stop_for_the_rest(ex, monkeypatch):
+    """Found by 120,000 random steps: three lost answers in a row, and the rest of the position was without a stop that fits for good."""
+    run(plan())
+    answers = ["UNKNOWN", "BingX 110500: Order system busy", "UNKNOWN", "UNKNOWN", "BingX 100500: internal error"]
+    real, said = at._place, []
+    monkeypatch.setattr(at, "_place", lambda o: (None, answers.pop(0)) if answers and o["type"] == "STOP_MARKET" else real(o))
+    at._reduce("INJ-USDT", "short", .5, said.append)
+    for _ in range(8):
+        at._sync(said.append)
+    assert [o.get("closePosition") for o in ex.stops("INJ-USDT")] == [None, "true"] and len(said) == 1
+
+
+def test_the_stop_for_the_rest_does_not_wait_for_the_next_round(ex, monkeypatch):
+    """The trader may cut because the price is close to the stop. And whatever fails there, the cut is done and told once."""
+    run(plan())
+    at._run(at._reduce, "INJ-USDT", print, "INJ-USDT", "short", .5, print)
+    assert [o.get("closePosition") for o in ex.stops("INJ-USDT")] == [None, "true"]
+    ex.stopped()
+    assert not ex.pos[("INJ-USDT", "short")]
+    at._sync(print), at._sync(print), at._sync(print)
+    said = run(plan(post="b"))
+    monkeypatch.setattr(at, "_guards", lambda *a: 1 / 0)
+    at._run(at._reduce, "INJ-USDT", said.append, "INJ-USDT", "short", .5, said.append)
+    assert len(said) == 2 and "✂️" in said[1] and ex.pos[("INJ-USDT", "short")] == 3.1
 
 
 def test_the_nearest_stop_covers_the_rest(ex):
@@ -2315,9 +2414,16 @@ def test_what_a_restart_cut_off_is_told_once(ex, monkeypatch, action, words):
     at._cut_off(said.append)
     assert not said                                              # the post may be read again
     _restarted(monkeypatch)
+    monkeypatch.setattr(at, "_begun", lambda what: None)         # the disk is full, or a second crash right there
     at._cut_off(said.append)
     at._cut_off(said.append)
-    assert len(said) == 1 and words in said[0] and "INJ SHORT" in said[0]
+    assert len(said) == 1 and words in said[0] and "INJ SHORT" in said[0] and at._load()["begun"]
+    at._told_cut.clear()                                         # the next process: told twice is better than never
+    monkeypatch.undo()
+    _restarted(monkeypatch)
+    at._cut_off(said.append)
+    at._cut_off(said.append)
+    assert said[1:] == said[:1] and not at._load()["begun"]
 
 
 def test_what_was_carried_out_or_can_be_finished_is_not_called_cut_off(ex, monkeypatch):
@@ -3125,7 +3231,7 @@ def test_a_part_close_bingx_is_too_busy_for_is_tried_again_and_never_done_twice(
     said, tries, real, key = [], [], ex.call, ("INJ-USDT", "short")
 
     def call(m, pa, p=None):
-        if m == "POST" and pa.endswith("/trade/order"):
+        if m == "POST" and pa.endswith("/trade/order") and p["type"] == "MARKET":
             tries.append(p["quantity"])
             if len(tries) <= refusals:
                 ex.pos[key] = round(ex.pos[key] - taken * (len(tries) == 1), 8)

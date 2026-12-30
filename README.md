@@ -51,7 +51,7 @@ parts I find most interesting:
   quotes a live price without looking it up, the answer is rejected and retried once; if it still fails, Jarvis
   says honestly that it could not do it.
 - **Safe updates.** `deploy.sh install` copies the new code next to the running one and runs all tests there;
-  only if every test passes does it replace the old version. Rollback is one command.
+  only if every test passes does it replace the old version, and never in the middle of an order. Rollback is one command.
 
 ## Tests
 

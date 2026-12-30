@@ -763,6 +763,7 @@ def _after_fill(p, sym, side, hedge, rule, qty, notify, name, held, cid=None):
                 time.sleep(1)
                 if not _position(sym, side)[0]:
                     notify("🚨 %s: stop konulamadı, pozisyonu kapattım." % name)
+                    _clean(sym, side, hedge)      # its target may have been taken
                     return
             raise RuntimeError("stop konulamadı, pozisyon da kapanmadı")       # stays in "pending": looked at again
     with storage.lock(STATE):
@@ -839,6 +840,7 @@ def _recover(notify):
 
 
 _tried = {}                                       # clientOrderId -> failed looks at an interrupted entry in this process
+_told_cut = {}                                    # "SYM|side" -> when that was decided of which _cut_off() told him in this process
 _born = [time.time()]                             # when this process started
 _missing, _bare = {}, {}                          # "SYM|side" -> rounds in a row without the position / without its stop
 _fitted = {}                                      # "SYM|side" -> (coins, how often a stop over the whole position was tried for them)
@@ -871,7 +873,8 @@ def _fit(key, sym, side, hedge, amount, orders):
     order = _closing(sym, side, hedge, amount, "STOP_MARKET", price, _rule(sym) or {})
     order.pop("reduceOnly", None)
     oid, why = _place(dict(order, closePosition="true"))
-    _fitted[key] = (amount, 3 if oid else n + 1)
+    refused = why != "UNKNOWN" and not _PERHAPS.search(why or "")      # three refusals are enough; silence and "busy" are none
+    _fitted[key] = (amount, 3 if oid else n + refused)
     log("autotrade", "stop over the rest of", key, "at", price, "placed" if oid else "not taken: %s" % why)
 
 
@@ -916,9 +919,21 @@ def _sync(notify):
             lock.release()
 
 
+def checking(sym):
+    """The coin "trade kontrol" is trying right now, on disk: the next process has to end what a restart cuts off."""
+    try:
+        with storage.lock(STATE):
+            st = _load()
+            left = {k: v for k, v in st["begun"].items() if sym or k.split("|")[0] != st.get("check")}
+            _save(dict(st, check=sym, begun=left))
+    except Exception as e:
+        log("autotrade", "not written down:", repr(e)[:100])
+
+
 def _watch(notify):
+    from . import copytrade
     while True:
-        for job in (_recover, _reclose, _sync, _sweep, _cut_off) if not bingx.busy_for() else ():
+        for job in (_recover, _reclose, _sync, _sweep, copytrade.check_cut_off, _cut_off) if not bingx.busy_for() else ():
             try:
                 job(notify)
             except Exception as e:
@@ -1146,6 +1161,10 @@ def _reduce(sym, side, share, notify, trader=None):
         _save(st)
     notify("✂️ *%s · %%%g kapatıldı*\n💵 %s adet kapandı, %s adet devam\n🛡 Stop yerinde" % (
         name, round(share * 100, 1), _plain(part), _plain(rest)))
+    try:                                          # at once, not with the next round of _sync(): the trader may cut because the stop is near
+        _fit("%s|%s" % (sym, side), sym, side, hedge, _position(sym, side)[0], _guards(sym, side, hedge))
+    except Exception as e:                        # the cut is done whatever happens here, and _sync() goes on
+        log("autotrade", "stop for the rest: later,", name, repr(e)[:100])
 
 
 # ---------------------------------------------------------------- entry points
@@ -1237,13 +1256,14 @@ def _cut_off(notify):
     if time.time() - _born[0] < 120:
         return
     for key, (kind, t) in list(_load()["begun"].items()):
-        if t >= _born[0] and time.time() - t < 3600:
-            continue                                              # of this run: its job is on the way
-        _begun({key: None})
+        if t >= _born[0] and time.time() - t < 3600 or _told_cut.get(key) == t:
+            continue                                              # of this run: its job is on the way (or told already: the disk is full)
         name = key.replace("-USDT|", " ").upper()
         notify("⚠️ *%s*: tam onlar küçültürken yarıda kaldım, sende de küçülttüm mü emin değilim. BingX'ten bir bak." % name
                if kind == "reduce" else "⚠️ *%s*: tam buna girerken yarıda kaldım, girmedim. Hâlâ istersen: *trade gir %s*" % (
                    name, name.split()[0]))
+        _told_cut[key] = t
+        _begun({key: None})                                       # last: a second crash right here repeats it, instead of losing it
 
 
 def _spawn(fn, sym, notify, *a):

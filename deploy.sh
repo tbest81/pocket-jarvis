@@ -12,14 +12,24 @@ UNIT=/etc/systemd/system/jarvis.service
 PY=/home/jarvis/venv/bin/python
 SRC="$(cd "$(dirname "$0")" && pwd)/server"
 WA=/home/jarvis/wa
+TRADES=/home/jarvis/jarvis-data/autotrade.json                 # what is being opened or checked right now
 
 again() {                                                      # does this service come back by itself? "yes / yes"
   if [ "$(systemctl show "$1" -p Restart --value)" != no ]; then printf 'yes / '; else printf 'NO / '; fi
   if systemctl is-enabled -q "$1" 2>/dev/null; then echo yes; else echo NO; fi
 }
 
+calm() {                                                       # an update must not cut off an order or "trade kontrol" (30 Dec: it did)
+  for i in $(seq 60); do
+    grep -qE '"(pending|begun)": \{"|"check": "' "$TRADES" 2>/dev/null || return 0
+    [ "$i" = 1 ] && echo "--- a trade is being opened or checked right now, waiting for it (5 minutes at most)" >&2
+    sleep 5
+  done
+}
+
 case "$1" in
 install)
+  echo "--- the new code is tested first, about a minute. It is over when the last line says yes / yes: do not start it twice"
   # the new code is tested in app.new first; only if every test passes does it replace the current app
   rm -rf "$APP.new" && cp -r "$SRC" "$APP.new" && cp -r "$SRC/../bridge" "$APP.new/bridge"
   find "$APP.new" -name __pycache__ -prune -exec rm -rf {} +
@@ -45,6 +55,7 @@ switch)
   [ -f "$UNIT.v1" ] || cp "$UNIT" "$UNIT.v1"            # keep the old unit for rollback
   sed -e "s#^WorkingDirectory=.*#WorkingDirectory=$APP#" \
       -e "s#^ExecStart=.*#ExecStart=$PY $APP/main.py#" "$UNIT.v1" > "$UNIT"
+  calm
   systemctl daemon-reload && systemctl restart jarvis
   sleep 8
   journalctl -u jarvis -n 25 --no-pager -o cat

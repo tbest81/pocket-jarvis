@@ -71,7 +71,7 @@ copies are compared with BingX: one that its stop, its target or the owner close
 A part close that BingX refuses is repeated too, and never done twice. A close that comes while the entry is still on its way ends the
 entry and closes what was filled. Orders that a closed copy leaves behind and that cannot be taken back at once (`untidy`) are tried again,
 because such a stop would close the owner's own next position.
-After a part close a second stop that closes whatever is there stands beside the first one, which is too large by then.
+Right after a part close a second stop that closes whatever is there is put beside the first one, which is too large by then.
 
 Each new trade comes as a card (what the stop and the target would bring, worked out in code) and, from a thread of its own, one or two
 sentences by a model; a sentence with a number or a claim of an order in it is replaced by one made in code.
@@ -85,10 +85,13 @@ A trader may post the same trade in his channel and in the group, hours apart an
 coin can begin before the other chat has told the end of the last one. Within one chat the posts come in order, so every trade remembers
 which chats have told it (`in`), its last change (`told`), each cut (`cuts`), its end (`ended`) and every entry it has shown (`entry`, `at`,
 `was`). From that follows: a close in a chat that has not told the newer trade yet belongs to the older one (`_older_one`); a card of the other
-account is no addition (`_catching_up`); a trade that is over is not opened by its late card (`_over`).
+account is no addition (`_catching_up`); a trade that is over is not opened by its late card (`_over`), and that card says nothing about a newer
+trade that is open. A trade told in words has no known entry: its card may follow, also after an addition, but a card opened at the price of
+now, more than 5% away, is a new one.
 
-One case cannot be decided: a close told only in the chat that never told the trade, while the trade before it ended within a day.
-Nothing is closed then, and the owner gets the command for it.
+When the numbers contradict each other the rule is the same everywhere: a possible second entry is offered with the command and not made
+(`_shown_before`), because in a trade that is over nobody would close it. One case cannot be decided: a close told only in the chat that never
+told the trade, while the trade before it ended within a day. Nothing is closed then, and the owner gets the command for it.
 
 ## Commands
 
@@ -104,7 +107,8 @@ a recording that mentions a trade is transcribed once more with their names in t
 `telegram_login.py ekle` adds a chat; for a channel it also stores whose it is, because the posts there do not say so.
 
 `trade günlük` shows the last posts: what was read in each and what was decided. `trade kontrol` runs the whole chain once with a small real
-trade from a made-up post.
+trade from a made-up post. A restart in the middle of it (`check_cut_off`) closes what it had opened, because no trader ever would, and says so.
+`deploy.sh switch` waits for a running order or check, 5 minutes at most.
 
 ## When something fails
 

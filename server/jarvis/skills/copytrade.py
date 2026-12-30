@@ -379,7 +379,8 @@ def _catching_up(old, src, now, off=0.0):
     entry, an addition) is fresh and this chat has not told it yet. Once it has, its next news is news, minutes later too."""
     told = old.get("told") or [old.get("src")]
     ago = now - old.get("moved", old["t"])                    # off: how far its entry lies from the known one (another account)
-    return bool(src) and any(told) and src not in told and (ago < SAME_CUT or ago < OFFER and off < 0.03)
+    return bool(src) and any(told) and src not in told and (
+        ago < SAME_CUT or off < 0.03 and (ago < OFFER or src not in old.get("at", {})))      # (its first card may come days later)
 
 
 def _over(st, it, sym, src, price=None):
@@ -995,6 +996,9 @@ def _he_closed(x, it, old):
         for s in st["signals"]:
             if s["open"] and (s["symbol"], s["side"], s["trader"]) == (x.sym, side, old["trader"]):
                 s["open"], s["over"], s["ended"] = False, time.time(), [x.src]
+                if it.get("their_entry"):                          # the last average, by which its late card in the other chat is known
+                    s["was"] = [e for e in (*s.get("was", []), s.get("entry")) if e][-5:]
+                    s["entry"], s["guess"] = it["their_entry"], False
         if x.auto:
             x.actions.append(("close", x.sym, side, x.who))
     if old or not x.auto:
@@ -1018,13 +1022,17 @@ def _what_changed(x, it, old):
     of the other chat. Keeps the entries each chat has shown, so that a number seen before is no news."""
     st_src, entry, price, now = old.get("src"), it.get("their_entry"), x.price, time.time()
     other = x.other = _other(st_src, x.src)                        # his card there can be of another account: sizes do not compare
-    if old.get("guess") and entry and not _ADDS.search(x.text) and (
+    anew = entry and price and abs(price / entry - 1) < FRESH and _off(entry, old) > 0.05      # opened at the price of now, not of then
+    if old.get("guess") and entry and not anew and not _ADDS.search(x.text) and (
             now - old["t"] < (ELSEWHERE if other else SAME_CUT) or it.get("new") is not True and
             now - old["t"] < OFFER and abs(entry / old["entry"] - 1) < 0.03):
         # first told in words only: this is its card. (14 Oct: the card came the next day, the entry 1.5% beside the
         # price of then, and would have been taken for a second entry)
-        old["was"] = [*old.get("was", []), old["entry"]][-5:]
-        old["entry"], old["guess"] = entry, False
+        if not old.get("added"):
+            old["was"] = [*old.get("was", []), old["entry"]][-5:]
+            old["entry"], old["guess"] = entry, False
+        elif min((abs(entry / w - 1) for w in old.get("was", [])), default=1) < abs(entry / old["entry"] - 1):
+            old["was"], old["guess"] = [*old["was"], entry][-5:], False      # he has added since: the average of now stays
     at = old.setdefault("at", {})                                  # the entry each chat shows, it can be of another account
     seen = [e for e in (old.get("entry"), *at.values(), *old.get("was", [])) if e]
     if entry and seen:
@@ -1038,7 +1046,8 @@ def _what_changed(x, it, old):
         change = ("add", None)                                     # his own word: he did not go in anew
     if not change and adds and seen and entry and price:           # he says it: then a small step counts too
         low, high = min(*seen, it.get("seen") or price), max(*seen, it.get("seen") or price)
-        if x.off > 0.0005 and low * 0.998 <= entry <= high * 1.002:
+        last = at.get(x.src) or old.get("entry") or entry          # what he adds moves the average towards the price, never away from it
+        if x.off > 0.0005 and low * 0.998 <= entry <= high * 1.002 and (entry - last) * ((it.get("seen") or price) - last) > 0:
             change = ("add", None)
     again = bool(change) and change[0] != "cut" and _catching_up(old, x.src, now, x.off) and (      # a cut is never put off
         not adds or old.get("added", False))                       # the first addition, told only here so far, is news
@@ -1059,6 +1068,11 @@ def _he_goes_on(x, it, old):
     entry, title = it.get("their_entry"), "%s %s %s" % (x.who, x.name, it["side"].upper())
     if not _their_stop(it, x.price) and old.get("stop") and x.price and _sign(it["side"]) * (x.price - old["stop"]) > 0:
         it["stop"] = old["stop"]                                   # what he adds without a word about a stop has the one of the trade
+    if not _ADDS.search(x.text) and _shown_before(x, it) and _off(entry, old) > 0.01:
+        x.copied, old["offer"] = False, _offer(it, "again")        # it says nothing about the open one: that stays as it is known
+        x.out.append("ℹ️ %s: bitmiş işleminin kartını (giriş %s) yine paylaştı saydım, yeniden girmedim.%s" % (
+            title, bingx._p(entry), _ask_him(x, old["offer"])))
+        return
     change, again = _what_changed(x, it, old)
     if again:
         x.out.append("ℹ️ %s: aynı işlemi başka yerde farklı rakamla (giriş %s) paylaştı, ikinci kez girmedim." % (title, bingx._p(entry)))
@@ -1187,12 +1201,21 @@ def _he_opened(x, it):
 
 def _shown_before(x, it):
     """The card of a trade that is over, posted once more in the same chat. (In the other chat: _over().) The same entry to the last
-    digit is no accident when there are enough digits."""
-    entry = it.get("their_entry")
-    if not entry or _AFRESH.search(x.text) or len(re.sub(r"\D", "", bingx._p(entry)).strip("0")) < 4:
+    digit is no accident when there are enough digits. And within hours a card with nearly its entry may be the late one of its opening,
+    with the numbers of another account when this chat has not shown one yet: in such a trade nobody would be there to close mine."""
+    entry, now, sure = it.get("their_entry"), time.time(), it.get("new") is True
+    if not entry or _AFRESH.search(x.text):
         return False
-    return any(s.get("over") and not s["open"] and not s.get("guess") and _off(entry, s) < 1e-5 and (
-        s["symbol"], s["side"], s["trader"]) == (x.sym, it["side"], x.who) for s in x.st["signals"])
+    digits = len(re.sub(r"\D", "", bingx._p(entry)).strip("0")) >= 4
+    away = not sure and bool(x.price) and abs(x.price / entry - 1) >= FRESH      # opened just now it would be at the price
+
+    def late(s):
+        if _other(s.get("src"), x.src) and x.src not in s.get("at", {}):
+            return now - s["t"] < ELSEWHERE and _off(entry, s) < (0.01 if sure else 0.015) or (
+                not sure and now - s["t"] < OFFER and _off(entry, s) < 0.005)
+        return away and now - s["over"] < ELSEWHERE and _off(entry, s) < 0.005
+    return any(s.get("over") and not s["open"] and (s["symbol"], s["side"], s["trader"]) == (x.sym, it["side"], x.who) and (
+        digits and not s.get("guess") and _off(entry, s) < 1e-5 or late(s)) for s in x.st["signals"])
 
 
 def _offer(it, kind="open"):
@@ -1732,6 +1755,42 @@ CHECK_WAIT, CHECK_HOLD, CHECK_CLOSE = 200, 10, 60
 _checking = threading.Lock()
 
 
+def _check_over(sym, say):
+    """Nothing of the check stays: its position is closed, and its made-up trade is not one of his.
+    -> True when a position is left, None when BingX does not say."""
+    key, left = sym + "|short", None
+    try:
+        with autotrade._lock(sym):                            # an entry still on its way finishes first
+            pass
+        if key in autotrade._load()["held"]:
+            autotrade._run(autotrade._close, sym, say, sym, "short", say, "Kontrol bitti")
+        left = bool(autotrade._position(sym, "short")[0]) or key in autotrade._load()["held"]
+    except Exception as e:
+        log("copytrade", "check cleanup:", repr(e)[:200])
+    with storage.lock(STATE):
+        st = _load()
+        st["signals"] = [s for s in st["signals"] if s["symbol"] != sym]
+        _save(st)
+    return left
+
+
+def check_cut_off(notify):
+    """A restart in the middle of "trade kontrol": what it opened is closed (no trader ever would) and he is told. 30 Dec: the update was
+    installed twice in a row, the second one cut his check off while the post was being read, and he waited for a result in vain."""
+    st = autotrade._load()
+    sym = st.get("check")
+    if not sym or _checking.locked() or sym + "|short" in st["closing"] or any(
+            w["p"]["symbol"] == sym for w in st["pending"].values()):
+        return                                                # (_reclose() or _recover() are still at it)
+    left = _check_over(sym, notify)
+    if left is None:
+        return                                                # BingX does not answer: again in half a minute
+    autotrade.checking(None)
+    notify("⚠️ *KONTROL YARIDA KALDI*\nTam o sırada yeniden başladım (kurulum ya da çökme), yani bir şey bozuk demek değil. " + (
+        "BingX'i aç, %s pozisyonuna kendin bak." % _short(sym) if left else
+        "Geride pozisyon yok. Tekrar *trade kontrol* yazabilirsin."))
+
+
 def _check_run(sym, price, notify):
     """The whole chain with real money, without waiting for the trader (he asked, 25 Dec): a made-up post is read,
     opened like any other, and closed again by a second made-up post. Whatever fails, nothing of it is left open."""
@@ -1749,6 +1808,7 @@ def _check_run(sym, price, notify):
         while time.time() < end and not until():
             time.sleep(2)
         return until()
+    autotrade.checking(sym)
     try:
         stamp = time.strftime("%H:%M:%S")
         n = auto([], "$%s short açtım. Giriş %s, kaldıraç 10x. (%s)" % (name, bingx._p(price), stamp), sender, say, talk=False)
@@ -1763,19 +1823,8 @@ def _check_run(sym, price, notify):
         log("copytrade", "check failed:", repr(e)[:200])
         steps.append(("Hata: " + str(e)[:100], False))
     finally:
-        left = None
-        try:
-            with autotrade._lock(sym):                        # an entry still on its way finishes first
-                pass
-            if held():
-                autotrade._run(autotrade._close, sym, say, sym, "short", say, "Kontrol bitti")
-            left = held() or bool(autotrade._position(sym, "short")[0])
-        except Exception as e:
-            log("copytrade", "check cleanup:", repr(e)[:200])
-        with storage.lock(STATE):
-            st = _load()
-            st["signals"] = [s for s in st["signals"] if s["symbol"] != sym]       # not one of his trades
-            _save(st)
+        left = _check_over(sym, say)
+        autotrade.checking(None)
         steps.append(("Geride pozisyon kalmadı", left is False))
         good = all(ok for _, ok in steps) and len(steps) == 4
         notify(("🟢 *KONTROL TAMAM*\n" if good else "🚨 *KONTROLDE SORUN*\n") + "\n".join(
@@ -1786,6 +1835,8 @@ def _check_run(sym, price, notify):
 def _cmd_check(text, m):
     if autotrade.mode() != "live" or not autotrade._creds()[0]:
         return "Kontrol gerçek emirle olur, önce: trade canlı"
+    if autotrade._load().get("check") and not _checking.locked():
+        return "Önceki kontrol yarıda kalmış, onu topluyorum. Bir dakika sonra tekrar yaz."
     try:
         busy = {p.get("symbol") for p in bingx._positions() if bingx._num(p.get("positionAmt"))}
         prices = _prices()
