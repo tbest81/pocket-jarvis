@@ -63,9 +63,9 @@ def test_the_window_opens_with_the_whole_conversation(m):
     talk = rows(("wa", "trade durum", "*KOPYA TRADE*"), ("pc-voice", "how is it going", "Well, sir."), ("", "older", "Yes."))
     alerts = [[time.time() - 90, "ARC opened\nat 0.033"], [time.time() - 5, "just now"]]
     m.talk.show(chat, notices, {"talk": talk, "alerts": alerts}, seen)
-    at = m.talk.when(talk[0]["t"])
-    assert chat.items == [at + "  " + x for x in ("You (WhatsApp): trade durum", "Jarvis: KOPYA TRADE", "You: how is it going",
-                                                 "Jarvis: Well, sir.", "You: older", "Jarvis: Yes.")]
+    at = [m.talk.when(r["t"]) for r in talk for _ in "ua"]                  # (the minute may change between two of them)
+    assert chat.items == [t + "  " + x for t, x in zip(at, (
+        "You (WhatsApp): trade durum", "Jarvis: KOPYA TRADE", "You: how is it going", "Jarvis: Well, sir.", "You: older", "Jarvis: Yes."))]
     assert [i.split("  ")[1] for i in notices.items] == ["ARC opened at 0.033"]     # the fresh one comes by itself, with the chime
 
 

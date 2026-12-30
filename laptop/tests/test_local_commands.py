@@ -102,6 +102,21 @@ def run(mod, calls, phrase):
     return reply, list(calls)
 
 
+def test_the_newest_video_of_a_channel(monkeypatch):
+    """30 Dec: "the newest video of ..." opened the first one of the search."""
+    mod, calls = load(NEW, "lc_newest")
+    found = {"title": "New one", "url": "https://www.youtube.com/watch?v=n", "channel": "UZI", "day": "2026-12-26"}
+    monkeypatch.setattr(mod.youtube, "newest", lambda name: found if name == "Uzi" else None)
+    reply, did = run(mod, calls, "Uzi'nin en son videosunu aç")
+    assert reply == "Opening the newest video of UZI: New one." and did == [("browser", found["url"])] and mod.music_on(reply)
+    assert run(mod, calls, "play the latest video of nobody") == ("youtube", [("youtube", "nobody")])
+
+    def fails(name):
+        raise OSError("no internet")
+    monkeypatch.setattr(mod.youtube, "newest", fails)
+    assert run(mod, calls, "play the newest video of Uzi") == ("youtube", [("youtube", "Uzi")])
+
+
 def test_new_file_has_no_layered_patches():
     src = open(NEW, encoding="utf-8").read()
     assert "_orig_" not in src and "greetings v2" not in src and "slack" not in src.lower()

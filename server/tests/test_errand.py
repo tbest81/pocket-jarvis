@@ -23,6 +23,7 @@ WEB = {                                     # address: (title, {what can be clic
     "https://www.google.com/search?q=exam+dates": ("exam dates - Google", {"Exam dates": (200, 300, "dates")}),
     "dates": ("Exam dates", {}), "https://pay.example.org": ("Checkout", {}),
 }
+RESULTS = "https://www.youtube.com/results?search_query=Lo-fi+beats"
 PLAY = {"do": "click", "point": [300, 400], "label": "Lo-fi 1", "kind": "video", "changes": False}
 SUBSCRIBE = {"do": "click", "point": [100, 900], "label": "Subscribe", "kind": "button", "changes": True}
 DONE = {"do": "done", "say": "Lo-fi 1 is playing, sir."}
@@ -33,7 +34,7 @@ class Lap:
 
     def __init__(self):
         self.page, self.did, self.told, self.notes, self.asked, self.steps, self.fault = "", [], [], [], [], [], {}
-        self.photos, self.calls = [], []
+        self.photos, self.found = [], ""
 
     def _pc(self, path, body=None, timeout=25):
         if self.fault.get(path):
@@ -60,7 +61,8 @@ class Lap:
         title = WEB.get(self.page, (self.page, {}))[0]
         if "Checkout" in title:
             raise RuntimeError("money")
-        return {"jpg_b64": base64.b64encode(self.page.encode()).decode(), "title": title} if self.page else {"title": ""}
+        told = {"told": self.found} if "newest" in do and self.found else {}
+        return dict(told, jpg_b64=base64.b64encode(self.page.encode()).decode(), title=title) if self.page else dict(told, title="")
 
     def model(self, parts, **k):
         assert k["models"] == errand.HANDS and "gemini-3.5-flash" not in k["models"]
@@ -143,16 +145,82 @@ def test_with_no_browser_in_front_it_has_no_picture_and_begins_itself(lap):
     assert lap.page == "dates" and lap.told[-1][0] == "They are open, sir."
 
 
-@pytest.mark.parametrize("answer, clicked", [("yes", True), ("Yes, please.", True), ("evet", True), ("no", False), ("stop", False)])
-def test_what_changes_something_waits_for_his_yes(lap, answer, clicked):
+@pytest.mark.parametrize("answer, page, reply", [
+    ("yes", "subscribed", "Right away, sir."), ("Yes, please.", "subscribed", "Right away, sir."),
+    ("evet", "subscribed", "Right away, sir."),
+    ("no", "video 1", "Alright, sir, I go on without it."), ("Hayır.", "video 1", "Alright, sir, I go on without it."),
+    ("stop", RESULTS, "Stopped, sir."), ("vazgeç", RESULTS, "Stopped, sir.")])
+def test_what_changes_something_waits_for_his_answer(lap, answer, page, reply):
+    """30 Dec: his no to a pop-up on a shop's page ended the whole search. Now only that click is left out."""
     def after(lap):
-        return {"do": "done", "say": "Subscribed, sir."} if lap.page == "subscribed" else SUBSCRIBE
+        if lap.page in ("subscribed", "video 1"):
+            return {"do": "done", "say": "Done, sir."}
+        return PLAY if "said NO" in lap.asked[-1][1] else SUBSCRIBE
     start(lap, "subscribe to lo-fi", "subscribe to lo-fi", after, site="youtube", search="Lo-fi beats")
-    assert lap.told == [("Shall I really click “Subscribe”, sir?", True, True)] and lap.page != "subscribed"
-    reply = brain.ask(answer, via="pc-voice")
+    assert lap.told == [("Shall I really click “Subscribe”, sir?", True, True)] and lap.page == RESULTS
+    assert brain.ask(answer, via="pc-voice") == reply
     finish()
-    assert (lap.page == "subscribed") is clicked and len(lap.told) == (2 if clicked else 1)
-    assert reply == ("Right away, sir." if clicked else "Very well, sir, I leave it there.")
+    assert lap.page == page and len(lap.told) == (1 if reply == "Stopped, sir." else 2)
+
+
+def test_what_he_said_no_to_is_not_asked_again(lap):
+    start(lap, "subscribe", "subscribe", SUBSCRIBE, site="youtube", search="Lo-fi beats")
+    brain.ask("no", via="pc-voice")
+    finish()
+    assert [asks for _, _, asks in lap.told] == [True, False] and "NOT done: he said no to “Subscribe”" in lap.asked[-1][1]
+
+
+def test_after_three_times_no_it_gives_up(lap):
+    ask = [dict(SUBSCRIBE, label="Button %s" % c) for c in "abc"]
+    start(lap, "x", "x", *ask, site="youtube", search="Lo-fi beats")
+    for n in (2, 3):
+        brain.ask("no", via="pc-voice")
+        wait(lambda: len(lap.told) == n)
+    brain.ask("no", via="pc-voice")
+    finish()
+    assert "cannot get any further" in lap.told[-1][0] and len(lap.told) == 4
+
+
+@pytest.mark.parametrize("label", ["Accept all", "Accetta", "Tümünü kabul et", "Allow", "Geçmişi aç", "İzleme geçmişini aç", "Consenti",
+                                   "Turn on history"])
+def test_nothing_is_agreed_to_and_he_is_not_bothered_with_it(lap, label):
+    agree = {"do": "click", "point": [900, 500], "label": label, "kind": "button", "changes": True}
+    start(lap, "play lo-fi", "play lo-fi", agree, PLAY, DONE, site="youtube", search="Lo-fi beats")
+    finish()
+    assert lap.told == [("Lo-fi 1 is playing, sir.", True, False)] and lap.did[1] == {"click": [0.4, 0.3]}
+    assert "nothing is agreed to in his name: refuse “%s”" % label in lap.asked[1][1]
+
+
+@pytest.mark.parametrize("said, site, search, first", [
+    ("find the newest video of Uzi and play it", "youtube", "Uzi", {"newest": "Uzi"}),
+    ("youtube'a gir, Uzi'nin en son videosunu aç", "YouTube", "Uzi", {"newest": "Uzi"}),
+    ("show me the newest videos about chess", "youtube", "chess",
+     {"open": "https://www.youtube.com/results?search_query=chess&sp=CAI%253D"}),
+    ("Amazon'da USB-C kablo ara ve en ucuzunu seç", "amazon", "USB-C kablo",
+     {"open": "https://www.amazon.it/s?k=USB-C+kablo&s=price-asc-rank"}),
+    ("look for a usb cable on Amazon and open one", "amazon.it", "usb cable", {"open": "https://www.amazon.it/s?k=usb+cable"}),
+    ("the cheapest flight", "google", "flight", {"open": "https://www.google.com/search?q=flight"})])
+def test_newest_and_cheapest_are_sorted_by_code(lap, said, site, search, first):
+    """30 Dec: "the newest video" was the one on top of the results, and it was called the newest."""
+    start(lap, said, said, DONE, site=site, search=search)
+    finish()
+    assert lap.did[0] == first
+
+
+def test_what_the_laptop_has_found_out_is_told_to_the_model(lap):
+    lap.found = "opened the newest video of the channel UZI: “New one”, of 2026-12-26"
+    start(lap, "play the newest video of Uzi", "play it", DONE, site="youtube", search="Uzi")
+    finish()
+    assert "1. opened the newest video of the channel UZI: “New one”, of 2026-12-26" in lap.asked[0][1]
+
+
+def test_a_newest_that_cannot_be_found_is_looked_for_by_hand(lap):
+    lap.fault = {"newest": RuntimeError("no channel of that name was found")}
+    start(lap, "play the newest video of Uzi", "play it", {"do": "search", "site": "youtube", "text": "Lo-fi beats"}, PLAY, DONE,
+          site="youtube", search="Uzi")
+    finish()
+    assert "(that did nothing: no channel of that name was found)" in lap.asked[0][1] and lap.page == "video 1"
+    assert "opened the newest" not in lap.asked[-1][1]
 
 
 def test_stop_ends_it_and_nothing_more_is_said(lap):
@@ -189,7 +257,6 @@ def test_no_answer_is_no_yes(lap, monkeypatch):
     ({"do": "click", "label": "How to buy a used car", "kind": "video"}, ""),
     ({"do": "click", "label": "Buy now", "kind": "link"}, "Buy now"), ({"do": "click", "label": "Giriş yap", "kind": "link"}, "Giriş yap"),
     ({"do": "click", "label": "Sepete ekle", "kind": "button"}, "Sepete ekle"), ({"do": "click", "label": "", "kind": "button"}, ""),
-    ({"do": "click", "label": "Accept all", "kind": "button"}, "Accept all"),
     ({"do": "click", "label": "Reject all", "kind": "button"}, ""),
     ({"do": "click", "label": "", "changes": True}, "?"), ({"do": "type", "label": "Search", "text": "cats", "enter": True}, ""),
     ({"do": "type", "label": "Comment", "text": "hi", "enter": True}, "hi"), ({"do": "scroll"}, ""),

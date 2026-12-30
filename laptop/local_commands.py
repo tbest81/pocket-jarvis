@@ -24,6 +24,7 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 
 import browser
 import voice_id
+import youtube
 from common import DATA, setting
 
 TOKEN_FILE = os.path.join(DATA, "spotify_token.json")
@@ -330,7 +331,7 @@ def _control_raw(action, value=None):
 
 # 29 Dec: "play some music" -> "Resuming.", and the words of the song were written down and answered as if he had said them
 _SONG_ON = ("Playing ", "Resuming", "Next track", "Previous track", "Already playing", "I sent it to Spotify")
-_VIDEO_ON = ("Opening the top YouTube", "Searching YouTube")
+_VIDEO_ON = ("Opening the top YouTube", "Opening the newest video", "Searching YouTube")
 _sound = [0.0]                # until then something started here is taken to be heard, without asking Spotify
 
 
@@ -369,6 +370,19 @@ def youtube_play(query):
         return "I found nothing on YouTube for " + query + "."
     webbrowser.open("https://www.youtube.com/watch?v=" + items[0]["id"]["videoId"])
     return "Opening the top YouTube result for " + query + "."
+
+
+def newest_video(name):
+    """The newest video of a channel; when that cannot be found out, the first one YouTube finds."""
+    try:
+        got = youtube.newest(name)
+    except Exception as e:                        # (its text would hold the key)
+        print("newest video unknown:", type(e).__name__, getattr(e, "code", ""), flush=True)
+        got = None
+    if not got:
+        return youtube_play(name)
+    webbrowser.open(got["url"])
+    return "Opening the newest video of %s: %s." % (got["channel"], got["title"])
 
 
 def open_target(name):
@@ -485,6 +499,9 @@ def handle(text):
         return page
     if browser.on_screen(text):                  # "open the second video": the server looks for it on the screen
         return None
+    whose = youtube.asked(text.strip())
+    if whose:
+        return newest_video(whose)
     s = _turkish(text.strip().strip(" .,!?"))
     s = FIXMAP.get(s.lower(), s)
     s = re.sub(r"\s*%", " percent", s)

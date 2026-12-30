@@ -110,6 +110,24 @@ def test_the_first_page_gets_its_own_tab_and_the_next_ones_the_same(desk):
     assert len(d.opened) == 1 and d.did == [(WEB, (0x11, 0x4C), 1), (WEB, "https://www.google.com/search?q=x"), (WEB, (0x0D,), 1)]
 
 
+def test_the_newest_video_is_asked_from_youtube_itself(desk, monkeypatch):
+    d = desk(ME, WEB)
+    found = {"title": "New one", "url": "https://www.youtube.com/watch?v=n", "channel": "UZI", "day": "2026-12-26"}
+    monkeypatch.setattr(hands.youtube, "newest", lambda name: found if name == "Uzi" else None)
+    got = d.step({"newest": "Uzi"})
+    assert d.opened == [found["url"]] and got["told"] == "opened the newest video of the channel UZI: “New one”, of 2026-12-26"
+    assert got["jpg_b64"] and d.step({"newest": "nobody"}) == {"error": "no channel of that name was found"} and len(d.opened) == 1
+
+
+def test_a_silent_youtube_does_not_give_the_key_away(desk, monkeypatch, capsys):
+    d = desk(WEB)
+
+    def fails(name):
+        raise OSError("https://www.googleapis.com/?key=SECRET")
+    monkeypatch.setattr(hands.youtube, "newest", fails)
+    assert d.step({"newest": "Uzi"}) == {"error": "YouTube did not answer"} and "SECRET" not in capsys.readouterr().out
+
+
 def test_a_browser_that_was_closed_is_waited_for(desk):
     d = desk(CHAT)
     d.on_sleep = lambda: d.now > 1003 and WEB not in d.order and d.order.insert(0, WEB)
@@ -172,6 +190,18 @@ def test_it_waits_until_the_page_stands_still(desk):
     began = d.now
     hands.step({"job": "j", "do": {"click": [0.5, 0.2]}}, lambda without_me: b"x" * next(frames))     # a film never stands still
     assert d.now - began < 6
+
+
+def test_a_new_page_gets_time_to_show_something(desk):
+    """30 Dec: the picture of a page that was still loading was sent, and the next click went to its tab."""
+    def wait(changes):
+        d = desk(WEB)
+        d.on_sleep = lambda: changes and d.titles.__setitem__(WEB, ("brave.exe", "A new page - Brave"))
+        began = d.now
+        d.step({"click": [0.5, 0.2]})
+        return d.now - began
+    least, change, after, _ = hands.CALM["click"]
+    assert wait(True) >= least + after and least + change <= wait(False) < least + change + 0.7
 
 
 SEVERAL = """click the second video and make it full screen|go to YouTube, find the newest video of Uzi and play it

@@ -30,6 +30,7 @@ DO = {
     "bottom": ((0x23,), 1, "The end of the page."), "top": ((0x24,), 1, "The top of the page."),
     "zoom in": ((CTRL, 0x6B), 1, "Bigger."), "zoom out": ((CTRL, 0x6D), 1, "Smaller."), "zoom reset": ((CTRL, 0x30), 1, "Normal size."),
     "full screen": ((0x7A,), 1, "Full screen."), "video full screen": ((0x46,), 1, "Full screen."),
+    "pause video": ((0x4B,), 1, "Paused."), "resume video": ((0x4B,), 1, "Playing."),
     "enter": ((0x0D,), 1, "Enter."), "escape": ((0x1B,), 1, "Escape."),
 }
 _NTH = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8, "last": 9, "one": 1, "two": 2,
@@ -68,6 +69,9 @@ SAID = [(name, re.compile(rx, re.I)) for name, rx in (
     ("zoom out", r"zoom out(?: more|" + _LITTLE + r")?|(?:sayfay[ıi] )?(?:uzakla[şs]t[ıi]r|k[üu][çc][üu]lt)\w*"),
     ("full screen", r"(?:go |go to |make (?:it|this|the (?:video|page)) |open (?:it |the video )?(?:in )?|exit |leave |close )?"
                     r"(?:the )?full ?-?screen(?: mode)?|(?:videoyu )?tam ekran(?: yap\w*| ol\w*)?|tam ekrandan [çc][ıi]k\w*"),
+    ("pause video", r"(?:pause|stop)(?: playing)? (?:the |this |that )?(?:youtube )?video|(?:bu |[şs]u )?videoyu (?:durdur|duraklat)\w*"),
+    ("resume video", r"(?:resume|continue|unpause)(?: playing)? (?:the |this |that )?(?:youtube )?video|"
+                     r"(?:bu |[şs]u )?video(?:yu|ya) devam (?:et|ettir)\w*"),
     ("enter", r"(?:press|hit) (?:the )?enter(?: key)?|enter[' ]?(?:a|tu[şs]una)? bas\w*"),
     ("escape", r"(?:press|hit) (?:the )?esc(?:ape)?(?: key)?|esc[' ]?(?:ye|e|tu[şs]una)? bas\w*"),
     ("google", r"(?:google|search for|search|look for|look up) (?P<q1>.+?) (?:on|in|with) google|(?:search (?:on |in )?google for|"
@@ -159,6 +163,8 @@ def command(text):
         win = desk.front() if name in ("enter", "escape") else _browser(desk)
         if not win:
             return NO_BROWSER
+        if name.endswith(" video") and "youtube" not in desk.about(win)[1].lower():
+            return None                                     # another player: the server looks at it
         if name in ("enter", "escape"):
             if _mine(desk, win) and not (win := _behind(desk)):
                 return NO_BROWSER
@@ -175,7 +181,7 @@ def command(text):
                 name = "video full screen"
             keys, times, said = DO[name]
             desk.press(keys, times)
-    _did[:] = "" if name in ("tab", "enter") else name, time.time()
+    _did[:] = "" if name in ("tab", "enter") or name.endswith(" video") else name, 0.0 if name.endswith(" video") else time.time()
     return said
 
 

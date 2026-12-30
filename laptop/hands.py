@@ -2,8 +2,9 @@
 (server/jarvis/skills/errand.py); here it is done, and the next picture is taken when the page stands still again.
 
   POST /step {"job", "do", "note"} -> {"jpg_b64", "title"}, {"title": ""} when no browser is in front, or {"error": why nothing was done}
-     do: {"open": address} | {"click": [x, y]} | {"type": text, "at": [x, y], "clear", "enter"} | {"key": a name in browser.DO} |
-         {"wait": true} | {} = only look;  "end": true instead of do: the job is over
+     do: {"open": address} | {"newest": channel} | {"click": [x, y]} | {"type": text, "at": [x, y], "clear", "enter"} |
+         {"key": a name in browser.DO} | {"wait": true} | {} = only look;  "end": true instead of do: the job is over
+     "told" in the answer: what the step has found out
 
 Only the browser is touched, and nothing on pages where money moves (browser.MONEY). "Stop" ends a job here at once, without the server.
 While he moves the mouse nothing is done; when he goes on moving it, the job ends: two hands on one mouse are one too many."""
@@ -14,6 +15,7 @@ import urllib.parse
 import webbrowser
 
 import browser
+import youtube
 from common import bubble, log
 from desk import CTRL
 
@@ -23,9 +25,10 @@ _job = {"id": "", "t": 0.0, "stopped": "", "mouse": None, "opened": False}
 STOP = re.compile(r"\W*(?:(?:hey|ok|okay|please|no|jarvis|tamam|hay[ıi]r|l[üu]tfen|kanka)\W+)*"
                   r"(?:stop|cancel|abort|enough|never ?mind|leave it|dur|durdur|iptal(?: et)?|b[ıi]rak|yeter|vazge[çc]|bo[şs] ?ver)"
                   r"(?:\W+(?:it|that|this|the job|what you are doing|please|sir|jarvis|art[ıi]k|i[şs]i|onu|l[üu]tfen|kanka))*\W*", re.I)
-# seconds after each step: (the least, how long the title of the page may take to change, how long it may take to stand still)
-CALM = {"open": (1.0, 4.0, 4.0), "click": (0.6, 1.2, 2.5), "enter": (0.8, 3.0, 3.0), "type": (0.4, 0.0, 0.6), "key": (0.4, 0.0, 1.2),
-        "wait": (2.0, 0.0, 3.0), "": (0.0, 0.0, 0.0)}
+# seconds after each step: (the least, how long the title may take to change, how long a new page needs after that before it shows
+# anything, how long it may take to stand still). 30 Dec: a half-loaded page was looked at, and the next click went to its tab.
+CALM = {"open": (1.0, 4.0, 1.3, 4.0), "click": (0.6, 1.2, 0.9, 2.5), "enter": (0.8, 3.0, 1.0, 3.0), "type": (0.4, 0.0, 0.0, 0.6),
+        "key": (0.4, 0.0, 0.0, 1.2), "wait": (2.0, 0.0, 0.0, 3.0), "": (0.0, 0.0, 0.0, 0.0)}
 
 
 # ---------------------------------------------------------------- his word
@@ -87,21 +90,40 @@ def step(req, shot):
             desk.away(win, True)                             # he wants to see it being done
     _job["t"] = time.time()
     do, note = req.get("do") or {}, str(req.get("note") or "")
-    kind = next((k for k in ("open", "click", "type", "key", "wait") if k in do), "")
+    kind = next((k for k in ("open", "newest", "click", "type", "key", "wait") if k in do), "")
     moved = _his_hands(desk) if kind not in ("", "wait") else ""
     if _job["stopped"] == job:                              # before this step, or while the mouse was waited for
         return {"error": "stopped"}
     if moved == "goes on":
         return {"error": "his hands"}
-    if moved and kind != "open":
+    if moved and kind not in ("open", "newest"):
         return dict(_look(desk, shot, ""), failed="he moved the mouse meanwhile, so look again")
     if note:
         bubble(note, 4.0)
         log("job:", note)
-    before = _title(desk)
+    before, told = _title(desk), ""
+    if kind == "newest":
+        told, address = _newest(str(do["newest"]))
+        kind, do = "open", {"open": address}
+        if not address:
+            return {"error": told}
     wrong = _do(desk, kind, do)
     _job["mouse"], _job["t"] = desk.cursor(), time.time()
-    return {"error": wrong} if wrong else _look(desk, shot, "enter" if do.get("enter") else kind, before)
+    look = {"error": wrong} if wrong else _look(desk, shot, "enter" if do.get("enter") else kind, before)
+    log("job: ->", look.get("error") or look.get("title") or "no browser in front")
+    return dict(look, told=told) if told and "error" not in look else look
+
+
+def _newest(name):
+    """(what was found, its address), or (why not, "")."""
+    try:
+        got = youtube.newest(name)
+    except Exception as e:
+        log("YouTube did not say which is the newest:", type(e).__name__, getattr(e, "code", ""))      # (its text holds the key)
+        return "YouTube did not answer", ""
+    if not got:
+        return "no channel of that name was found", ""
+    return "opened the newest video of the channel %s: “%s”, of %s" % (got["channel"], got["title"], got["day"]), got["url"]
 
 
 def _his_hands(desk):
@@ -191,11 +213,13 @@ def _open(desk, url):
 
 def _look(desk, shot, kind, before=""):
     """The page when it stands still: its picture and title."""
-    least, change, most = CALM[kind]
+    least, change, after, most = CALM[kind]
     time.sleep(least)
     end = time.time() + change
     while time.time() < end and _title(desk) == before:
         time.sleep(0.2)
+    if _title(desk) != before:
+        time.sleep(after)
     if _job["stopped"] == _job["id"]:
         return {"error": "stopped"}
     win = _in_front(desk)

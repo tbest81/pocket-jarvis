@@ -81,11 +81,16 @@ is told where he asked (`POST /tell`: spoken by the voice loop, or shown in the 
 - One job at a time, at most 25 steps and 4 minutes; the same step a fourth time ends it. "Stop" ends it on the laptop itself.
 - Only the browser is touched. With no browser in front no picture is taken; on a page where money moves the job ends.
 - A click that changes something (`browser.RISKY`, `ALSO_RISKY`, or the model says so) and Enter outside a search field wait for his yes; one
-  yes is for one click. Passwords, cards and codes are never typed (`SECRET`).
+  yes is for one click, and after a no the job goes on without it. Passwords, cards and codes are never typed (`SECRET`).
+- Windows over the page (cookies, privacy, newsletters) are refused or closed; nothing is agreed to in his name, and he is not asked (`AGREE`).
 - What is written on a page cannot send it anywhere: addresses are made in `_site` from known sites and sites he named, and nothing that
   looks like an address is typed.
 - When he moves the mouse, it waits until he lets go and looks again; when he goes on, it ends.
 - The two lite models decide (`HANDS`); the bigger ones are left for reading the traders' cards.
+
+"The newest video of ..." is not left to the eye: the first result of a search is the most relevant one. `laptop/youtube.py` asks YouTube for the
+channel of that name and its newest video (without Shorts), for a job and for "play the newest video of ..." alone; "cheapest" and "newest"
+elsewhere use the sorted search of the site (`SITES`).
 
 **His language.** Turkish is answered in Turkish and English in English. The rule is in the prompt, and because tool results in English pulled the
 answers to English, a message that is surely Turkish (`brain.in_turkish` counts words, he often types without Turkish letters) carries a note.
@@ -240,6 +245,7 @@ ids, so that nothing is done twice after a restart.
 | `pc_remote.py` | token-protected API the server uses (reverse SSH tunnel) for WhatsApp PC control, the screenshot, a click and typed words |
 | `browser.py` | the browser by voice: tabs, scrolling, going back, a search; clicks and types for the server, but never where money moves |
 | `hands.py` | one step of a job in the browser and the picture of the page after it; "stop" |
+| `youtube.py` | the newest video of a channel, asked from YouTube itself |
 | `desk.py` | the Windows functions for that: windows, keys, the mouse |
 
 Values that change while the app runs (the microphone stream, the wake-word model, the tunnel) live in one module

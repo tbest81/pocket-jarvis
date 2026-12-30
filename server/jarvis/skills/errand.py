@@ -24,19 +24,19 @@ HANDS = config.FAST_MODELS[:2]     # not the bigger ones: their few answers a da
 MOST, LONGEST = 25, 240            # steps, seconds (without the time he takes to answer)
 WAIT = {"pc-voice": 90, "pc": 180}         # seconds a question of his job stands; on WhatsApp ELSEWHERE
 ELSEWHERE = 600
-SITES = {                          # name: (its page, what a search there is)
+SITES = {                          # name: (its page, what a search there is, how it is sorted)
     "google": ("https://www.google.com", "https://www.google.com/search?q="),
-    "youtube": ("https://www.youtube.com", "https://www.youtube.com/results?search_query="),
-    "amazon": ("https://www.amazon.it", "https://www.amazon.it/s?k="),
+    "youtube": ("https://www.youtube.com", "https://www.youtube.com/results?search_query=", {"newest": "&sp=CAI%253D"}),
+    "amazon": ("https://www.amazon.it", "https://www.amazon.it/s?k=", {"cheapest": "&s=price-asc-rank", "newest": "&s=date-desc-rank"}),
     "wikipedia": ("https://en.wikipedia.org", "https://en.wikipedia.org/w/index.php?search="),
     "maps": ("https://www.google.com/maps", "https://www.google.com/maps/search/"),
     "images": ("https://images.google.com", "https://www.google.com/search?udm=2&q="),
     "news": ("https://news.google.com", "https://news.google.com/search?q="),
     "translate": ("https://translate.google.com", "https://translate.google.com/?op=translate&text="),
-    "reddit": ("https://www.reddit.com", "https://www.reddit.com/search/?q="),
+    "reddit": ("https://www.reddit.com", "https://www.reddit.com/search/?q=", {"newest": "&sort=new"}),
     "github": ("https://github.com", "https://github.com/search?q="),
-    "x": ("https://x.com", "https://x.com/search?q="),
-    "ebay": ("https://www.ebay.it", "https://www.ebay.it/sch/i.html?_nkw="),
+    "x": ("https://x.com", "https://x.com/search?q=", {"newest": "&f=live"}),
+    "ebay": ("https://www.ebay.it", "https://www.ebay.it/sch/i.html?_nkw=", {"cheapest": "&_sop=15", "newest": "&_sop=10"}),
     "imdb": ("https://www.imdb.com", "https://www.imdb.com/find/?q="),
     "gmail": ("https://mail.google.com", ""), "calendar": ("https://calendar.google.com", ""), "drive": ("https://drive.google.com", ""),
 }
@@ -46,7 +46,7 @@ HIS OWN WORDS: {said}
 DONE SO FAR: {done}
 
 Answer only with JSON: the ONE next step, one of these.
-{{"do": "search", "site": {sites}, "text": "what to look for"}} (opens the results at once: the quickest way to find anything)
+{{"do": "search", "site": {sites}, "text": "what to look for", "sort": "", "newest" or "cheapest"}} (opens the results at once: the quickest way to find anything. On youtube, "newest" with the name of a channel or an artist as the text opens the newest video of that channel itself)
 {{"do": "open", "site": "one of those, or an address he named"}}
 {{"do": "click", "point": [y, x], "label": "the words on it", "kind": "button", "link", "video", "field", "picture" or "other", "changes": true or false}}
 {{"do": "type", "point": [y, x], "label": "the name of the field", "text": "what to type", "enter": true or false}}
@@ -58,7 +58,9 @@ Answer only with JSON: the ONE next step, one of these.
 Rules:
 - point: the middle of the thing. y and x go from 0 to 1000 over the height and the width of the picture.
 - changes: true when this click sends, posts, buys, orders, books, pays, deletes, accepts, subscribes, likes, follows, signs in or out, or changes a setting.
-- A window about cookies: click what refuses them.
+- A window that lies over the page (cookies, privacy, history, newsletter, an app, signing in) is not part of the job: refuse it or close it ("Reject all", "Not now", "No thanks", the x) and never agree to anything in it. Cannot it be refused? Then go on beside it.
+- Never click the row of tabs or the address bar at the top. A blank or half-loaded page: wait.
+- The first result is the newest or the cheapest one only when you asked for that order with "sort"; take the first that really is what he wants. Never call something the newest, the cheapest or the best unless you have seen on the page that it is.
 - Never sign in, never type a password, a card, a code or an address of his: "stuck", and say what he has to do.
 - If the last step changed nothing, try another way, not the same again. Advertisements are no results.
 - Do only what the job says. "done" as soon as it is done. To answer a question, read it off the page; never from what you know.
@@ -67,6 +69,11 @@ Rules:
 SEEN = "The picture is his laptop screen right now."
 UNSEEN = 'His browser is not in front, so there is no picture: begin with "search" or "open".'
 # browser.RISKY is for a click he names himself; what it finds on its own way is asked about for these words too
+AGREE = re.compile(r"\b(?:accept|agree|allow|consent|enable|turn on|accett\w*|acconsent\w*|consenti|kabul\w*|izin ver\w*|onayl\w*|"
+                   r"ge[çc]mi[şs]\w* a[çc]\w*|etkinle[şs]tir\w*)\b", re.I)
+NEWEST = re.compile(r"\b(?:newest|latest|most recent|last)\b|\ben (?:son|yeni)\b|\bson (?:video|klip|klib|b[öo]l[üu]m|vlog)", re.I)
+CHEAPEST = re.compile(r"\bcheap(?:est)?\b|\blowest price|\ben ucuz|\ben uygun", re.I)
+TOPIC = re.compile(r"\babout\b|\bnews\b|hakk[ıi]nda|\b[iİ]le ilgili|\bhaber", re.I)          # "newest videos about ...": of no one channel
 ALSO_RISKY = re.compile(
     r"\b(?:comment|like|follow|book|reserve|upload|log ?(?:in|out)|sign ?(?:in|up|out)|register|vote|add to (?:cart|basket|bag|trolley)|"
     r"giri[şs] yap\w*|kaydol\w*|kay[ıi]t ol\w*|takip et\w*|be[ğg]en\w*|rezerv\w*|yorum (?:yap|g[öo]nder)\w*|sepete\w*|"
@@ -100,8 +107,8 @@ class Job:
         self.id, self.what, self.said, self.via = "%x" % int(time.time() * 1000), what, said, via
         self.tr, self.t0, self.waited = brain.in_turkish(said), time.time(), 0.0
         self.steps, self.done, self.tried = 0, [], {}
-        self.over, self.asks, self.yes, self.answered = False, "", False, threading.Event()
-        self.allowed, self.picture, self.refused, self.silent, self.behind = "", None, 0, 0, 0
+        self.over, self.asks, self.yes, self.answered = False, "", None, threading.Event()
+        self.allowed, self.picture, self.refused, self.silent, self.behind, self.never = "", None, 0, 0, 0, []
 
     def say(self, en, tr):
         return tr if self.tr else en
@@ -136,7 +143,7 @@ def _decide(job, look):
     """What the model wants to do next, as it was written down."""
     done = "\n".join("%d. %s" % (i + 1, d) for i, d in enumerate(job.done))[-2500:] or "nothing yet"
     text = STEP.format(seen=SEEN if look.get("jpg_b64") else UNSEEN, job=job.what, said=job.said, done=done,
-                       sites=", ".join('"%s"' % s for s, (_, find) in SITES.items() if find), language="Turkish" if job.tr else "English")
+                       sites=", ".join('"%s"' % s for s in SITES if SITES[s][1]), language="Turkish" if job.tr else "English")
     parts = [text]
     if look.get("jpg_b64"):
         import base64
@@ -145,6 +152,7 @@ def _decide(job, look):
     try:
         d = json.loads(re.search(r"[\[{].*[\]}]", said, re.S).group())
         d = d[0] if isinstance(d, list) else d
+        log("errand", "%d on %r: %s" % (job.steps, str(look.get("title"))[:60], json.dumps(d, ensure_ascii=False)[:300]))
         return d if isinstance(d, dict) and d.get("do") else {"do": "?"}
     except (AttributeError, ValueError, IndexError):
         log("errand", "no step in the answer:", said[:120])
@@ -156,7 +164,7 @@ def _site(job, name):
     what else is on the screen."""
     s = re.sub(r"^https?://", "", str(name or "").strip().lower()).rstrip("/")
     bare = re.sub(r"^www\.", "", s)
-    for known, (home, _) in SITES.items():
+    for known, (home, *_) in SITES.items():
         if bare == known or re.sub(r"^www\.", "", home[8:]) == bare or bare in (known + ".com", known + ".it"):
             return home
     m = re.fullmatch(r"((?:[\w-]+\.)+[a-z]{2,})((?:/[\w.%-]{1,40}){0,3})", bare)
@@ -187,15 +195,24 @@ def _checked(job, d):
     """(what the laptop is to do, what he reads meanwhile, what is written down for the model)."""
     kind, label = str(d.get("do")).lower(), _words(d, "label")
     if kind in ("search", "open"):
-        text, site = _words(d, "text", 200), str(d.get("site") or "google").lower()
+        text, site = _words(d, "text", 200), re.sub(r"^www\.|\.(?:com|it|org)$", "", str(d.get("site") or "google").lower())
         if kind == "search" and text:
-            home = SITES.get(site if site in SITES and SITES[site][1] else "google")
-            return ({"open": home[1] + urllib.parse.quote_plus(text)},
+            site = site if site in SITES and SITES[site][1] else "google"
+            sort = str(d.get("sort") or "").lower()
+            if site == "youtube" and sort == "newest" and not TOPIC.search(job.said + " " + job.what):
+                return ({"newest": text}, job.say("Looking for the newest video of “%s”…", "“%s” kanalının en yeni videosu aranıyor…")
+                        % text[:60], "opened the newest video of “%s”" % text)
+            by = (SITES[site][2:] or ({},))[0].get(sort, "")
+            return ({"open": SITES[site][1] + urllib.parse.quote_plus(text) + by},
                     job.say("Searching for “%s”…", "“%s” aranıyor…") % text[:60],
-                    "searched %s for “%s”" % (site, text))
+                    "searched %s for “%s”%s" % (site, text, ", the %s first" % sort if by else ""))
         url = _site(job, d.get("site"))
         return {"open": url}, job.say("Opening %s…", "%s açılıyor…") % url[8:48], "opened " + url[8:]
     if kind == "click":
+        if AGREE.search(label):
+            raise Refused("nothing is agreed to in his name: refuse “%s”, close that window, or go on beside it" % label)
+        if any(_same(n, label) for n in job.never):
+            raise Refused("he said no to “%s”: go on without it" % label)
         return {"click": _point(d)}, job.say("Clicking “%s”…", "“%s” tıklanıyor…") % label, "clicked “%s”" % label
     if kind == "type":
         text = str(d.get("text") or "")[:500]
@@ -242,9 +259,9 @@ def _same(a, b):
 
 # ---------------------------------------------------------------- the job
 def _ask(job, d, what):
-    """Waits for his yes to this one step."""
+    """Waits for his answer to this one step: True, False, or None when there is none."""
     job.answered.clear()
-    job.asks, job.yes = what, False
+    job.asks, job.yes = what, None
     if d["do"] == "type":
         question = job.say("Shall I really send “%s”, sir?", "“%s” gönderilsin mi, sir? (evet/hayır)") % what
     else:
@@ -257,9 +274,9 @@ def _ask(job, d, what):
     return job.yes
 
 
-def _go(job, do, note):
+def _go(job, do, note, told):
     """The job from its first step to what he is told at the end."""
-    look = _lap(job, do, note)
+    look = _step(job, do, note, told)
     while True:
         if job.steps >= MOST or time.time() - job.t0 - job.waited > LONGEST:
             return job.say("I did not get to the end of it, sir. What I have so far is on your screen.",
@@ -298,24 +315,38 @@ def _go(job, do, note):
             continue
         job.refused = 0
         if what and not _same(job.allowed, what):
-            if not _ask(job, d, what):
-                if job.over:
-                    raise Stopped()
+            yes = _ask(job, d, what)
+            if job.over:
+                raise Stopped()
+            if yes is None:
                 return job.say("I had no answer, sir, so I left it there.", "Cevap gelmedi, sir, orada bıraktım.")
-            job.allowed = what
-            job.did("he said yes to “%s”: do that now" % what)
+            if yes:
+                job.allowed = what
+                job.did("he said yes to “%s”: do that now" % what)
+            else:                                                 # (30 Dec: his no to a pop-up ended the whole job)
+                job.never.append(what)
+                job.did("he said NO to “%s”: never do that, go on without it" % what)
+                if len(job.never) > 2:
+                    return job.say("Then I cannot get any further there, sir. It is open on your screen.",
+                                   "O zaman daha ileri gidemiyorum, sir. Ekranında açık.")
             look = _lap(job, {})                                  # the page may have moved while he thought about it
             continue
         if what:
             job.allowed = ""                                      # one yes, one click
-        look = _lap(job, do, note)
-        job.did(told)
+        look = _step(job, do, note, told)
 
 
-def _work(job, do, note):
+def _step(job, do, note, told):
+    look = _lap(job, do, note)
+    if told and not look.get("failed"):
+        job.did(look.get("told") or told)
+    return look
+
+
+def _work(job, do, note, told):
     text = ""
     try:
-        text = _go(job, do, note)
+        text = _go(job, do, note, told)
     except Stopped:
         log("errand", "stopped by him after %d steps" % job.steps)
     except ConnectionError:
@@ -384,18 +415,18 @@ def do_in_browser(job: str, site: str = "", search: str = "") -> str:
         if old and old.said == said and time.time() - old.t0 < 20:
             return "STARTED already; it goes on. Tell him in a few words that you are on it."
         new = Job(" ".join(str(job).split())[:600], said[:400], brain.CURRENT.get("via"))
+        words = said + " " + new.what
+        sort = "newest" if NEWEST.search(words) else "cheapest" if CHEAPEST.search(words) else ""
         try:
-            do, note, told = (_checked(new, {"do": "search" if search else "open", "site": site or "google", "text": search})
+            do, note, told = (_checked(new, {"do": "search" if search else "open", "site": site or "google", "text": search, "sort": sort})
                               if site or search else ({}, "", ""))
         except Refused:                                           # a site it does not know: found by searching for it
             do, note, told = _checked(new, {"do": "search", "text": ("%s %s" % (site, search)).strip()})
         if old:
             _stop(old)
         _now[0] = new
-    if told:
-        new.did(told)
     log("errand", "%s: %r" % (new.id, new.what[:150]))
-    threading.Thread(target=_work, args=(new, do, note), daemon=True, name="errand").start()
+    threading.Thread(target=_work, args=(new, do, note, told), daemon=True, name="errand").start()
     return llm.Answer(new.say("On it, sir.", "Bakıyorum, sir."))
 
 
@@ -415,11 +446,15 @@ def _cmd_yes(text, m):
 
 
 def _cmd_no(text, m):
+    """No to this step; "stop" and "never mind" mean the whole job."""
     job = _now[0]
     if not job or not job.asks:
         return None
-    _stop(job)
-    return job.say("Very well, sir, I leave it there.", "Tamam, sir, orada bıraktım.")
+    if STOP.search(text):
+        return _cmd_stop(text, m)
+    job.yes = False
+    job.answered.set()
+    return job.say("Alright, sir, I go on without it.", "Tamam, sir, ona basmadan devam ediyorum.")
 
 
 def _cmd_stop(text, m):

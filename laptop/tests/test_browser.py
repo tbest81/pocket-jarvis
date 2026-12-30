@@ -180,6 +180,16 @@ def test_the_page_with_money_is_known_before_anything_is_looked_for(desk):
     assert not browser.money_in_front()
 
 
+@pytest.mark.parametrize("said, reply", [
+    ("pause the video", "Paused."), ("Videoyu durdur.", "Paused."), ("continue the video", "Playing."), ("videoya devam et", "Playing.")])
+def test_the_video_is_paused_with_its_own_key(desk, said, reply):
+    """30 Dec: "pause the video" went to the server and took four seconds."""
+    d = desk(ME, WEB, OLD)
+    assert browser.command(said) == reply and d.did == [(WEB, (0x4B,), 1)] and not browser.goes_on(reply)      # a film is not his words
+    d = desk(OLD)
+    assert browser.command(said) is None and not d.did
+
+
 def test_a_new_line_in_the_text_is_no_enter(desk):
     d = desk(WEB)
     assert browser.write("Hello\n\nthere\t!") == {"title": "Lo-fi beats - YouTube - Brave"} and d.did == [(WEB, "Hello there !")]
