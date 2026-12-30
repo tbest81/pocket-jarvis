@@ -179,9 +179,10 @@ def _find_balance(d):
     if isinstance(d, dict) and isinstance(d.get("balances"), list):
         d = d["balances"]
     if isinstance(d, list):
-        for x in d:
-            if isinstance(x, dict) and str(x.get("asset", "")).upper() in ("USDT", "USDC"):
-                return x
+        for coin in ("USDT", "USDC"):                                # his contracts are in USDT, whatever stands first
+            for x in d:
+                if isinstance(x, dict) and str(x.get("asset", "")).upper() == coin:
+                    return x
         for x in d:
             if isinstance(x, dict):
                 return x

@@ -62,6 +62,52 @@ def test_a_damaged_file_is_kept_and_he_is_told(clean):
     ctx = Ctx()
     health._step(ctx, _st(), NOON)
     assert [t for t in ctx.sent if "some.json was damaged" in t and "some.json.broken" in t] and "other" not in str(ctx.sent)
+    os.remove(config.data_path("some.json.broken"))
+    ctx.sent.clear()
+    health._step(ctx, {"told": {"file": NOON}, "digest": None}, NOON)
+    assert not any("Fixed" in t for t in ctx.sent)                              # what stood in it is lost all the same
+
+
+def test_a_lost_trading_state_is_told_after_another_restart_too(clean):
+    """What was noted of a damaged file is gone with the process, the file put aside is not. Nobody told him that the copying was off."""
+    path = config.data_path("autotrade.json.broken")
+    open(path, "w").close()
+    try:
+        assert "switched OFF" in health.problems()["file"] and "trade canlı" in health.problems()["file"]
+    finally:
+        os.remove(path)
+
+
+def test_a_disk_that_takes_nothing_is_found(clean, monkeypatch):
+    real = open
+
+    def readonly(path, mode="r", *a, **k):
+        if "w" in mode:
+            raise OSError(30, "Read-only file system")
+        return real(path, mode, *a, **k)
+    monkeypatch.setattr("builtins.open", readonly)
+    assert "Read-only" in health._check_files()["write"]
+
+
+def test_an_expired_key_is_not_called_fixed_because_nobody_asked(clean):
+    events.record("bug", "Gemini rejected the request: 400 API key expired")
+    with events._lock:
+        events._events[-1] = (time.time() - 3600, *events._events[-1][1:])
+    assert "API key expired" in health._check_bugs()["bug"]
+    events.ok("model")
+    assert not health._check_bugs()
+
+
+def test_messages_that_whatsapp_refuses_are_told_outside(clean, monkeypatch):
+    sent = []
+    monkeypatch.setattr(health, "_whatsapp_up", lambda: True)
+    monkeypatch.setattr(health, "_signal", lambda why: sent.append(why) or "")
+    now = time.time()
+    monkeypatch.setattr(health, "_watch", dict(health._watch, checked=now))
+    for failing in ([0.0, 0.0], [now - 900, now - 890], [now - 900, now]):       # never, once a while ago, for a quarter of an hour now
+        monkeypatch.setattr(health.notify, "_failing", failing)
+        health._beat(now)
+    assert [bool(why) for why in sent] == [False, False, True]
 
 
 def test_silent_when_all_is_well(clean):

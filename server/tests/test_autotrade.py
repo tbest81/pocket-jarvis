@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import threading
+import time
 import types
 import urllib.error
 import urllib.parse
@@ -386,8 +387,8 @@ def test_a_missing_stop_is_placed_again(ex):
 
 
 def test_no_stop_at_all_closes_the_position(ex, monkeypatch):
-    ex.attach_stop = False
-    monkeypatch.setattr(at, "_protected", lambda *a: False)
+    ex.attach_stop, real = False, at._place
+    monkeypatch.setattr(at, "_place", lambda o: (None, "BingX 1: no") if o["type"] == "STOP_MARKET" else real(o))
     said = run(plan())
     assert ex.pos[("INJ-USDT", "short")] == 0 and said[-1].startswith("🚨 INJ SHORT: stop konulamadı, pozisyonu kapattım")
 
@@ -550,7 +551,7 @@ def test_a_telegram_post_hands_the_plan_over_and_says_so(ex, monkeypatch):
     monkeypatch.setattr(copytrade, "_read", lambda parts, text, hint="", models=None, known="": [dict(
         name="INJUSDT", side="short", closed=False, trader="Alfa", their_entry=20.0, seen=20.0, stop=21.0,
         stop_pct=None, target=None, leverage=10.0, reason="", new=True, pnl=None, misread=False)])
-    monkeypatch.setattr(copytrade, "_resolve", lambda name: "INJ-USDT")
+    monkeypatch.setattr(copytrade, "_resolve", lambda name, near=True: "INJ-USDT")
     monkeypatch.setattr(copytrade, "_prices", lambda: {"INJ-USDT": 20.0})
     said = []
     copytrade.auto(["a card"], "INJ short", "alfa", said.append)
@@ -683,7 +684,7 @@ def test_manual_cards_are_never_traded(ex, monkeypatch):
     got = []
     monkeypatch.setattr(at, "_spawn", lambda *a: got.append(a))
     monkeypatch.setattr(copytrade, "_prices", lambda: {"INJ-USDT": 20.0})
-    monkeypatch.setattr(copytrade, "_resolve", lambda name: "INJ-USDT")
+    monkeypatch.setattr(copytrade, "_resolve", lambda name, near=True: "INJ-USDT")
     m = next(rx.match(t) for rx, fn in copytrade.COMMANDS for t in ["trade INJ short giriş 20 stop 21"] if rx.match(t)
              and fn is copytrade._cmd_text)
     out = copytrade._cmd_text("trade INJ short giriş 20 stop 21", m)
@@ -757,7 +758,7 @@ def test_a_partial_close_in_trial_mode_or_of_a_trade_jarvis_did_not_open(ex):
 def test_a_partial_close_post_is_passed_on(ex, monkeypatch):
     got = []
     monkeypatch.setattr(at, "_spawn", lambda fn, sym, notify, *a: got.append((fn.__name__, a[:3])))
-    monkeypatch.setattr(copytrade, "_resolve", lambda name: "INJ-USDT")
+    monkeypatch.setattr(copytrade, "_resolve", lambda name, near=True: "INJ-USDT")
     monkeypatch.setattr(copytrade, "_prices", lambda: {"INJ-USDT": 18.0})
     storage.save(copytrade.STATE, {"signals": [{"trader": "Alfa", "symbol": "INJ-USDT", "side": "short", "open": True,
                                                 "entry": 20.0, "t": 0}], "risk": 0.05})
@@ -1635,6 +1636,9 @@ def test_an_order_that_closed_nothing_is_not_called_closed(inside, monkeypatch):
     real = at._place
     monkeypatch.setattr(at, "_place", lambda o: ("77", None))                                # accepted, but the position stays
     inside.post("DOGE kapattım", status="closed")
+    assert at.held() and at._load()["closing"] and not any("kapatılamadı" in t for t in inside.said) and inside.stops("DOGE-USDT")
+    for _ in range(3):                                                                       # perhaps it is only shown late
+        at._reclose(inside.said.append)
     assert at.held() and at._load()["closing"] and "hâlâ açık görünüyor" in inside.said[-1] and inside.stops("DOGE-USDT")
     monkeypatch.setattr(at, "_place", real)
     _rounds(inside.said)
@@ -3110,3 +3114,231 @@ def test_numbers_are_written_the_way_bingx_writes_them():
     assert at._px(47271.35, {"pricePrecision": 0}) == "47271" and at._px(1.2345, {"pricePrecision": "2"}) == "1.23"
     assert [at._px(1.23456789, r) for r in ({}, {"pricePrecision": None}, {"pricePrecision": ""})] == ["1.234568"] * 3
     assert [bingx._p(x) for x in (.00006935, .013064, .5, 0, 4.65, 48193.9)] == ["0.00006935", "0.013064", "0.5", "0", "4.6500", "48193.90"]
+
+
+@pytest.mark.parametrize("refusals, taken, told, left", [
+    (0, 0, "✂️", 3.1), (1, 0, "✂️", 3.1), (3, 0, "✂️", 3.1), (4, 0, "%50'ini elle kapat", 6.2),       # it gives up after three more tries
+    (1, 3.1, "✂️ *INJ SHORT · %50 kapatıldı*\n💵 3.1 adet kapandı, 3.1 adet devam", 3.1),            # "busy", and yet it was taken
+    (1, 6.2, "önce bir bak", 0.0), (1, -2.0, "önce bir bak", 8.2)])                                 # he closed it himself, or added to it
+def test_a_part_close_bingx_is_too_busy_for_is_tried_again_and_never_done_twice(ex, monkeypatch, refusals, taken, told, left):
+    run(plan())
+    said, tries, real, key = [], [], ex.call, ("INJ-USDT", "short")
+
+    def call(m, pa, p=None):
+        if m == "POST" and pa.endswith("/trade/order"):
+            tries.append(p["quantity"])
+            if len(tries) <= refusals:
+                ex.pos[key] = round(ex.pos[key] - taken * (len(tries) == 1), 8)
+                raise at.BingXError(110500, "Order system busy")
+        return real(m, pa, p)
+    monkeypatch.setattr(at, "_call", call)
+    at._run(at._reduce, "INJ-USDT", said.append, "INJ-USDT", "short", .5, said.append)
+    assert told in said[-1] and ex.pos[key] == left and len(said) == 1 and len(tries) == (1 if taken else min(refusals, 3) + 1)
+
+
+# ---------------------------------------------------------------- 30 Dec: two things at once (found by one who had never seen this code)
+SHORT = ("INJ-USDT", "short")
+
+
+def _pending_entry(ex, monkeypatch, close):
+    """The entry is filled, then BingX is silent: the job gives up, and close() happens before it can be looked after."""
+    storage.save(copytrade.STATE, {"signals": [{"trader": "Alfa", "symbol": "INJ-USDT", "side": "short", "open": True, "t": time.time()}]})
+    p = plan(t=time.time())
+    p["t"] = time.time()
+    with monkeypatch.context() as m:
+        m.setattr(bingx, "_positions", lambda: 1 / 0)
+        m.setattr(at, "_all_positions", lambda: [] if not ex.entries() else 1 / 0)
+        at._run(at._open, "INJ-USDT", lambda t: None, p, lambda t: None)
+    assert ex.pos[SHORT] == 6.2 and at._load()["pending"] and not at.held()
+    close()
+    said = []
+    at._recover(said.append)
+    at._reclose(said.append)
+    return said
+
+
+def test_a_close_during_an_unfinished_entry_is_not_forgotten(ex, monkeypatch):
+    def closes():
+        st = copytrade._load()
+        st["signals"][0]["open"] = False
+        copytrade._save(st)
+        at.submit([("close", "INJ-USDT", "short", "Alfa")], print)
+    monkeypatch.setattr(at, "_spawn", lambda fn, sym, notify, *a: at._run(fn, sym, notify, *a))
+    said = _pending_entry(ex, monkeypatch, closes)
+    assert not ex.pos[SHORT] and not at.held() and "Alfa kapattı, ben de çıktım" in said[-1]
+
+
+def test_nor_is_his_own_word_over_a_restart(ex, monkeypatch):
+    def kapat():
+        monkeypatch.setattr(at, "_notify_later", [print])
+        monkeypatch.setattr(at, "_spawn", lambda *a: None)
+        assert "emri yoldaydı" in at._cmd_close("trade kapat", at.COMMANDS[1][0].search("trade kapat"))
+        at._called_off.clear()                                                 # the restart
+    said = _pending_entry(ex, monkeypatch, kapat)
+    assert not ex.pos[SHORT] and not at.held() and "Sen istedin" in said[-1]
+
+
+def test_the_close_ends_the_wait_of_a_limit_order(ex, monkeypatch):
+    ex.fill, clock = False, [1.8e9]
+    monkeypatch.setattr(at, "WAIT", 120)
+    monkeypatch.setattr(at, "time", types.SimpleNamespace(time=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s)))
+    monkeypatch.setattr(copytrade, "still_on", lambda p: clock[0] < 1.8e9 + 10)
+    said = run(plan())
+    assert clock[0] < 1.8e9 + 30 and "Alfa kapattı; girmedim" in said[-1] and not ex.pos.get(SHORT)
+
+
+def test_an_entry_whose_position_is_over_is_not_looked_for_a_day(ex, monkeypatch):
+    said = _pending_entry(ex, monkeypatch, lambda: (ex.stopped(), None))
+    assert not at._load()["pending"] and "çoktan kapanmış" in said[-1]
+    ex.pos[SHORT] = 50.0                                                       # his own, by hand, a minute later
+    at._recover(said.append)
+    assert ex.pos[SHORT] == 50.0 and not at.held()
+
+
+def test_stop_and_close_both_refused_is_not_called_closed(ex, monkeypatch):
+    ex.attach_stop, real = False, at._place
+    monkeypatch.setattr(at, "_place", lambda o: (None, "BingX 1: no") if o["type"] == "STOP_MARKET" or not o.get("stopLoss") else real(o))
+    said = []
+    at._run(at._open, "INJ-USDT", said.append, plan(), said.append)
+    assert ex.pos[SHORT] and at._load()["pending"] and "pozisyon da kapanmadı" in said[-1] and "kapattım" not in str(said)
+
+
+def test_the_other_traders_close_does_not_hit_a_copy_on_its_way(ex):
+    said = run(plan())
+    at._run(at._close, "INJ-USDT", said.append, "INJ-USDT", "short", said.append, "Beta kapattı", "Beta")
+    at._run(at._reduce, "INJ-USDT", said.append, "INJ-USDT", "short", .5, said.append, "Beta")
+    assert ex.pos[SHORT] == 6.2 and len(said) == 1 and not at._load()["closing"]
+
+
+def test_a_stop_that_could_not_be_taken_away_is_taken_later(ex, monkeypatch):
+    run(plan())
+    real = ex.call
+
+    def call(m, pa, p=None):
+        if m == "DELETE":
+            raise urllib.error.URLError("timed out")
+        return real(m, pa, p)
+    with monkeypatch.context() as m:
+        m.setattr(at, "_call", call)
+        at._run(at._close, "INJ-USDT", print, "INJ-USDT", "short", print, "x")
+    assert not at.held() and ex.stops("INJ-USDT") and at._load()["untidy"] == ["INJ-USDT|short"]
+    at._sweep(print)
+    assert not ex.stops("INJ-USDT") and not at._load()["untidy"]
+
+
+@pytest.mark.parametrize("hedge", [True, False])
+def test_his_voucher_and_the_stop_of_his_long_are_not_the_copys(ex, monkeypatch, hedge):
+    ex.hedge = hedge
+    run(plan())
+    real = ex.positions
+    voucher = {"symbol": "INJ-USDT", "positionAmt": "-50", "positionSide": "SHORT" if hedge else "BOTH", "markPrice": 20., "isolated": True}
+    monkeypatch.setattr(bingx, "_positions", lambda: real() + [voucher])
+    said = []
+    at._run(at._close, "INJ-USDT", said.append, "INJ-USDT", "short", said.append, "x")
+    assert "kapatıldı" in said[-1] and not at.held() and not ex.pos[SHORT]                     # closed once, the voucher not taken for it
+    his = {"symbol": "INJ-USDT", "type": "STOP_MARKET", "side": "SELL", "positionSide": "LONG" if hedge else "BOTH", "stopPrice": "15"}
+    monkeypatch.setattr(at, "_call", lambda *a: {"orders": [dict(his, orderId="1"), dict(his, orderId="2", type="TAKE_PROFIT_MARKET")]})
+    assert at._guards("INJ-USDT", "short", hedge) == [] and len(at._guards("INJ-USDT", "long", hedge)) == 2
+    monkeypatch.setattr(at, "_call", lambda *a: {"orders": None})
+    assert at._guards("INJ-USDT", "short", hedge) == []
+
+
+def test_an_addition_is_measured_from_its_own_price(ex, monkeypatch):
+    """The trader's new average lies between his entries: 5% away from the price, and nothing has run away."""
+    run(dict(plan(stop=40.0, weight=.3, cap=2.0), exact=True))
+    ex.fill, ex.prices["INJ-USDT"] = False, 22.0
+    real = ex.call
+
+    def call(m, pa, p=None):
+        ex.fill = bool(p) and p.get("type") == "MARKET"
+        return real(m, pa, p)
+    monkeypatch.setattr(at, "_call", call)
+    said = run(dict(plan(kind="add", entry=21.0, price=22.0, stop=40.0, weight=.3, cap=2.0, post="p2"), exact=True))
+    assert "2. giriş" in said[-1] and ex.pos[SHORT] > 3
+
+
+def test_an_error_of_bingx_itself_does_not_say_that_the_order_was_not_taken(ex, monkeypatch):
+    real = ex.call
+
+    def call(m, pa, p=None):
+        out = real(m, pa, p)
+        if m == "POST" and pa.endswith("/trade/order"):
+            raise at.BingXError(100500, "internal system error")
+        return out
+    monkeypatch.setattr(at, "_call", call)
+    said = run(plan())
+    assert at.held() and "açıldı" in said[-1] and len(ex.entries()) == 1
+
+
+def test_a_worked_close_is_not_told_as_failed(ex, monkeypatch):
+    run(plan())
+    said, looks, real = [], [], bingx._positions
+
+    def positions():
+        looks.append(1)
+        if ex.pos[SHORT] == 0 and len(looks) < 30:
+            raise RuntimeError("no answer")
+        return real()
+    monkeypatch.setattr(bingx, "_positions", positions)
+    at._run(at._close, "INJ-USDT", said.append, "INJ-USDT", "short", said.append, "Alfa kapattı")
+    assert not said and at.held()
+    looks += [1] * 30
+    at._reclose(said.append)
+    assert said == ["🏁 *INJ SHORT kapatıldı*\nAlfa kapattı"] and not at.held()
+
+
+def test_the_usdt_balance_counts_whatever_stands_first():
+    rows = [{"asset": "USDC", "equity": "5"}, {"asset": "USDT", "equity": "217.5"}]
+    assert bingx._find_balance(rows)["equity"] == "217.5" == bingx._find_balance({"balances": rows})["equity"]
+
+
+def test_a_copy_found_gone_leaves_no_stop_behind(ex):
+    """Its stop closed it, the next entry comes before the watcher has seen that, and is refused: the other orders of the old one go too."""
+    run(plan(target=18.0))
+    ex._new({"symbol": "INJ-USDT", "type": "STOP_MARKET", "stopPrice": 30.0, "quantity": "6.2", "positionSide": "BOTH"})
+    ex.pos[SHORT] = 0
+    for o in ex.stops("INJ-USDT")[:1]:
+        o["status"] = "FILLED"
+    ps, at._look_again = at._look_again, lambda *a: ([], True)
+    try:
+        assert "eklemedim, ilk pozisyon kapanmış" in run(plan(kind="add", post="p2"))[-1]
+    finally:
+        at._look_again = ps
+    assert not at.held() and not ex.stops("INJ-USDT")
+
+
+def test_a_stop_bingx_took_but_does_not_show_yet_is_no_reason_to_give_up(ex, monkeypatch):
+    ex.attach_stop = False
+    monkeypatch.setattr(at, "_protected", lambda *a: False)
+    said = run(plan())
+    assert ex.pos[SHORT] == 6.2 and at.held() and "listesinde henüz göremedim" in said[-1] and "BingX'te yerinde" not in said[-1]
+
+
+def test_a_restart_while_he_is_told_does_not_count_the_entry_twice(ex, monkeypatch):
+    class Stop(BaseException):
+        pass
+
+    def notify(t):
+        raise Stop
+    with pytest.raises(Stop):
+        at._open(plan(), notify)
+    assert at._load()["held"]["INJ-USDT|short"]["entries"] == 1 and not at._load()["pending"]
+
+
+def test_leftovers_are_not_taken_from_what_is_open_there_again(ex):
+    run(plan())
+    st = at._load()
+    at._save(dict(st, held={}, untidy=["INJ-USDT|short"]))                     # the position there is his own now
+    at._sweep(print)
+    assert len(ex.stops("INJ-USDT")) == 1 and not at._load()["untidy"]
+
+
+def test_an_order_that_was_taken_and_not_carried_out_is_not_called_done(ex, monkeypatch):
+    run(dict(plan(stop=40.0, weight=.3, cap=2.0), exact=True))
+    held, said, amount = at._load()["held"]["INJ-USDT|short"], [], ex.pos[SHORT]
+    monkeypatch.setattr(ex, "_fill", lambda o: o.update(status="FILLED", executedQty=o["quantity"]))                # taken, nothing moves
+    at._run(at._reduce, "INJ-USDT", said.append, "INJ-USDT", "short", .5, said.append)
+    at._run(at._open, "INJ-USDT", said.append, dict(plan(kind="add", stop=40.0, weight=.3, cap=2.0, post="p2"), exact=True), said.append)
+    assert "hâlâ aynı görünüyor" in said[0] and "pozisyon büyümedi" in said[1] and len(said) == 2
+    assert at._load()["held"]["INJ-USDT|short"] == held and ex.pos[SHORT] == amount
+

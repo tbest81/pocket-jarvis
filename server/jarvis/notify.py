@@ -105,6 +105,9 @@ def _resend():
                     return
 
 
+_failing = [0.0, 0.0]                                             # the first and the last send in a row that the bridge did not take
+
+
 def _post(text):
     t = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text or "", flags=re.S)     # WhatsApp bold is *single*
     t = re.sub(r"(?m)^#{1,6}\s*(.+)$", r"*\1*", t)
@@ -112,7 +115,9 @@ def _post(text):
                                  headers={"Content-Type": "application/json"})
     try:
         urllib.request.urlopen(req, timeout=15).read()
+        _failing[:] = 0.0, 0.0
         return True
     except Exception as e:
+        _failing[:] = _failing[0] or time.time(), time.time()
         log("notify", "WhatsApp send failed:", str(e)[:150])
         return False

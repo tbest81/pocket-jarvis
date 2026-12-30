@@ -64,7 +64,8 @@ and a fake WhatsApp, so they need no keys and touch no real data; a test that as
 - **the real WhatsApp bridge code**, driven end to end against the real API (who may talk to Jarvis, voice notes,
   PDFs, messages queued while offline, messages I wrote while it was cut off)
 - the laptop's command parser (English, Turkish, misheard speech)
-- copy-trade instructions and the Telegram reader (their size from the card, limits, additions, cuts, closes, fake cards, albums, topics)
+- copy-trade instructions and the Telegram reader (their size from the card, limits, additions, cuts, closes, fake cards, albums, topics),
+  sentences as traders write them, and the real Telegram and Google libraries with broken answers
 - the trader history tool (positions rebuilt from old posts, simulation against hand-worked examples)
 - automatic orders against a fake BingX (coin quantities and rounding, the size limit, the stop check, unfilled and
   lost orders, the same post twice, additions, partial and full closes, the off switch); its lines are broken one by one to see

@@ -8,14 +8,16 @@ jarvis/config.py     settings (all personal values come from DATA/.env), model c
 jarvis/api.py        local HTTP API: POST /ask, GET /status (laptop HUD), plus routes added by skills
 jarvis/brain.py      one question -> one answer: direct commands, prompt, model + tools, honesty checks, history
 jarvis/llm.py        Gemini: racing several models, skipping models whose quota ran out, our own tool loop; a request that is never
-                     answered ends after 100 s (the library itself would wait for ever)
+                     answered ends after 100 s (the library itself would wait for ever); a broken connection or half an answer
+                     means the next model, only a request Google refuses is an error of ours
 jarvis/prompt.py     the single system prompt, built in a fixed order from the persona, rules, skills and memory
 jarvis/claims.py     detects "I did X" sentences and live-data questions that need a tool behind them
 jarvis/registry.py   loads skills in a fixed order; tool names must be unique or startup stops; a skill may add a NOW
                      line (e.g. "real orders are on") that is asked again for every prompt
 jarvis/memory.py     facts he asked Jarvis to remember; save_memory refuses when his message did not ask for it
 jarvis/events.py     problems noticed at runtime, for the self-check
-jarvis/storage.py    small JSON files, written atomically, with per-file locks; a damaged one is kept as .broken and he is told
+jarvis/storage.py    small JSON files, written atomically, with per-file locks; a damaged one is kept as .broken and he is told, also
+                     after another restart (health looks for these files, and whether the disk can be written at all)
 jarvis/spoken.py     trade commands said aloud: he is always asked "yes or no?" first
 jarvis/notify.py     sending him a WhatsApp message through the bridge; the last 40 it sent by itself are kept, so the
                      model can say what it did and why (recent_alerts)
@@ -125,9 +127,10 @@ Everything above reaches him through this server, so a dead server would be sile
 `JARVIS_HEARTBEAT_URL` (a healthchecks.io check, period 5 min, grace 5 min) every 2 minutes; when it stops for 10 minutes that
 service mails him. The first signal waits 2 minutes, so a Jarvis that crashes at every start does not look alive. The
 signal is `/fail` with one fixed sentence when WhatsApp has been cut off for 10 minutes (the bridge answers an empty `/media`
-with 503 then) or the self-check has been stuck for 20; it never carries personal data. If the watcher does not take the
-signal for 30 minutes he is told on WhatsApp, and `health?` always shows the last one. A restart or an update is too short
-to raise an alarm. While the server is down the stops on BingX stay, but closes of the traders are only seen when it is back.
+with 503 then), when it has refused every message for as long, or when the self-check has been stuck for 20; it never carries
+personal data. If the watcher does not take the signal for 30 minutes he is told on WhatsApp, and `health?` always shows the last
+one. A restart or an update is too short to raise an alarm. While the server is down the stops on BingX stay, but closes of the
+traders are only seen when it is back.
 
 ## WhatsApp bridge (`bridge/`)
 

@@ -68,12 +68,15 @@ def _history():
 
 
 def _remember(user_text, reply, via=None):
-    with storage.lock(HIST):
-        h = _history()
-        h += [["user", user_text], ["model", reply]]
-        storage.save(HIST, h[-60:])
-    storage.append_line(ARCHIVE, json.dumps({"t": datetime.datetime.now(config.TZ).isoformat(),
-                                             "u": user_text, "a": reply, "via": via or "wa"}, ensure_ascii=False))
+    try:
+        with storage.lock(HIST):
+            h = _history()
+            h += [["user", user_text], ["model", reply]]
+            storage.save(HIST, h[-60:])
+        storage.append_line(ARCHIVE, json.dumps({"t": datetime.datetime.now(config.TZ).isoformat(),
+                                                 "u": user_text, "a": reply, "via": via or "wa"}, ensure_ascii=False))
+    except OSError as e:                          # a full disk must not take the answer away: it may be that of "trade kapat"
+        log("brain", "not remembered:", repr(e)[:120])
 
 
 def note(user_text, reply, via=None):
@@ -190,12 +193,18 @@ def answer(text, doc_part=None, deep=None, via=None):
     return HONEST_FAIL
 
 
+# "Jarvis, trade dur" is the command, and so is "hemen trade kapat HOME": until 30 Dec both went to the model, and nothing was done
+NAME = re.compile(r"^\W*(?:(?:hey|hi|ok|okay)\W+)?jarvis\s*[,:;.!-]*\s+(?=\w)", re.I)              # ("Jarvis'le uğraşıyorum" is none)
+BEFORE_TRADE = re.compile(r"^\W*(?:(?:hey|hadi|ok|okay|tamam|l[üu]tfen|please|kanka|abi|hemen|acil|[şs]imdi|sen|bi|bir)\W+){1,4}"
+                          r"(?=trades?\W)", re.I)
+
+
 def ask(text, store=True, doc_part=None, via=None):
     """Full handling of one user message. Never raises; always returns something to say."""
     text = (text or "").strip()
     if not text:
         return "I did not catch that, sir."
-    said = text
+    said, text = text, BEFORE_TRADE.sub("", NAME.sub("", text))
     try:
         text, reply = spoken.before(text, via)  # money is never moved on a spoken sentence alone
     except Exception as e:                      # then a spoken one must not go on unasked; a typed one can

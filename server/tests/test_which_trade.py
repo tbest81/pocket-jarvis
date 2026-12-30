@@ -196,7 +196,7 @@ def test_a_copy_that_is_held_is_always_on_the_list():
 # ---------------------------------------------------------------- a second pair of eyes
 def test_a_cut_seen_on_a_card_needs_a_second_reading(monkeypatch):
     storage.save(ct.STATE, {"signals": [trade(size=1000.0)]})
-    monkeypatch.setattr(ct, "_resolve", lambda name: SYM)
+    monkeypatch.setattr(ct, "_resolve", lambda name, near=True: SYM if "ZEC" in name else name + "-USDT")
     asked = []
 
     def confirmed(again, **kw):
@@ -223,7 +223,7 @@ def test_a_cut_seen_on_a_card_needs_a_second_reading(monkeypatch):
     ([("ZEC", "short", False)], False), ([("ZEC", "long", False)], True), ([], True), ([("BTC", "short", False)], True),
     ([("ZEC", "short", False), ("ZEC", "long", False)], True), ([("ZEC", "short", False), ("ZEC", "long", True)], False)])
 def test_a_side_that_nothing_shows_needs_a_second_reading(monkeypatch, again, doubt):
-    monkeypatch.setattr(ct, "_resolve", lambda name: SYM)
+    monkeypatch.setattr(ct, "_resolve", lambda name, near=True: SYM if "ZEC" in name else name + "-USDT")
     monkeypatch.setattr(ct, "_read", lambda *a, **k: [{"name": n, "side": s, "closed": c} for n, s, c in again])
     it = post(name="ZECUSDT", new=True, pnl=None)
     ct._confirm_sides([it], ["card"], "yeni işlem")
@@ -231,7 +231,7 @@ def test_a_side_that_nothing_shows_needs_a_second_reading(monkeypatch, again, do
 
 
 def test_nobody_is_asked_about_a_side_the_post_itself_shows(monkeypatch):
-    monkeypatch.setattr(ct, "_resolve", lambda name: SYM)
+    monkeypatch.setattr(ct, "_resolve", lambda name, near=True: SYM if "ZEC" in name else name + "-USDT")
     monkeypatch.setattr(ct, "_read", lambda *a, **k: 1 / 0)
     sure, talk, closed = post(name="ZEC", new=True, pnl=None), post(name="ZEC", pnl=None), post(name="ZEC", closed=True, pnl=None)
     ct._confirm_sides([sure], ["card"], "ZEC short")

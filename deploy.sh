@@ -13,6 +13,11 @@ PY=/home/jarvis/venv/bin/python
 SRC="$(cd "$(dirname "$0")" && pwd)/server"
 WA=/home/jarvis/wa
 
+again() {                                                      # does this service come back by itself? "yes / yes"
+  if [ "$(systemctl show "$1" -p Restart --value)" != no ]; then printf 'yes / '; else printf 'NO / '; fi
+  if systemctl is-enabled -q "$1" 2>/dev/null; then echo yes; else echo NO; fi
+}
+
 case "$1" in
 install)
   # the new code is tested in app.new first; only if every test passes does it replace the current app
@@ -43,6 +48,7 @@ switch)
   systemctl daemon-reload && systemctl restart jarvis
   sleep 8
   journalctl -u jarvis -n 25 --no-pager -o cat
+  echo "--- starts again by itself after a crash / a reboot: Jarvis $(again jarvis), WhatsApp $(again jarvis-wa)"
   ;;
 bridge)
   [ -f "$APP/bridge/wa_bridge.mjs" ] || { echo "run install first"; exit 1; }

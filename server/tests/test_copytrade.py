@@ -467,6 +467,21 @@ def test_when_the_first_models_have_no_quota_left_the_others_read(monkeypatch):
     assert len(asked) == 5                                               # nobody left to ask the last time
 
 
+@pytest.mark.parametrize("first", ["", "{", "sorry", '{"trades": ["UNI"]}', '{"trades": {"symbol": "UNI"}}', "null",
+                                   llm.LLMBadRequest("400 image")])
+def test_an_answer_that_is_none_is_asked_for_elsewhere(monkeypatch, first):
+    """Empty, cut off, not in the form asked for, or a picture that one model refuses: the others may well read it."""
+    asked = []
+
+    def call(contents, models, **kw):
+        asked.append(models)
+        if len(asked) == 1 and isinstance(first, Exception):
+            raise first
+        return pytypes.SimpleNamespace(text=first if len(asked) == 1 else json.dumps([card("UNI", status="closed")]), candidates=[])
+    monkeypatch.setattr(llm, "call", call)
+    assert [it["name"] for it in ct._read([], "UNI kapattım")] == ["UNI"] and len(asked) == 2 and not set(asked[0]) & set(asked[1])
+
+
 def test_the_strong_models_read_first_and_others_look_again(bx):
     auto(bx, card("ZECUSDT", entry="100", new=True))
     assert bx.asked[0][0] == ct.config.STRONG_MODELS[0]
@@ -515,12 +530,20 @@ def test_a_close_read_with_the_wrong_direction_still_closes(bx, monkeypatch):
     assert acts[1] == ("close", "ZEC-USDT", "short", "Alfa") and "ZEC SHORT işlemini kapattı" in bx.said[-1]
 
 
+def _aged(hours):
+    st = ct._load()
+    for s in st["signals"]:
+        s.update(t=s["t"] - hours * 3600, written=s.get("written", s["t"]) - hours * 3600)
+    ct._save(st)
+
+
 def test_after_an_outage_closes_count_and_new_trades_are_only_told(bx, monkeypatch):
     acts = []
     monkeypatch.setattr(ct.autotrade, "submit", lambda actions, notify: acts.extend(actions))
     bx.reads = [card("UNIUSDT", entry="4.25", new=True)]
     assert ct.auto(["a card"], "x", "alfa_tg", bx.said.append, late=ct.LATE + 1) == 0 and not bx.asked   # too old: not even read
     auto(bx, card("ZECUSDT", entry="100", new=True))
+    _aged(13)                                                                                    # it was opened before the outage
     bx.reads = [card("UNIUSDT", entry="4.25", new=True), card("ZECUSDT", status="closed")]
     ct.auto(["a card"], "x", "alfa_tg", bx.said.append, late=3 * 3600)
     assert [a[:2] for a in acts[1:]] == [("close", "ZEC-USDT")] and len(ct._load()["signals"]) == 2
@@ -904,6 +927,18 @@ def test_he_is_not_told_what_does_not_concern_his_copies(mine):
     for text in ("$BTC stop oldu, piyasa kötü", "günaydın", "I go home", "Stop olmadan işlem almayın"):
         assert mine.post(text, who="alfa") == "", text
     assert mine.post("", card("UNIUSDT", entry="5"), who="alfa", pictures=["card"]) == ""              # the same card without a word
+
+
+def test_the_same_words_hours_later_are_news_again(mine, monkeypatch):
+    """Until 30 Dec a second "ekleme yaptım" about the same trade, word for word like the first, was passed over without a word to him."""
+    clock, real = [0.0], ct.time.time
+    monkeypatch.setattr(ct.time, "time", lambda: real() + clock[0])
+    said = []
+    for hours, src in ((0, "a"), (.2, "a"), (3, "b"), (3, "a"), (30, "b")):
+        clock[0], mine.reads, mine.said[:] = hours * 3600, [card("UNIUSDT")], []
+        ct.auto([], "UNI ekleme yaptım", "alfa", mine.said.append, src=src)
+        said.append("ne kadar eklediği belli değil" in " ".join(mine.said))
+    assert said == [True, False, False, True, True]
 
 
 def test_more_words_of_a_close_are_read_at_all(mine):
@@ -1361,6 +1396,7 @@ def test_an_opening_in_words_counts_as_the_older_one_in_the_other_chat_for_six_h
 @pytest.mark.parametrize("late,kinds", [(ct.LATE - 60, ["🆕", "✅", "✂️"]), (ct.LATE + 60, ["✅", "✂️"])])
 def test_an_old_post_still_tells_what_he_closed(chats, mine, late, kinds):
     _signals(("Alfa", "ZEC", "short", 500.0), ("Alfa", "UNI", "short", 4.25))
+    _aged(13)
     mine.price.update({"INIT-USDT": .24})
     mine.reads = [card("INITUSDT", entry=".24", price=".24", leverage="20", new=True), card("ZECUSDT", status="closed"),
                   card("UNIUSDT", closed_pct=50)]

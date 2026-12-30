@@ -121,10 +121,19 @@ def _prices():
     return out
 
 
+def _up(text):
+    """In capitals, "sui" and "SUİ" alike: Python knows no "İ" that is an "I"."""
+    return str(text or "").upper().replace("İ", "I")
+
+
+def _low(text):
+    return str(text or "").replace("İ", "i").lower()
+
+
 def _names(text):
     """'ANTUS(ANTHROPIC)' -> {'ANTUS', 'ANTHROPIC'}; 'UNIUSDT', 'UNI-USDT', '$UNI' -> {'UNI'}"""
     out = set()
-    for word in re.findall(r"[A-Z0-9]+", str(text or "").upper().replace("-USDT", " ").replace("/USDT", " ")):
+    for word in re.findall(r"[A-Z0-9]+", _up(text).replace("-USDT", " ").replace("/USDT", " ")):
         word = re.sub(r"USDT$", "", word) or word
         out.add(word)
     return out
@@ -138,14 +147,19 @@ def _single(word):
 ALIAS = {"OILWTI": "WTI", "XAUUSD": "XAU", "XAGUSD": "XAG", "USOIL": "WTI", "SPACEX": "SPCX"}     # what the traders write
 
 
-def _resolve(name):
+def _coin(it):
+    return _resolve(it["name"], not it.get("typed"))
+
+
+def _resolve(name, near_too=True):
     """The BingX contract for a name on a card. Stock contracts look like NCSKTSLA2USD-USDT there. Every word of the
-    name must fit: "Oil WTI" once found the HEATING OIL contract, because one word was enough."""
+    name must fit: "Oil WTI" once found the HEATING OIL contract, because one word was enough. near_too: a name that was read from a
+    picture may lack a doubled letter; one that he typed is meant as it stands ("$TOON" is not TON)."""
     raw = re.sub(r"\s*PERP(?:ETUAL)?\b", "", str(name or "").upper()).strip(" $#")
     want = {ALIAS.get(w, w) for w in _names(raw)} - {"USDT", "USD"}
     whole = re.sub(r"[^A-Z0-9]", "", raw)
     plain = re.sub(r"[-/]?USDT$", "", raw)                       # names without Latin letters exist too
-    best, found, near = 0, None, []
+    best, found, near, exact = 0, None, [], []
     for c in _contract_rows():
         sym = str(c.get("symbol", ""))
         if not sym.endswith("-USDT"):
@@ -154,15 +168,30 @@ def _resolve(name):
         inner = re.match(r"^NC[A-Z]{2}(.+?)2USD$", base)
         inner = inner.group(1) if inner else None
         shown = _names(c.get("displayName")) - {"USDT", "USD"}
-        if base == plain or base in want:
+        if base == plain:
             return sym
+        if base in want:
+            exact.append(sym)
         score = 3 if inner and (inner in want or inner == whole) else 2 if shown and want and (
             want <= shown or shown <= want) else 1 if re.sub(r"^10+(?=[A-Z])", "", base) in want else 0
         if score > best:                                         # 1: PEPE is listed as 1000PEPE
             best, found = score, sym
         if len(want) == 1 and base != plain and _single(base) == _single(min(want)) and len(base) > 2:
             near.append(sym)
-    return found or (near[0] if len(near) == 1 else None)
+    if exact:                                                    # "ETH/BTC" is neither of the two
+        return exact[0] if len(exact) == 1 else None
+    return found or (near[0] if near_too and len(near) == 1 else None)
+
+
+def _same_coin(a, b):
+    """"ZECUSDT" and "ZEC-USDT Perpetual"."""
+    return _names(a) == _names(b) or bool(_resolve(a)) and _resolve(a) == _resolve(b)
+
+
+def _meant(word, sym):
+    """Is it this contract he writes? "PEPE" is 1000PEPE there."""
+    name = _short(sym)
+    return bool(_names(word) & (_names(name) | _names(re.sub(r"^10+(?=[A-Za-z])", "", name)))) or word == name
 
 
 def _short(sym):
@@ -201,7 +230,7 @@ def _number(x):
 
 def _trader(*texts):
     for t in texts:
-        low = str(t or "").lower()
+        low = _low(t)
         for name, word in config.TRADERS.items():
             if word in low:
                 return name
@@ -224,21 +253,22 @@ def _to_scale(items, prices):
     """"7,643" is read as 7.643. Beside a number with decimals _thousands() sees that; when a card shows only whole ones
     (index, gold, bitcoin) nothing but the price on BingX does, and the trade was refused as "does not fit"."""
     for it in items:
-        now = prices.get(_resolve(it["name"]))
+        now = prices.get(_coin(it))
         for k in ("their_entry", "seen", "stop", "target"):
             it[k] = _thousands(it.get(k), now)
 
 
 def _items(text, hint=""):
     text = re.sub(r"^```(?:json)?|```$", "", (text or "").strip(), flags=re.M).strip()
-    out = []
-    for r in json.loads(text).get("trades") or []:
-        side = str(r.get("side", "")).lower()
-        if not r.get("symbol") or side not in ("short", "long"):
+    out, read = [], json.loads(text)
+    for r in read if isinstance(read, list) else read.get("trades") or []:
+        side, closed = str(r.get("side", "")).lower(), str(r.get("status")).lower() == "closed"
+        if not r.get("symbol") or side not in ("short", "long") and not closed:
             continue
+        side = side if side in ("short", "long") else "short"      # of a close: _closed_match() finds the one that is open
         entry, price = _number(r.get("entry")), _number(r.get("price"))
         entry, price = _thousands(entry, price), _thousands(price, entry)
-        out.append({"name": str(r["symbol"])[:40], "side": side, "closed": str(r.get("status")).lower() == "closed",
+        out.append({"name": str(r["symbol"])[:40], "side": side, "closed": closed,
                     "trader": _trader(hint) if _trader(hint) in TRADERS else _trader(r.get("trader")),
                     "their_entry": entry, "seen": price, "stop": _thousands(_number(r.get("stop")), entry, price),
                     "stop_pct": _number(r.get("stop_pct")), "target": _thousands(_number(r.get("target")), entry, price),
@@ -252,7 +282,7 @@ def _items(text, hint=""):
 
 def _signed(x):
     """'-7,832.98' -> -7832.98; None when there is no number."""
-    v = _number(x)
+    v = _number(abs(x) if isinstance(x, (int, float)) else x)
     return None if v is None else -v if "-" in str(x) else v
 
 
@@ -381,34 +411,41 @@ def _misread(side, entry, price, leverage, pct):
     """The card's own percentage must follow from its entry, price and leverage; if not, a digit was misread. The card
     counts with the mark price and shows the last price: they differ by up to 0.3%, times the leverage."""
     try:
-        shown = float(re.sub(r"[^0-9.+-]", "", str(pct)))
+        shown = [float(re.sub(r"[^0-9.+-]", "", str(pct))), _signed(pct) or 0.0]              # "1,234" % and "6,25" %
     except ValueError:
         return False
     if not (entry and price and leverage):
         return False
     real = _sign(side) * (price - entry) / entry * leverage * 100
-    return abs(real - shown) > 0.15 * abs(shown) + 0.3 * leverage
+    return all(abs(real - x) > 0.15 * abs(x) + 0.3 * leverage for x in shown)
 
 
-def _who(card, text, sender):
-    """Whose trade it is. Cards often show the group's own account ("their group") and the second one passes on the first one's X posts,
-    so after the name on the card comes the link in the text, then who wrote the post. The first one himself posts only his own.
-    "?" = neither of the two."""
+def _who(name, text, sender, pictured=True):
+    """Whose trade it is. The second one passes on the first one's X posts, and cards often show the group's own account: so the link in
+    the text counts first, then the name on the card, then who wrote the post. The first one posts only his own, unless his words name
+    the other one ("Beta closed his ZEC short") or the trade is that of a stranger whose post he links to. "?" = neither of the two.
+    name: as the model read it; without a picture it can only have been taken from the list of open trades it was given."""
+    links = re.findall(r"(?:twitter|x)\.com/(\w+)/", str(text or ""))
     if _trader(sender) == MAIN:
-        return MAIN
-    for t in (card, " ".join(re.findall(r"(?:twitter|x)\.com/(\w+)/", str(text or ""))), sender):
+        named = _trader(name)
+        if named in TRADERS and named != MAIN and config.TRADERS[named] in _low(text):
+            return named
+        same = re.sub(r"[\W_]", "", _low(name))
+        return "?" if same and any(re.sub("_", "", _low(h)) == same and _trader(h) != MAIN for h in links) else MAIN
+    for t in (" ".join(links), name if pictured else None, sender):
         if _trader(t) in TRADERS:
             return _trader(t)
     return "?"
 
 
-def _known(rows):
-    """What the model must know to understand "stop oldu" or "hepsini kapattım": the positions still open.
+def _known(rows, author=""):
+    """What the model must know to understand "stop oldu" or "hepsini kapattım": the positions still open, and whose words these are.
     rows: (trader, coin, side, entry), oldest first."""
     if not rows:
         return ""
     return ("Positions known to be open before this post, oldest first:\n" + "\n".join(
         "- %s: %s %s, entry %s" % (t, name, side, bingx._p(e) if e else "?") for t, name, side, e in rows[-40:]) +
+            ("\nThis post was written by %s." % author if author else "") +
             "\nIf the post says a position was closed or stopped out without naming the coin, it is the author's newest "
             "one that fits: return it as closed, with the name from this list. If it says ALL (shorts, longs) were "
             "closed, return each of that author's as closed except the ones it keeps; when it names a kept coin, the "
@@ -428,7 +465,9 @@ SHARE = re.compile(
     r"\b(?:bakiye|kasa|cüzdan|portföy)(?:m[ıiuü]n|n[ıiuü]n|[ıiuü]m[ıiuü]n|[ıiuü]n)\s+(?:yaklaşık\s+|sadece\s+)?"
     r"(?:(?P<of>\d{1,3})" + _Q + r"[dt][ea]\s+(?:1|bir)" + _Q + r"[iıy]\w*|(?:%|yüzde)\s?(?P<pct>\d{1,2}(?:[.,]\d+)?)" + _Q +
     r"\w{1,5}|(?P<half>yarısı\w*))(?P<rest>[^.!?\n]{0,60})", re.I)
-DID = re.compile(r"\b(?:aç|gir|al|ekle|shortla|longla|short|long)\w*[dt][ıiuü]m\b", re.I)
+# "I opened", and not "açmadım", "girmiştim", "kâr aldım", "stopu girişe aldım", "açtım mı"
+DID = re.compile(r"\b(?:açt|gird|ekled)[ıi]m\b(?!\s+m[ıi]\b)|\b(?:short|long)\w*[dt][ıiuü]m\b(?!\s+m[ıiuü]\b)"
+                 r"|\b(?:short|long|poz\w*|işlem\w*)\s+ald[ıi]m\b", re.I)
 
 
 def _share(text):
@@ -436,7 +475,7 @@ def _share(text):
     the model, and only when he says he DID it: "bakiyenizin %5'inden fazlasıyla girmeyin" is advice, not a size."""
     found = set()
     for m in SHARE.finditer(text or ""):
-        if DID.search(m.group("rest")):
+        if DID.search(m.group("rest")) and re.search(r"\bile\b|\w[iıuü]?yl[ae]\b", m.group(0), re.I):       # "with", not "%60 is idle"
             x = 1 / float(m.group("of")) if m.group("of") and int(m.group("of")) else 0.5 if m.group("half") else (
                 _number(m.group("pct")) or 0) / 100.0
             found.add(x)
@@ -451,14 +490,17 @@ def _read(parts, text, hint="", models=None, known=""):
     if text:
         prompt += "\n\nText sent with it:\n<<<\n%s\n>>>" % text[:3000]
     models, how = models or config.STRONG_MODELS[:2] + config.FAST_MODELS[:1], {"response_mime_type": "application/json"}
+    others = [m for m in dict.fromkeys(config.STRONG_MODELS + config.FAST_MODELS) if m not in models]
     try:
         resp = llm.call([*parts, prompt], models=models, deadline_s=60, extra_config=how)
-    except llm.LLMUnavailable:                    # their free quota of the day may be used up; each model has its own
-        others = [m for m in dict.fromkeys(config.STRONG_MODELS + config.FAST_MODELS) if m not in models]
+        items = _items(llm.text_of(resp), hint)
+    except (llm.LLMUnavailable, llm.LLMBadRequest, ValueError, AttributeError, TypeError) as e:
         if not others:
             raise
+        # the free quota of the day is used up (each model has its own), or the answer was none: empty, cut off, refused
+        log("copytrade", "asking other models:", repr(e)[:120])
         resp = llm.call([*parts, prompt], models=others, deadline_s=60, extra_config=how)
-    items = _items(llm.text_of(resp), hint)
+        items = _items(llm.text_of(resp), hint)
     for it in items:
         it["model"] = str(getattr(resp, "model_version", None) or "")
     opened = [it for it in items if not it["closed"]]
@@ -494,19 +536,20 @@ def _entry(s):
     return bingx._p(s["entry"]) if s.get("entry") else "?"
 
 
-def _their_stop(it):
+def _their_stop(it, price=None):
+    """price: of now, from which "stop %5" counts when he names no entry."""
     ref = it.get("their_entry") or it.get("seen")
     if it.get("stop") and not (ref and not 0.2 < it["stop"] / ref < 5):     # "0.036" for 0.0036: a typo, not a stop
         return it["stop"]
-    if it.get("stop_pct") and it.get("their_entry"):
-        return it["their_entry"] * (1 - _sign(it["side"]) * it["stop_pct"] / 100.0)
+    if it.get("stop_pct") and (it.get("their_entry") or price):
+        return (it.get("their_entry") or price) * (1 - _sign(it["side"]) * it["stop_pct"] / 100.0)
     return None
 
 
 def _stop(it, price):
     """(stop price or None, text). Their own stop where they put it; without one, a far one against disasters."""
     s = _sign(it["side"])
-    theirs = _their_stop(it)
+    theirs = _their_stop(it, price)
     if theirs:
         if s * (price - theirs) <= 0:
             return None, "⛔ Fiyat (%s) onların stopunu (%s) çoktan geçmiş" % (bingx._p(price), bingx._p(theirs))
@@ -584,7 +627,7 @@ def _card(it, sym, price, equity, st, head, enter=True):
                                                   "%.2f USDT" % equity, lev))
     lines.append("📍 %sşimdi %s" % ("Giriş %s · " % bingx._p(it["their_entry"]) if it.get("their_entry") else "", bingx._p(price)))
     if stop:
-        lines.append("🛡 Stop %s%s%s" % (bingx._p(stop), "" if _their_stop(it) else " (kendi yok, uzağa koydum)",
+        lines.append("🛡 Stop %s%s%s" % (bingx._p(stop), "" if _their_stop(it, price) else " (kendi yok, uzağa koydum)",
                                          " → " + _result(it, price, stop, size, lev, equity) if equity else ""))
     else:
         lines.append(stop_text)
@@ -628,7 +671,7 @@ def _facts(it, sym, price):
     "ratio", "day" (24h change), "place" (0 = the day's low, 100 = its high), "funding"}; unknown ones are None."""
     s, stop, target = _sign(it["side"]), _stop(it, price)[0], _target(it, price)
     f = {"away": s * (price / it["their_entry"] - 1) * 100 if it.get("their_entry") else None,
-         "stop": abs(price - stop) / price * 100 if stop else None, "own_stop": bool(_their_stop(it)),
+         "stop": abs(price - stop) / price * 100 if stop else None, "own_stop": bool(_their_stop(it, price)),
          "target": abs(target - price) / price * 100 if target else None,
          "ratio": abs(target - price) / abs(price - stop) if target and stop else None, "day": None, "place": None, "funding": None}
     try:
@@ -768,7 +811,16 @@ def _reposted(st, who, sym, side, entry):
                  and s["open"] and s.get("entry") and abs(s["entry"] / entry - 1) < 1e-4), None)
 
 
-def _closed_match(st, sym, it, src=""):
+def _finished(st, sym, it, old):
+    """The trade that is over and whose card this is, going by the entry on it; None when it may as well be of the open one (old)."""
+    entry = it.get("their_entry")
+    if not entry or old and _off(entry, old) < (0.03 if old.get("guess") else 0.01):
+        return None
+    return next((s for s in reversed(st["signals"]) if s.get("over") and not s["open"] and (s["symbol"], s["trader"]) == (sym, it["trader"])
+                 and not s.get("guess") and _off(entry, s) < 0.003), None)
+
+
+def _closed_match(st, sym, it, src="", text=""):
     """The position a closing post means. A closing card is sometimes read with the wrong direction: when they hold the
     coin only the other way round, that one is meant. Not when he has just closed the direction that was read, and this chat
     tells it for the first time (or at once again): then this is the same close told twice, and the other one is what he
@@ -777,39 +829,51 @@ def _closed_match(st, sym, it, src=""):
         ago = time.time() - s.get("over", 0)
         return s["symbol"] == sym and s["side"] == it["side"] and s["trader"] == it["trader"] and (
             ago < SAME_CUT or ago < OFFER and src not in s.get("ended", [src]))
-    old = _match(st, sym, it["side"], it["trader"])
-    if not old and not any(ended(s) for s in st["signals"]):
-        old = _match(st, sym, "long" if it["side"] == "short" else "short", it["trader"])
+    old, turned = _match(st, sym, it["side"], it["trader"]), "long" if it["side"] == "short" else "short"
+    said = _SAYS[it["side"]].search(text) and not _SAYS[turned].search(text)           # "ZEC longu kapattım" is not about a short
+    if not old and not said and not any(ended(s) for s in st["signals"]) and not _finished(st, sym, it, None):
+        old = _match(st, sym, turned, it["trader"])
         if old:
             it["side"] = old["side"]
     return old
 
 
-def _yours(sym, side, who, account):
+def _yours(sym, side, who, account, part=False):
     """A close or part close he must do himself: a position he opened by hand (28 Dec: he holds the first trader's short
     that way), or a copy while the automatic part is off. account: his positions on BingX, None when they could not be read."""
     key = "%s|%s" % (sym, side)
     h = autotrade._load()["held"].get(key)
     if h:
         return "" if autotrade.mode() != "off" or h.get("trader") not in (who, "?") else (
-            "\n⚠️ Otomatik kapalı, bunu ben kapatmıyorum. Kapatmam için: *trade kapat %s*" % _short(sym))
+            "\n⚠️ Otomatik kapalı, bunu ben kapatmıyorum. Kapatmam için: *trade kapat %s*%s" % (_short(sym), " (hepsini kapatır)" * part))
     if account is None:                                       # with the automatic part off the message says it already
         return "\n👉 Elle açtığın varsa BingX'ten sen kapat." if autotrade.note() else ""
     return "\n%s*Bu sende elle açık, ben dokunmam: BingX'ten sen kapat.*" % config.URGENT if key in _open_keys(account) else ""
 
 
-def _handle(items, prices, equity, auto_post, actions=None, post="", late=0, account=(), src="", text=""):
+def _in_order(items):
+    """"Closed it and went short again": the end of a trade comes before the new one in that coin, however the model listed them."""
+    both = [it for it in items if not it["closed"] and any(o["closed"] and _same_coin(o["name"], it["name"]) for o in items)]
+    return [it for it in items if it not in both] + both
+
+
+def _handle(items, prices, equity, auto_post, actions=None, post="", late=0, account=(), src="", text="", reshared=False):
     """The messages for one post's trades; remembers new ones, marks closes. auto_post: read from Telegram (only
     fresh positions get instructions there: an update on one never seen would come in at a price nobody traded).
     actions: a list that gets what autotrade should do with this post (Telegram posts only).
     late: seconds since it was written when Jarvis could not read it then: closes count, a new trade is only reported.
     src: the chat it was posted in; the same trade told in two chats is one trade."""
     x = types.SimpleNamespace(equity=equity, auto=auto_post, actions=[] if actions is None else actions, post=post, late=late,
-                              account=account, src=src, text=text, out=[], copies=autotrade._load()["held"],
+                              account=account, src=src, text=text, out=[], copies=autotrade._load()["held"], reshared=reshared,
                               idle=[])                         # idle: open copies this post was about, with nothing to do
     with storage.lock(STATE):
-        x.st = _load()
-        for it in items:
+        x.st, seen = _load(), []
+        for it in _in_order(items):
+            trade = (_coin(it) or it["name"], it["side"], it["trader"])
+            if auto_post and not it["closed"] and not it.get("part"):
+                if trade in seen:
+                    continue                                  # the same trade on a second card: his other account
+                seen.append(trade)
             _one(x, it, prices)
         autotrade.begin(x.actions)
         _save(x.st)
@@ -821,7 +885,7 @@ def _handle(items, prices, equity, auto_post, actions=None, post="", late=0, acc
 def _one(x, it, prices):
     """One position of the post. x: the post and what comes of it; here it gets what is known of this coin: sym, price, name, who, key."""
     st, text, src = x.st, x.text, x.src
-    sym = x.sym = _resolve(it["name"])
+    sym = x.sym = _coin(it)
     price = x.price = prices.get(sym) if sym else None
     who, name = x.who, x.name = it["trader"], _short(sym or it["name"])
     if price and it.get("seen") and not it["closed"] and not 0.5 < price / it["seen"] < 2:
@@ -830,7 +894,15 @@ def _one(x, it, prices):
             who, it["name"], bingx._p(it["seen"]), name, bingx._p(price)))
         return
     x.copied = x.auto and who in st["follow"] and not x.late and not it.get("waits")       # closes always count, whoever he follows now
-    old = (_closed_match(st, sym, it, src) if it["closed"] else _match(st, sym, it["side"], who)) if sym else None
+    old = (_closed_match(st, sym, it, src, text) if it["closed"] or it.get("part") else _match(st, sym, it["side"], who)) if sym else None
+    past = x.auto and (it["closed"] or it.get("part")) and (_finished(st, sym, it, old) or (
+        old if old and x.late and old.get("written", old["t"]) > time.time() - x.late + 60 else None))
+    if past:
+        if any(k.split("|")[0] == sym for k in x.copies):
+            shown = " (giriş %s)" % bingx._p(it["their_entry"]) if it.get("their_entry") else ""
+            x.out.append("ℹ️ %s %s: daha önceki, bitmiş işleminden bahsediyor saydım%s, açık olana dokunmadım. Açık olanı kapattıysa: "
+                         "*trade kapat %s*" % (who, name, shown, name))
+        return
     x.key, now = "%s|%s" % (sym, it["side"]), time.time()          # (a closing card can be of the other side: _closed_match)
     x.says_new = (it.get("new") is True or DID.search(text) and not _CARRIES.search(text) and not _ADDS.search(text)) and (
         not (it["closed"] or it.get("part") or it.get("talk") or x.late) and not (
@@ -886,19 +958,32 @@ def _by_myself(x, else_he):
 def _he_cut(x, it, old):
     """He closed a part."""
     if not old and x.auto:
-        return
+        return _fits_nothing(x, it)
     if old and _same_cut(old, it["part"], x.src):
         x.out.append("ℹ️ %s %s: az önceki küçültmenin tekrarı saydım, ikinci kez kapatmadım." % (x.who, x.name))
         return
     x.out.append("✂️ %s %s %s pozisyonunun %%%g'ini kapattı%s.%s%s" % (
         x.who, x.name, it["side"].upper(), round(it["part"] * 100, 1), " (kart %s%%)" % it["pnl"] if it.get("pnl") else "",
-        _by_myself(x, " Sende de aynı oranda kapat."), _yours(x.sym, it["side"], x.who, x.account) if x.auto and x.sym else ""))
+        _by_myself(x, " Sende de aynı oranda kapat."), _yours(x.sym, it["side"], x.who, x.account, True) if x.auto and x.sym else ""))
     if old:
         if x.auto:
             x.actions.append(("reduce", x.sym, it["side"], it["part"], x.who))
         _cut(old, it["part"], x.src)
         if old.get("size"):                                        # so the next card is not read as a second cut
             old["size"] *= 1 - it["part"]
+
+
+def _fits_nothing(x, it):
+    """A close or a cut of a trade that is not known, while copies of this trader are open: it may be one of them, when BingX has no such
+    coin or when he did not name one. Until 30 Dec such a close was passed over without a word."""
+    mine, copy = _copies(x.who), next((k for k in x.copies if x.sym and k.split("|")[0] == x.sym), None)
+    if any(s["symbol"] == x.sym and s["trader"] == x.who for s in x.st["signals"]):
+        return                                                     # it is known, and over: the other chat has told so already
+    if copy and x.copies[copy].get("trader") != x.who:             # (the second one passes on words of the first one, too)
+        x.out.append("ℹ️ *%s, %s kapattığını yazdı.* Sendeki %s %s, %s'nun işlemi: ona dokunmadım.\n%s\n👉 Çıkmak istersen: *trade kapat %s*"
+                     % (x.who, x.name, x.name, copy.split("|")[1].upper(), x.copies[copy].get("trader"), _quote(x.text), x.name))
+    elif mine and (not x.sym or it.get("typed") and not _named(x.name, _up(x.text))):
+        x.out.append(_nothing_done(x.who, mine, x.text, unclear=True))
 
 
 def _he_closed(x, it, old):
@@ -917,6 +1002,7 @@ def _he_closed(x, it, old):
             x.who, x.name, side.upper(), " (kart %s%%)" % it["pnl"] if it.get("pnl") else "",
             _by_myself(x, " Sende açıksa kapat."), _yours(x.sym, side, x.who, x.account) if x.auto and x.sym else ""))
         return
+    _fits_nothing(x, it)
     for s in st["signals"]:                                        # the end of the older one is now told in this chat too
         if (s["symbol"], s["trader"], s["side"]) == (x.sym, x.who, side) and x.src not in s.get("ended", [x.src]):
             s["ended"].append(x.src)
@@ -971,22 +1057,25 @@ def _what_changed(x, it, old):
 def _he_goes_on(x, it, old):
     """A post about a trade that is known: an addition, a second entry, a cut seen on the card, or nothing new."""
     entry, title = it.get("their_entry"), "%s %s %s" % (x.who, x.name, it["side"].upper())
+    if not _their_stop(it, x.price) and old.get("stop") and x.price and _sign(it["side"]) * (x.price - old["stop"]) > 0:
+        it["stop"] = old["stop"]                                   # what he adds without a word about a stop has the one of the trade
     change, again = _what_changed(x, it, old)
     if again:
         x.out.append("ℹ️ %s: aynı işlemi başka yerde farklı rakamla (giriş %s) paylaştı, ikinci kez girmedim." % (title, bingx._p(entry)))
         return
     kind = change[0] if change else ""
     if kind == "late":
-        x.out.append("ℹ️ %s: ortalama girişi %s olmuş (önce %s). Ekleme eski, fiyat uzaklaşmış; kopyalamıyorum." % (
-            title, bingx._p(entry), _entry(old)))
+        x.out.append("ℹ️ %s: ortalama girişi %s olmuş (önce %s). %s" % (
+            title, bingx._p(entry), _entry(old), "Son eklemesinin kartı saydım." if old.get("added") else
+            "Ekleme eski, fiyat uzaklaşmış; kopyalamıyorum."))
         old["entry"] = entry
     elif kind == "again":
         head = "🔁 %s %s: %s, yeniden girmiş" % (x.who, x.name, it["side"].upper())
         old["offer"], it["fresh"] = _offer(it, "again"), (x.sym, x.price)
         x.out.append((_instruction(it, x.sym, x.price, x.equity, x.st, head, x.auto, x.copied) if x.price else head) +
                      _ask_him(x, old["offer"]))
-        old.update({"entry": entry, "t": time.time(), "stop": _their_stop(it), "src": x.src, "in": [x.src], "was": [],
-                    "at": {x.src: entry}, "added": False, "cuts": []})
+        old.update({"entry": entry, "t": time.time(), "stop": _their_stop(it, x.price), "src": x.src, "in": [x.src], "was": [],
+                    "at": {x.src: entry}, "added": False, "cuts": [], "written": time.time() - x.late})
         if x.copied and x.price:
             x.actions.append(("again", dict(_plan(it, x.sym, x.price, x.st, "again", x.post), total=False)))
     elif kind == "add":
@@ -999,7 +1088,7 @@ def _he_goes_on(x, it, old):
     elif kind == "cut":
         x.out.append("✂️ %s pozisyonunu %%%.0f küçültmüş (karttaki boyuttan).%s%s" % (
             title, change[1] * 100, _by_myself(x, " Sende de aynı oranda kapat."),
-            _yours(x.sym, it["side"], x.who, x.account) if x.auto else ""))
+            _yours(x.sym, it["side"], x.who, x.account, True) if x.auto else ""))
         if x.auto:
             x.actions.append(("reduce", x.sym, it["side"], change[1], x.who))
         _cut(old, change[1], x.src)
@@ -1028,9 +1117,12 @@ def _nothing_new(x, it, old):
         x.out.append("❓ *%s, %s %s kartı attı.* Listemdeki eski işlemiyle aynı rakam (giriş %s), yeni mi eski mi belli değil: "
                      "girmedim, Telegram'dan bir bak." % (x.who, x.name, it["side"].upper(), bingx._p(entry)))
         old["moved"] = now
-    if x.auto and (held or {}).get("trader") == x.who and _quote(x.text) not in ("«»", old.get("quoted")) \
+    words, told = _quote(x.text), old.get("quoted")                # the same words soon after, or in the other chat, are the same news
+    if isinstance(told, list) and told[0] == words and now - told[2] < (SAME_CUT if told[1] == x.src else ELSEWHERE):
+        words = "«»"
+    if x.auto and (held or {}).get("trader") == x.who and words != "«»" \
             and (not fresh or _CLOSES.search(x.text) or _MOVES.search(x.text) or _ADDS.search(x.text)):
-        old["quoted"] = _quote(x.text)
+        old["quoted"] = [words, x.src, now]
         if x.says_new:                                             # not doubled now, so not by its card either, here or in the other chat
             old.update(told=[x.src], moved=now, was=[*old.get("was", []), entry or x.price][-5:])
         x.idle.append((x.who, x.name, it["side"], x.says_new))
@@ -1071,21 +1163,36 @@ def _he_opened(x, it):
         return
     entry, late = it.get("their_entry"), x.late
     head = "%s %s: %s %s%s" % ("🆕" if x.auto else "📋", x.who, x.name, it["side"].upper(), "" if not late else
-                               " (%s önce atmış, o an okuyamadım)" % ("%d dk" % (late // 60) if late < 7200 else
-                                                                      "%d saat" % (late // 3600)))
+                               (" (%s önceki paylaşımı, yeni saymadım)" if x.reshared else " (%s önce atmış, o an okuyamadım)") % (
+                                   "%d dk" % (late // 60) if late < 7200 else "%d saat" % (late // 3600) if late < 172800 else
+                                   "%d gün" % (late // 86400)))
     if not x.sym:
         x.out.append(_instruction(it, None, None, x.equity, x.st, head))
         return
+    if x.copied and _shown_before(x, it):
+        x.copied = False
+        head += " ❓ bitmiş işlemiyle aynı giriş, eski kartı olabilir: kendim girmedim"
     offer, waits = _offer(it), bool(it.get("waits"))
     x.out.append(_instruction(it, x.sym, x.price, x.equity, x.st, head, x.auto, x.copied) + (
         "\n⏳ Limit emri koymuş, daha girmemiş olabilir; ondan kendim girmedim." if waits else "") + _ask_him(x, offer))
     x.st["signals"].append(dict({"trader": x.who, "symbol": x.sym, "side": it["side"], "open": True, "entry": entry or x.price,
-                                 "size": it.get("size"), "t": time.time(), "stop": _their_stop(it), "offer": offer, "src": x.src,
+                                 "size": it.get("size"), "t": time.time(), "stop": _their_stop(it, x.price), "offer": offer, "src": x.src,
                                  "guess": not entry, "told": [x.src], "in": [x.src], "moved": time.time(),
-                                 "at": {x.src: entry} if entry else {}}, **{"waits": True} if waits else {}))
+                                 "at": {x.src: entry} if entry else {}, "written": time.time() - x.late},
+                                **{"waits": True} if waits else {}))
     it["fresh"] = (x.sym, x.price)
     if x.copied:
         x.actions.append(("open", _plan(it, x.sym, x.price, x.st, "open", x.post)))
+
+
+def _shown_before(x, it):
+    """The card of a trade that is over, posted once more in the same chat. (In the other chat: _over().) The same entry to the last
+    digit is no accident when there are enough digits."""
+    entry = it.get("their_entry")
+    if not entry or _AFRESH.search(x.text) or len(re.sub(r"\D", "", bingx._p(entry)).strip("0")) < 4:
+        return False
+    return any(s.get("over") and not s["open"] and not s.get("guess") and _off(entry, s) < 1e-5 and (
+        s["symbol"], s["side"], s["trader"]) == (x.sym, it["side"], x.who) for s in x.st["signals"])
 
 
 def _offer(it, kind="open"):
@@ -1125,7 +1232,7 @@ def _confirm_cuts(items, parts, text):
     st = _load()
 
     def cut(it):
-        old = None if it["closed"] or it.get("part") else _match(st, _resolve(it["name"]), it["side"], it["trader"])
+        old = None if it["closed"] or it.get("part") else _match(st, _coin(it), it["side"], it["trader"])
         return bool(old) and (_change(old, it) or ("",))[0] == "cut"
     if not any(cut(it) for it in items):
         return
@@ -1136,7 +1243,7 @@ def _confirm_cuts(items, parts, text):
         again = []
     for it in items:
         if cut(it):
-            same = [a["size"] for a in again if _names(a["name"]) == _names(it["name"]) and a["side"] == it["side"] and a["size"]]
+            same = [a["size"] for a in again if _same_coin(a["name"], it["name"]) and a["side"] == it["side"] and a["size"]]
             if not same or abs(same[0] / it["size"] - 1) > 0.02:
                 log("copytrade", "unconfirmed size ignored:", it["name"], it["size"], same)
                 it["size"] = None
@@ -1192,16 +1299,23 @@ def _about(st, it, sym):
 
 
 # What the words of a post say more surely than the model; each was found by holding 287 real posts against what the code
-# would have done with them (29 Dec)
-_WHOLE = re.compile(r"\b(?:tamamen|tamamını|komple|hepsini|tümünü|kalan\w*)\s+(?:[^\s,.;]+\s+){0,4}?(?:kapa[dt]|kapatıyor)", re.I)
+# would have done with them (29 Dec). Only what he has DONE counts: "kalanını TP2'de kapatacağım" closed everything until 30 Dec
+_WHOLE = re.compile(
+    r"\b(?:tamam(?:en|ı|ını|ından)|komple|hepsi\w*|tümü\w*|kalan\w*|son (?:%\s?\d+\S*|yarı\w*|parça\w*|kısm\w*))\s+(?:[^\s,.;]+\s+){0,4}?"
+    r"(?:kapa(?:d|tt)[ıi][mk]?\b|kapatıyoru[mz]\b|kapand[ıi]\b|çıkt[ıi][mk]\b|satt[ıi][mk]\b|stop oldu\w*|stopland[ıi]\w*)"
+    r"|\bclosed (?:the |my )?(?:rest|remaining)\b|\b(?:rest|remaining)\b[^.\n]{0,30}\b(?:closed|stopped)\b", re.I)
 _ANNOUNCES = re.compile(r"\bbirazdan\b|\bilk (?:buraya|size|sizle)\b|\bönce (?:burada|buraya|size|sizle)\b", re.I)
+_ENDS = re.compile(r"\bkapa[tdn]|\bçık(?:[ıa]|t)|\bstop (?:ol|et|ye)|\bgüncelle|\bdüşünüyor|\banaliz", re.I)       # no word of a new trade
+_NOT_IN = re.compile(r"\b(?:girme|açma|alma|girmi|açmı)(?:d[ıi]|m[ıi]ş|yaca|yece|yor)\w*", re.I)
 _AFRESH = re.compile(_ANNOUNCES.pattern + r"|\btekrar|\byeniden\b|\byine\b", re.I)
 _CLOSES = re.compile(r"\bstop (?:oldu|etti|yedi)\w*|\bstopland[ıi]|\bstoplad[ıi]|\bkapa(?:d[ıi]|tt[ıi])[mk]\b|\bkapatıyoru[mz]\b"
+                     r"|\bkapat(?:[ıi]n|al[ıi]m|abil)\w*|\bçık(?:[ıi]n|al[ıi]m|[ıi]yoru[mz]|[ıi]ş yap)\w*"
                      r"|\bçıkt[ıi][mk]\b|\blik[iı]d?t?e? (?:oldu[mk]|etti)\b|\bpatlad[ıi][mk]?\b|\bkurtulun\b", re.I)
 _ADDED = re.compile(r"\bekleme yapt[ıi]", re.I)       # "ekledim" can also be "I added this one to my shorts"
 _ADDS = re.compile(r"\bekledi[mk]\b|\bekleme yapt[ıi]", re.I)
-_WAITS = re.compile(r"\blimit\w*|\bem(?:ir|ri)\w*\s+(?:\S+\s+){0,3}?(?:koy|bırak|bekl)", re.I)        # not filled yet (1 in 287 posts)
-_FILLED = re.compile(r"\bdol(?:du|muş)|\bgerçekleş|\btetiklen", re.I)
+_ORDER = r"\b(?:em(?:ir|ri)|order)\w*\s+(?:[^\s,.;]+\s+){0,3}?"
+_WAITS = re.compile(r"\blimit\w*|" + _ORDER + r"(?:koy|bırak|bekl|gir|ver|diz|yaz|var\b)", re.I)          # not filled yet (1 in 287 posts)
+_FILLED = re.compile(r"\bdol(?:du|du[mk]|muş\w*)\b|\bgerçekleş(?:ti|miş\w*)\b|\btetiklen(?:di|miş\w*)\b|\bfilled\b", re.I)
 _MOVES = re.compile(r"\bstop\w*\s+(?:[^\s,.;]+\s+){0,4}?(?:giriş|çek|taşı|güncelle)|\bgiriş\w*\s+stop", re.I)
 
 
@@ -1209,8 +1323,8 @@ def _by_the_words(items, parts, text):
     own, said = _own(text), [_number(x) for x in _NUMBER.findall(text)]
     signals = _load()["signals"] if parts else []
 
-    def among(v, numbers):
-        return any(x and abs(x / v - 1) < 0.005 for x in numbers)
+    def among(v, numbers):                                    # "65.000" and "65k" are 65 when read as a number
+        return any(x and min(abs(x / v - 1), abs(x * 1000 / v - 1)) < 0.005 for x in numbers)
     for it in items:
         # The preview of a link brings the trader's portrait along (9 of 69 pictures): a picture that gave no leverage, no
         # profit and no price that is new shows no position, and the post counts as one without a picture
@@ -1221,16 +1335,27 @@ def _by_the_words(items, parts, text):
             if it.get(k) and not among(it[k], said):          # not in the words: the entry of the older trade, copied from the list
                 it[k] = None
         it["waits"] = bool(_WAITS.search(own)) and not (       # he may never get in: then nobody would ever tell the end of it
-            it["closed"] or it.get("part") or it.get("pnl") or DID.search(own) or _FILLED.search(own))    # (a profit: he is in)
-        if it["closed"] and it.get("part") and _WHOLE.search(own):
+            it["closed"] or it.get("part") or it.get("pnl") or _FILLED.search(own)                  # (a profit: he is in)
+            or DID.search(re.sub(_ORDER + r"gir\w+", "", own, flags=re.I)))                         # "short emri girdim": not in yet
+        if it["closed"] and it.get("part") and _all_of_it(it, items, own):
             it["part"] = None                     # "I close the remaining 30% too" was carried out as a cut of 30%
-        if not it["closed"] and not it.get("part") and _ANNOUNCES.search(own):
+        if not it["closed"] and not it.get("part") and _ANNOUNCES.search(own) and not _ENDS.search(own):
             it["new"] = True                      # "HYPE long, I post it on X in a moment": said so only of new trades, 17 of 17
-        elif own != text and not parts and not DID.search(own) and not _named(_short(_resolve(it["name"]) or it["name"]), own):
+        elif own != text and not parts and not DID.search(own) and (_NOT_IN.search(own) or not _SAYS[it["side"]].search(own)):
             it["new"] = None                      # an answer: that a trade was opened stands in the older post
-        it["still"] = it["closed"] and not it.get("part") and any(
-            not o["closed"] and not o.get("part") and o.get("new") is not True and o["side"] == it["side"]
-            and o["trader"] == it["trader"] and _names(o["name"]) == _names(it["name"]) for o in items)
+        it["still"] = it["closed"] and not it.get("part") and any(        # (a cut of what is still open: the closed one is that part)
+            not o["closed"] and o.get("new") is not True and o["side"] == it["side"]
+            and o["trader"] == it["trader"] and _same_coin(o["name"], it["name"]) for o in items)
+
+
+def _all_of_it(it, items, own):
+    """Does he say that the rest is closed too? In a post about several coins only of the one named beside it."""
+    m = _WHOLE.search(own)
+    if not m:
+        return False
+    beside = re.split(r"[.;,\n]", own[:m.start()])[-1] + m.group(0)
+    named = [o for o in items if _named(_short(_coin(o) or o["name"]), _up(beside))]
+    return not named or any(_same_coin(o["name"], it["name"]) for o in named)
 
 
 def _quote(text, n=250):
@@ -1255,7 +1380,7 @@ def _nothing_done(who, trades, text, unclear=False, more=False):
             "Eklediğini söylüyor ama ne kadar eklediği belli değil" if _ADDS.search(text) else "Kapatma, küçültme ya da ekleme görmedim")
     return "%s\n%s%s\n👉 Çıkmak istersen: *trade kapat %s*" % (
         head, _quote(text), "\n🛡 Stopunu değiştirdiyse ben değiştirmem; seninki BingX'te olduğu yerde." if _MOVES.search(text) else "",
-        trades[0][0])
+        trades[0][0] if len(trades) == 1 else "COIN")
 
 
 def _way_out(who, text=""):
@@ -1295,9 +1420,11 @@ def _named(coin, text):
     return bool(re.search(r"[$#]%s(?:USDT)?\b" % n, text or "", re.I) or len(coin) > 1 and re.search(r"\b%s(?:USDT)?\b" % n, text or ""))
 
 
-def concerns(text):
-    """Does it name a coin of which a copy is open? Then even a post without any trading word is read."""
-    return any(_named(_short(k.split("|")[0]), text) for k in autotrade.held())
+def concerns(text, sender=""):
+    """Does it name a coin of which a copy is open, or is it by a trader of whom one is ("Zec bitti", "evet")? Then even a post without any
+    trading word is read."""
+    return any(_named(_short(k.split("|")[0]), text) for k in autotrade.held()) or bool(
+        sender and re.search(r"\w\w", _own(text)) and _copies(_who(None, _own(text), sender)))
 
 
 def _unread(items, text, sender):
@@ -1305,7 +1432,7 @@ def _unread(items, text, sender):
     own = _own(text)
     who = _who(None, own, sender)
     mine = _copies(who) if who in TRADERS else []
-    read = {_resolve(it["name"]) for it in items}
+    read = {_coin(it) for it in items}
     words = own if items else text                             # an answer about something else is not about the coins of the older post
     named = [(n, s) for n, s in mine if _named(n, words) and n not in {_short(x) for x in read if x}]
     if named:
@@ -1320,7 +1447,7 @@ def _confirm_sides(items, parts, text):
     when everything else on the post agrees with its side; when nothing does, or something does not, other models read
     the post again and must see the same side. If they do not, or cannot be asked, it["doubt"] keeps the order back."""
     todo = []
-    for it in (it for it in items if _resolve(it["name"]) and not it["closed"] and not it.get("part")):
+    for it in (it for it in items if _coin(it) and not it["closed"] and not it.get("part")):
         signs = it["signs"] = _side_signs(it, text)
         it["talk"], it["carries"] = _only_talk(it, parts, text), bool(_CARRIES.search(_own(text))) and not DID.search(_own(text))
         if not it["talk"] and not (signs and all(signs)):
@@ -1335,7 +1462,7 @@ def _confirm_sides(items, parts, text):
         log("copytrade", "side not confirmed:", repr(e)[:120])
         again = []
     for it in todo:
-        sides = {a["side"] for a in again if _names(a["name"]) == _names(it["name"]) and not a["closed"]}
+        sides = {a["side"] for a in again if _same_coin(a["name"], it["name"]) and not a["closed"]}
         it["doubt"] = sides != {it["side"]}
 
 
@@ -1422,11 +1549,11 @@ def _stranger(sender):
             "göremem; öyleyse Claude'a söyle, ayarı değiştirsin. Değilse bir şey yapma." % sender[:60].strip())
 
 
-def auto(parts, text, sender, notify, late=0, talk=True, src="", uid="", shown=()):
+def auto(parts, text, sender, notify, late=0, talk=True, src="", uid="", shown=(), reshared=False):
     """_auto(), written down."""
     row, seen = {"t": time.time(), "who": sender[:60], "src": src, "text": _quote(text, 400), "pictures": len(parts)}, {}
     try:
-        return _auto(parts, text, sender, notify, late, talk, src, uid, shown, seen)
+        return _auto(parts, text, sender, notify, late, talk, src, uid, shown, reshared, seen)
     except Exception as e:
         row["error"] = str(e)[:120]
         raise
@@ -1434,30 +1561,39 @@ def auto(parts, text, sender, notify, late=0, talk=True, src="", uid="", shown=(
         _diary(row, seen)
 
 
-def _auto(parts, text, sender, notify, late, talk, src, uid, shown, seen):
+def _auto(parts, text, sender, notify, late, talk, src, uid, shown, reshared, seen):
     """A post telegram_watch found. Raises when reading or prices fail, so the watcher tries the post again.
     late: how many seconds ago it was written, when that was too long ago (the server was down). What they closed
     meanwhile must still be closed; a trade they opened is told but not entered (he can: "trade gir").
     uid: the post's own number, for the order ids: "INJ short" written again weeks later is a new trade, and until 29 Dec its
     order was taken for the old one sent twice, and silently left out.
-    shown: the pictures of an earlier post that this one answers; they say which coin it is about, but prove no new trade."""
+    shown: the pictures of an earlier post that this one answers; they say which coin it is about, but prove no new trade.
+    reshared: it was written just now, but it passes on a post that is late seconds old."""
     _expire()
     _keep_held()
-    if late > LATE and not any(s["open"] for s in _load()["signals"]):
+    if late > LATE and not reshared and not any(s["open"] for s in _load()["signals"]):
         return 0
     known = _known([(s["trader"], _short(s["symbol"]), s["side"], s.get("entry")) for s in _load()["signals"]
-                    if s["open"] and s["trader"] in TRADERS])
+                    if s["open"] and s["trader"] in TRADERS], _trader(sender) if _trader(sender) in TRADERS else "")
     own, pictures = _own(text), [*parts, *shown]
-    items = _read(pictures, text, known=known)      # the strong models: ~2 posts a day, held for days; 24 Dec: the
-    if any(i["misread"] or not _resolve(i["name"]) for i in items):      # fast one missed closes. Then a second look
-        items = _read(pictures, text, models=config.STRONG_MODELS[1:] + config.FAST_MODELS, known=known) or items
+
+    def read(**who):
+        got = _read(pictures, text, known=known, **who)
+        for it in got:
+            it["typed"] = not pictures
+        return got
+    items = read()                                  # the strong models: ~2 posts a day, held for days; 24 Dec: the
+    if any(i["misread"] or not _coin(i) for i in items):      # fast one missed closes. Then a second look
+        again = read(models=config.STRONG_MODELS[1:] + config.FAST_MODELS)
+        items = again + [i for i in items if not again or not i["misread"] and _coin(i) and not any(        # a close, perhaps
+            _same_coin(i["name"], a["name"]) for a in again)]
     for it in items:
-        it["trader"] = _who(it["trader"], own, sender)
+        it["trader"] = _who(it["trader"], own, sender, bool(parts))
     others = [it["name"] for it in items if it["trader"] not in TRADERS]
     if others:
         log("copytrade", "someone else's trade ignored:", *others, sender[:60])
-    items = [it for it in items if it["trader"] in TRADERS and (late <= LATE or it["closed"] or it.get("part"))]
-    also = [m for m in (_unread(items, text, sender), others and _stranger(sender)) if m]
+    items = [it for it in items if it["trader"] in TRADERS and (late <= LATE or reshared or it["closed"] or it.get("part"))]
+    also = [m for m in (_unread(items, text, sender), others and _trader(sender) not in TRADERS and _stranger(sender)) if m]
     if not items:
         for m in also:
             notify(m)
@@ -1469,7 +1605,7 @@ def _auto(parts, text, sender, notify, late, talk, src, uid, shown, seen):
     _confirm_sides(items, pictures, text)           # the only-reported ones too: he may let me in with "trade gir"
     actions = []
     msgs = _handle(items, prices, _equity(), auto_post=True, actions=actions, post=uid or (sender + "|" + text)[:300], late=late,
-                   account=_account(), src=src, text=own)
+                   account=_account(), src=src, text=own, reshared=reshared)
     seen.update(actions=actions, msgs=msgs)
     for m in msgs + also:
         try:
@@ -1531,7 +1667,7 @@ def _cmd_text(text, m):
         "name": m.group("sym"), "side": m.group("side").lower(), "closed": False,
         "trader": _trader(body) if _trader(body) in TRADERS else "Sen", "their_entry": entry,
         "leverage": lev, "reason": "", "stop": None if pct else stop, "stop_pct": stop if pct else None,
-        "target": target, "new": True, "misread": False}])
+        "target": target, "new": True, "misread": False, "typed": True}])
 
 
 def _cmd_post(text, m):
@@ -1549,13 +1685,18 @@ def _cmd_share(text, m):
     return "Tamam: bir işlem stop olursa en fazla bakiyenin %%%g'i gider." % pct
 
 
+def _typed_trader(w):
+    """The trader he names in a command: by the short name all messages use, or by the word in the name of the account."""
+    return next((n for n in TRADERS if _low(n) == _low(w)), None) or _trader(w)
+
+
 def _cmd_bank(text, m):
     raw = m.group("v").rstrip(".,")
     if re.match(r"^\d{1,3}(?:[.,]\d{3})+$", raw):              # 100.000 is a hundred thousand here
         raw = re.sub(r"[.,]", "", raw)
-    who, v = _trader(m.group("who")), _number(raw)
+    who, v = _typed_trader(m.group("who")), _number(raw)
     if v and m.group("k"):
-        v *= 1000 if m.group("k").lower() in ("k", "bin") else 1e6
+        v *= 1000 if _low(m.group("k")) in ("k", "bin") else 1e6
     if not v or v < 1000:
         return "Örnek: trade kasa %s 800k" % MAIN.lower()
     with storage.lock(STATE):
@@ -1567,8 +1708,8 @@ def _cmd_bank(text, m):
 
 
 def _cmd_follow(text, m):
-    w = m.group("who").lower()
-    names = list(TRADERS) if w.startswith("iki") else [_trader(w)]
+    w = _low(m.group("who"))
+    names = list(TRADERS) if w.startswith("iki") else [_typed_trader(w)]
     with storage.lock(STATE):
         st = _load()
         st["follow"] = names
@@ -1668,7 +1809,7 @@ def _offers(st, word="", more=""):
     for s in reversed(st["signals"]):
         it = s.get("offer") or {"name": _short(s["symbol"]), "side": s["side"], "trader": s["trader"],      # stored before 28 Dec
                                 "their_entry": s.get("entry"), "stop": s.get("stop"), "kind": "open"}
-        if not s["open"] or time.time() - it.get("t", s["t"]) >= OFFER or word and not _names(word) & _names(_short(s["symbol"])):
+        if not s["open"] or time.time() - it.get("t", s["t"]) >= OFFER or word and not _meant(word, s["symbol"]):
             continue
         if who in TRADERS and s["trader"] != who or side and s["side"] != side.group().lower():
             continue
@@ -1731,13 +1872,13 @@ def _cmd_forget(text, m):
     word, held = m.group("sym"), autotrade.held()
     with storage.lock(STATE):
         st = _load()
-        s = next((s for s in reversed(st["signals"]) if s["open"] and _names(word) & _names(_short(s["symbol"]))
+        s = next((s for s in reversed(st["signals"]) if s["open"] and _meant(word, s["symbol"])
                   and "%s|%s" % (s["symbol"], s["side"]) not in held), None)
         if s:
             st["signals"].remove(s)
             _save(st)
     if not s:
-        inside = any(_names(word) & _names(_short(k.split("|")[0])) for k in held)
+        inside = any(_meant(word, k.split("|")[0]) for k in held)
         return "Silecek bir %s kaydı yok.%s" % (word.upper(), " İçinde olduğum işlemi unutmam, kapatmam için: trade kapat %s" % (
             word.upper()) if inside else "")
     return "🗑 %s %s %s kaydını (%s) sildim. Açık işlemlere dokunmadım." % (
@@ -2033,16 +2174,16 @@ RULE = ("COPY TRADES: you read the traders' (" + ", ".join(TRADERS) + ") Telegra
         "later is not: never promise that. When a post about an open copy led to nothing, your code tells him so with the trader's words. "
         "Give the numbers as they are, without adding risk warnings or advice he did not ask for.")
 _T = r"(?:trades?|[iİıI][sşSŞ]lem(?:ler)?)"         # "İ" listed by hand: re.I does not fold it
-_WHO = "|".join(r"(?:trader[_ ]?)?%s\w*" % re.escape(w) for w in config.TRADERS.values())
+_WHO = "|".join(r"(?:trader[_ ]?)?%s\w*" % re.escape(w) for w in sorted({*config.TRADERS.values(), *map(_low, config.TRADERS)}))
 CAPTION = re.compile(r"^\W*(?:%s|%s)\b" % (_T, _WHO), re.I)     # caption of a photo
 COMMANDS = [
     (re.compile(r"^\W*%s\W+(?:yard[ıi]m|help)\W*$" % _T, re.I), _cmd_help),
     (re.compile(r"^\W*%s\W+(?:durum\w*|status|rapor\w*)\W*$" % _T, re.I), _cmd_status),
     (re.compile(r"^\W*%s\W+(?:kontrol|check)\W*$" % _T, re.I), _cmd_check),
-    (re.compile(r"^\W*%s\W+(?:gir|onay)(?:\W+(?P<sym>[A-Za-z0-9]{1,20})(?P<more>(?:\W+(?:long|short|%s)){0,2}))?\W*$" % (_T, _WHO), re.I),
+    (re.compile(r"^\W*%s\W+(?:gir|onay)(?:\W+(?P<sym>\w{1,20})(?P<more>(?:\W+(?:long|short|%s)){0,2}))?\W*$" % (_T, _WHO), re.I),
      _cmd_enter),
     (re.compile(r"^\W*%s\W+(?:g[üu]nl[üu][kğ]\w*|diary)(?:\W+(?P<n>\d{1,2}))?\W*$" % _T, re.I), _cmd_diary),
-    (re.compile(r"^\W*%s\W+unut\W+\$?(?P<sym>[A-Za-z0-9]{1,20})\W*$" % _T, re.I), _cmd_forget),
+    (re.compile(r"^\W*%s\W+unut\W+\$?(?P<sym>\w{1,20})\W*$" % _T, re.I), _cmd_forget),
     (re.compile(r"^\W*%s\W+liq\W+(?P<x>\d+(?:[.,]\d+)?)\s*x?\W*$" % _T, re.I), _cmd_liq),
     (re.compile(r"^\W*%s\W+bire\s?bir\W*$" % _T, re.I), _cmd_exact),
     (re.compile(r"^\W*%s\W+(?:pay|oran|share)\W+%%?\s*(?P<pct>\d+(?:[.,]\d+)?)\s*%%?\W*$" % _T, re.I), _cmd_share),

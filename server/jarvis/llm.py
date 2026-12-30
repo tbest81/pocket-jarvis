@@ -11,6 +11,7 @@ Rules that make Jarvis predictable:
   the model answer prices and dates from memory. We raise, and the caller says so honestly.
 - Every call is counted per model and day (usage report).
 """
+import json
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as futures_wait
@@ -27,6 +28,7 @@ _count_lock = threading.Lock()
 
 TRANSIENT = ("429", "RESOURCE_EXHAUSTED", "500", "502", "503", "504", "UNAVAILABLE", "INTERNAL",
              "overloaded", "DEADLINE_EXCEEDED", "timed out", "Timeout", "404", "NOT_FOUND")
+NETWORK = ("httpx", "httpcore", "h11", "aiohttp", "requests", "urllib3")       # these report a broken connection as an error of their own
 
 
 class LLMUnavailable(Exception):
@@ -95,6 +97,17 @@ def _request(model, contents, config_obj):
     return resp, time.monotonic() - t0
 
 
+def _rejected(e):
+    """Is the request itself wrong: did Google refuse it, or could it not even be built? A connection that broke, half an answer or a page
+    instead of one is something else: until 30 Dec one dropped connection counted as a mistake in the request, no other model was
+    asked, and the trader's post that was being read was passed over."""
+    code = getattr(e, "code", None)
+    if isinstance(code, int):
+        return 400 <= code < 500 and code not in (404, 408, 409, 425, 429, 499)
+    broken = isinstance(e, (OSError, json.JSONDecodeError)) or type(e).__module__.startswith(NETWORK)
+    return not broken and not any(t in str(e) for t in TRANSIENT)
+
+
 def race(contents, *, models, deadline_s, config_obj=None, hedge_after=None):
     """One model request, raced: the first model starts; every hedge_after seconds without an answer (or at
     once after a busy/limit error) the next model in the chain joins; the first good answer wins.
@@ -127,7 +140,7 @@ def race(contents, *, models, deadline_s, config_obj=None, hedge_after=None):
                 _count(model, limited)
                 if limited:
                     _rest(model)
-                if not any(t in msg for t in TRANSIENT):
+                if _rejected(e):
                     log("llm", "REQUEST REJECTED (bug):", model, msg[:300])
                     events.record("bug", "Gemini rejected the request: " + msg[:150])
                     raise LLMBadRequest(msg[:300])
@@ -138,6 +151,7 @@ def race(contents, *, models, deadline_s, config_obj=None, hedge_after=None):
                     next_hedge = time.monotonic() + hedge_after
                 continue
             _count(model, False)
+            events.ok("model")
             log("llm", "%s answered in %.1fs" % (model, secs))
             return resp, model
         if not done and queue and time.monotonic() >= next_hedge:

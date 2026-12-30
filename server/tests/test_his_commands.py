@@ -5,6 +5,7 @@ import copy
 import os
 import random
 import re
+import subprocess
 import sys
 import types
 
@@ -147,3 +148,58 @@ def test_every_command_he_is_told_to_write_does_it(monkeypatch, start):
                             wrong.append("seed %d: %s\n  -> trade %s %s%s: %s" % (seed, text, verb, coin, more, said))
     assert not wrong, "\n".join(wrong[:5])
     assert tried["gir"] > 40 and tried["kapat"] > 5, tried
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    """What reaches the model; a command never does."""
+    reached = []
+    registry.load(["market", "bingx", "autotrade", "copytrade", "reminders"])
+    monkeypatch.setattr(brain, "answer", lambda text, *a: reached.append(text) or "the model")
+    monkeypatch.setattr(at, "_creds", lambda: ("k", "s"))
+    storage.save(at.STATE, {"mode": "live"})
+    return reached
+
+
+@pytest.mark.parametrize("text", ["trade dur", "jarvis trade dur", "Hey Jarvis, trade dur", "lütfen trade dur", "hemen trade dur",
+                                  "ok kanka trade dur!"])
+def test_his_name_or_a_please_in_front_changes_nothing(asked, text):
+    assert "durdu" in brain.ask(text, store=False) and at.mode() == "off" and not asked
+
+
+def test_what_only_looks_like_a_command_does_nothing(asked):
+    for text in ("alo burda trade dur", "bence artık trade kapat ZEC", "trade dur ya kardeşim yeter artık"):
+        assert "Bu komutu anlamadım, hiçbir şey" in brain.ask(text, store=False) and at.mode() == "live" and not asked
+    for text in ("Jarvis'le uğraşıyorum", "trade dur ne demek?", "Jarvis nasılsın"):
+        assert brain.ask(text, store=False) == "the model"
+    assert asked == ["Jarvis'le uğraşıyorum", "trade dur ne demek?", "nasılsın"]
+
+
+def test_a_full_disk_does_not_keep_a_position_open(asked, monkeypatch):
+    """Until 30 Dec "trade kapat" answered "I cannot reach my brain" then, and nothing was closed."""
+    storage.save(at.STATE, {"mode": "live", "held": {
+        "INJ-USDT|short": {"entries": 1, "notional": 20, "trader": "Alfa", "stop": 40, "risk": 1}}})
+    jobs = []
+    monkeypatch.setattr(at, "_spawn", lambda fn, sym, *a: jobs.append((fn, sym)))
+
+    def full(name, text):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(storage, "write_text", full)
+    monkeypatch.setattr(storage, "append_line", full)
+    assert "Kapatıyorum: INJ SHORT" in brain.ask("trade kapat") and jobs == [(at._close, "INJ-USDT")]
+    at.submit([("close", "INJ-USDT", "short", "Alfa")], print)
+    assert jobs == [(at._close, "INJ-USDT")] * 2
+
+
+def test_a_trader_is_known_by_his_short_name_too(tmp_path):
+    """The names are read at the start, so this needs a Jarvis of its own: one whose traders' accounts are called differently."""
+    code = """import sys; sys.path.insert(0, %r)
+from jarvis import registry
+from jarvis.skills import copytrade as ct
+for said in ("trade takip beta", "trade takip Alfa", "trade takip beta_77", "trade kasa beta 2m", "trade takip gamma"):
+    print(*[fn(said, rx.search(said)) for rx, fn in ct.COMMANDS if rx.search(said)][:1])
+print(ct._load()["follow"], ct._load()["bank"])""" % os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, JARVIS_DATA=str(tmp_path), JARVIS_TRADERS="Alfa=alfa_the_first;Beta=beta_77")
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60).stdout.strip().split("\n")
+    assert ["sadece %s" % who in line for who, line in zip(("Beta", "Alfa", "Beta"), out)] == [True] * 3
+    assert "Beta'nun kasasını 2.000.000" in out[3] and out[4] == "" and out[5] == "['Beta'] {'Beta': 2000000.0}"

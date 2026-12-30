@@ -1,8 +1,11 @@
 """A model whose quota ran out is skipped for a while; one slow model step gives up after MODEL_WAIT seconds
 instead of making him wait for the whole deadline."""
+import json
 import os
 import socket
+import struct
 import sys
+import threading
 import time
 import types as pytypes
 
@@ -101,3 +104,62 @@ def test_a_request_that_is_never_answered_gives_its_thread_back(monkeypatch):
     with silent, pytest.raises(Exception) as e:
         llm.client().models.generate_content(model="a", contents="hi")
     assert 0.3 < time.monotonic() - t0 < 5 and any(t in repr(e.value) for t in llm.TRANSIENT)      # and the next model is asked
+
+
+GOOD = json.dumps({"candidates": [{"content": {"role": "model", "parts": [{"text": "ok"}]}, "finishReason": "STOP"}]}).encode()
+
+
+def _page(code, body, length=None):
+    return b"HTTP/1.1 %d X\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % (
+        code, length or len(body), body)
+
+
+def _error(code, status):
+    return _page(code, json.dumps({"error": {"code": code, "message": "no", "status": status}}).encode())
+
+
+@pytest.mark.parametrize("sent, taken", [
+    (b"", "b"), ("reset", "b"), (_page(200, GOOD[:40], len(GOOD)), "b"), (_page(200, b"<html>busy</html>"), "b"),
+    (_page(520, b"error"), "b"), (_error(499, "CANCELLED"), "b"), (_error(503, "UNAVAILABLE"), "b"),
+    (_error(429, "RESOURCE_EXHAUSTED"), "b"), (_page(200, GOOD), "a"),
+    (_error(400, "INVALID_ARGUMENT"), None), (_error(403, "PERMISSION_DENIED"), None)])
+def test_a_broken_connection_is_not_a_broken_request(monkeypatch, sent, taken):
+    """The library itself against a server on this machine that hangs up on model "a". Until 30 Dec that counted as a mistake in the
+    request: nobody else was asked, and a trader's post that was being read just then was passed over."""
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        while True:
+            try:
+                c = server.accept()[0]
+            except OSError:
+                return
+            asked = c.recv(1 << 20)
+            if b"/a:" not in asked.split(b"\r\n")[0]:
+                c.sendall(_page(200, GOOD))
+            elif sent == "reset":
+                c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            else:
+                c.sendall(sent)
+            c.close()
+    threading.Thread(target=serve, daemon=True).start()
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", "http://127.0.0.1:%d" % server.getsockname()[1])
+    monkeypatch.setenv("GEMINI_API_KEY", "none")
+    monkeypatch.setattr(llm, "_client", None)
+    monkeypatch.setattr(llm, "_resting", {})
+    with server:
+        if taken is None:
+            with pytest.raises(llm.LLMBadRequest):
+                llm.race("hi", models=["a", "b"], deadline_s=5)
+        else:
+            resp, model = llm.race("hi", models=["a", "b"], deadline_s=5)
+            assert (model, llm.text_of(resp)) == (taken, "ok")
+
+
+def test_nobody_there_is_not_a_broken_request_either(monkeypatch):
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("GEMINI_API_KEY", "none")
+    monkeypatch.setattr(llm, "_client", None)
+    with pytest.raises(llm.LLMUnavailable):                                    # "try again later", not "something in my set-up is broken"
+        llm.race("hi", models=["a", "b"], deadline_s=5)
+    assert llm._rejected(TypeError("a tool nobody can describe"))

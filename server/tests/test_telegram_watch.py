@@ -271,7 +271,7 @@ def look_again(client, seen):
 def test_a_post_changed_or_deleted_after_it_was_read_is_told_once(seen):
     """A wrong side put right, or "kapattım" written into the old post, was never noticed: only new messages are read."""
     _open_copy()
-    c = Client(msg(1, "$UNI Short"), msg(2, "$ZEC Short https://x.com/a/1"), msg(3, "", photo=True), msg(4, "günaydın"))
+    c = Client(msg(1, "$UNI Short"), msg(2, "$ZEC Short https://x.com/a/1"), msg(3, "", photo=True), msg(4, "👍"))
     check(c, seen)
     assert sorted(storage.load(tw.POSTS, {})) == ["-100/1", "-100/2", "-100/3"] and not look_again(c, seen)
     c.messages[0].message = "$UNI Long"
@@ -494,6 +494,28 @@ def test_reading_a_group_and_a_channel_says_whose_channel_it_is(monkeypatch):
     member[:] = [1]
     assert len(session()[1]) == 1                             # and again when it happens again
 
+    asked, clock = [], [time.time()]
+
+    async def silent(client, entity):
+        asked.append(1)
+        return set()
+
+    async def later(client, chat, entity, admins, notify):
+        clock[0] += 200
+        await check(client, chat, entity, admins, notify)
+    monkeypatch.setattr(tw, "_admins", silent)                # who the admins are cannot be read just now: the last list holds
+    monkeypatch.setattr(tw, "_check", later)
+    monkeypatch.setattr(tw.time, "time", lambda: clock[0])
+    member[:] = [1, 2]
+    for known in ({7}, set()):
+        looked.clear()
+        asked.clear()
+        with pytest.raises(Stop):
+            asyncio.run(tw._session(login, said.append))
+        assert looked == [("Group", known), ("News", None)]
+        assert len(asked) == (1 if known else 2)              # and without any list it is asked again in five minutes, not in an hour
+        tw._admins_of.clear()
+
 
 def _passed_on(m, **first):
     m.forward = pytypes.SimpleNamespace(**dict(dict(from_name=None, post_author=None, sender=None, chat=None), **first))
@@ -512,3 +534,158 @@ def test_a_post_that_is_only_passed_on_belongs_to_who_wrote_it(seen):
              _passed_on(msg(5, "$UNI Short")), msg(6, "$UNI Short")]          # 5: Telegram does not say whose it is
     check(Client(*posts), seen, admins=None, chat=his)
     assert [copytrade._who(None, t, s) for _, t, s in seen.calls] == ["?", "Beta", "Alfa", "?", "Alfa", "Alfa"]
+
+
+# ---------------------------------------------------------------- 30 Dec: a post may never hold up the reader for good
+def _telegram(monkeypatch, *messages):
+    """The library itself; only what Telegram's server would answer is made up."""
+    t = pytest.importorskip("telethon").types
+    from telethon import TelegramClient, functions as f
+    from telethon.sessions import StringSession
+    peer, date = t.PeerChannel(777), datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=30)
+    there = {i: t.Message(id=i, peer_id=peer, date=date, message=text, from_id=t.PeerUser(ADMIN), reply_to=reply)
+             for i, text, reply in messages}
+
+    async def ask(self, request, *a, **k):
+        if isinstance(request, f.messages.GetHistoryRequest):
+            found = [m for i, m in sorted(there.items(), reverse=True) if i > request.min_id and not 0 < request.offset_id <= i]
+        else:                                                                  # GetMessagesRequest, by number or "what this one answers"
+            ids = [getattr(there[i.id].reply_to, "reply_to_msg_id", 0) if isinstance(i, t.InputMessageReplyTo) else getattr(i, "id", i)
+                   for i in request.id]
+            found = [there.get(i) or t.MessageEmpty(id=i or 0, peer_id=peer) for i in ids]
+        found = found[:getattr(request, "limit", None)]
+        return t.messages.ChannelMessages(pts=1, count=len(found), messages=found, topics=[], chats=[], users=[])
+    monkeypatch.setattr(TelegramClient, "__call__", ask)
+    return TelegramClient(StringSession(), 1, "x" * 32), t.InputPeerChannel(777, 1), t
+
+
+@pytest.mark.parametrize("kind, older", [
+    ("a post here", "$BTC long 64k"), ("a deleted post", ""), ("a private message, quoted", "eth short 3k"),
+    ("another channel, quoted", "eth short 3k"), ("another channel", ""), ("a story", "")])
+def test_an_answer_to_anything_is_read_and_never_stops_the_reader(seen, monkeypatch, kind, older):
+    t = pytest.importorskip("telethon").types
+    head, date = t.MessageReplyHeader, datetime.datetime.now(datetime.timezone.utc)
+    quote = {"quote": True, "quote_text": "eth short 3k"}
+    client, entity, t = _telegram(monkeypatch, (5, "$BTC long 64k", None), (11, "kapattım", {
+        "a post here": head(reply_to_msg_id=5), "a deleted post": head(reply_to_msg_id=6), "a story": t.MessageReplyStoryHeader(
+            peer=t.PeerChannel(777), story_id=3), "another channel": head(reply_to_msg_id=5, reply_to_peer_id=t.PeerChannel(9)),
+        "another channel, quoted": head(reply_to_msg_id=5, reply_to_peer_id=t.PeerChannel(9), **quote),
+        "a private message, quoted": head(reply_from=t.MessageFwdHeader(date=date), **quote)}[kind]), (12, "$SOL short açtım", None))
+    storage.save(tw.STATE, {"-100": 10})
+    asyncio.run(tw._check(client, CHAT, entity, None, seen.said.append))
+    assert last() == 12 and [text for _, text, _ in seen.calls] == [
+        "kapattım" + (copytrade.REPLY % older if older else ""), "$SOL short açtım"]
+
+
+def test_a_post_telegram_does_not_hand_over_waits_and_is_then_passed(seen, monkeypatch):
+    """Until 30 Dec a picture that could not be fetched ended the connection again and again: nothing behind it was ever read."""
+    clock = [time.time()]
+    monkeypatch.setattr(tw, "time", pytypes.SimpleNamespace(time=lambda: clock[0], sleep=time.sleep))
+    c = Client(msg(3, "$UNI Short", photo=True), msg(4, "$ZEC Short"))
+    good = c.download_media
+
+    async def broken(m, file):
+        raise ValueError("a picture nobody can read")
+    c.download_media = broken
+    check(c, seen)
+    assert not seen.calls and last() == 0 and not seen.said                     # it is tried again first: it may be a close
+    clock[0] += 60
+    c.download_media = good
+    check(c, seen)
+    assert [text for _, text, _ in seen.calls] == ["$UNI Short", "$ZEC Short"] and last() == 4
+    c.messages, c.download_media = [msg(5, "$INJ Short", photo=True), msg(6, "$ETH Short")], broken
+    start, done = clock[0], len(seen.calls)
+    while last() == 4 and clock[0] - start < 3 * 3600:
+        clock[0] += 15
+        check(c, seen)
+    assert last() == 6 and seen.calls[done:] == [(0, "$ETH Short", seen.calls[-1][2])] and tw.KEEP_ON <= clock[0] - start < tw.KEEP_ON + 120
+    assert len(seen.said) == 2 and "$INJ Short" in seen.said[-1] and "okuyamadım" in seen.said[-1]
+
+
+def test_a_request_the_library_gives_up_does_not_end_the_reader(monkeypatch):
+    """Telethon cancels what still waits when it cannot connect any more: for asyncio that is no Exception."""
+    sessions, out = [], []
+
+    async def session(login, notify):
+        sessions.append(1)
+        waiting = asyncio.get_running_loop().create_future()
+        asyncio.get_running_loop().call_soon(waiting.cancel)
+        await waiting
+
+    def sleep(s):
+        out.append(s)
+        if len(out) > 3:
+            raise SystemExit
+    monkeypatch.setattr(tw, "_session", session)
+    monkeypatch.setattr(tw, "_login", lambda: {"session": "x", "chats": [CHAT]})
+    monkeypatch.setattr(tw, "time", pytypes.SimpleNamespace(time=time.time, sleep=sleep))
+    with pytest.raises(SystemExit):
+        tw._loop(pytypes.SimpleNamespace(notify=None))
+    assert len(sessions) == 3 and out[1:] == [60] * 3 and "tekrar deniyorum" in tw._info["state"]
+
+
+def test_every_word_of_a_trader_is_read_while_a_copy_of_his_is_open(seen, monkeypatch):
+    """"Zec bitti" or "evet" (to "did you close it?") holds no trading word: until 30 Dec such a post was never read, and he not told."""
+    _open_copy()
+    c = Client(msg(1, "bitti, sağlıcakla"), msg(2, "evet", reply=msg(0, "hocam kapattın mı", sender=MEMBER)), msg(3, "👍"))
+    check(c, seen)
+    assert [text.split("\n")[0] for _, text, _ in seen.calls] == ["bitti, sağlıcakla", "evet"]
+    storage.save(copytrade.autotrade.STATE, None)
+    check(Client(msg(4, "bitti, sağlıcakla")), seen)
+    assert len(seen.calls) == 2 and last() == 4
+
+
+def test_a_post_from_long_ago_that_is_passed_on_is_no_new_trade(seen):
+    def status(hours):
+        return "https://x.com/alfa_x/status/%d" % ((int((time.time() - hours * 3600) * 1000) - 1288834974657) << 22)
+    old, soon = msg(1, "$UNI Short"), msg(2, "$ZEC Short")
+    for m, days in ((old, 11), (soon, .1)):
+        m.forward = pytypes.SimpleNamespace(from_name="Alfa", post_author=None, sender=None, chat=None,
+                                            date=datetime.datetime.fromtimestamp(time.time() - days * 86400, datetime.timezone.utc))
+    said = []
+    seen_auto = copytrade.auto
+
+    def auto(*a, reshared=False, **k):
+        said.append(reshared)
+        return seen_auto(*a, **k)
+    copytrade.auto = auto
+    check(Client(old, soon, msg(3, "$INJ Short " + status(700)), msg(4, "$ETH Short " + status(4)), msg(5, "$BTC Short %s %s" % (
+        status(900), status(.1)))), seen)
+    assert said == [True, False, True, False, False] and [late // 3600 for late in seen.late] == [264, 0, 700, 0, 0]
+
+
+def test_of_a_link_with_a_film_only_the_picture_is_fetched(seen):
+    asked, m = [], msg(1, "$UNI Short", photo=True)
+    m.photo, m.document = "the picture", "a film of 45 MB"
+    c = Client(m)
+
+    async def fetch(what, file):
+        asked.append(what)
+        return b"jpg"
+    c.download_media = fetch
+    check(c, seen)
+    assert asked == ["the picture"] and seen.calls[0][0] == 1
+
+
+def test_telegram_that_never_answers_is_not_waited_for(monkeypatch):
+    """A question that is lost with its connection is never answered: a round waited for it a quarter of an hour, a start for ever."""
+    monkeypatch.setattr(tw, "ANSWER", .05)
+
+    async def never(*a, **k):
+        await asyncio.sleep(3600)
+
+    async def none(*a, **k):
+        await asyncio.sleep(3600)
+        yield
+    storage.save(tw.STATE, {"-100": 1})
+    silent = pytypes.SimpleNamespace(iter_messages=none, get_messages=never, download_media=never, get_participants=never)
+    with pytest.raises(asyncio.TimeoutError):
+        asyncio.run(asyncio.wait_for(tw._check(silent, CHAT, None, None, print), 5))
+    pytest.importorskip("telethon")
+    assert asyncio.run(asyncio.wait_for(tw._admins(silent, None), 5)) == set()
+    client = pytypes.SimpleNamespace(connect=never, is_user_authorized=never, disconnect=never)
+    monkeypatch.setattr("telethon.TelegramClient", lambda *a, **k: client)
+    monkeypatch.setattr("telethon.sessions.StringSession", lambda s: s)
+    with pytest.raises(asyncio.TimeoutError):
+        asyncio.run(asyncio.wait_for(tw._session({"session": "x", "api_id": 1, "api_hash": "x", "chats": [CHAT]}, print), 5))
+

@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 
-from .. import config, events
+from .. import config, events, notify
 from ..log import log
 
 EVERY = 300                    # seconds between checks
@@ -122,8 +122,27 @@ def _check_model():
 
 
 def _check_bugs():
-    bugs, files = events.since(EVERY * 2, "bug"), events.since(24 * 3600, "file")
-    return dict({"bug": "something in my set-up is broken: " + bugs[-1][2]} if bugs else {}, **{"file": files[-1][2]} if files else {})
+    """A request Google refuses (an expired key) stays a problem until a model has answered again, not until nobody asks for ten minutes."""
+    now = time.time()
+    bugs = [e for e in events.since(24 * 3600, "bug") if now - e[0] < EVERY * 2 or "Gemini" in e[2] and events.last_ok("model") < e[0]]
+    return {"bug": "something in my set-up is broken: " + bugs[-1][2]} if bugs else {}
+
+
+def _check_files():
+    """A damaged file begins anew (storage.load). That is seen here by the old one that was put aside: also after another restart."""
+    out, folder = {}, os.path.dirname(config.data_path("x"))
+    for name in os.listdir(folder):
+        if name.endswith(".broken") and time.time() - os.stat(os.path.join(folder, name)).st_ctime < 24 * 3600:
+            out["file"] = "%s was damaged and begins anew, what stood in it is gone (the old one is kept as %s)%s" % (
+                name[:-7], name, "; so the copying is switched OFF now and I no longer know which positions are my copies: look at BingX, "
+                "then write 'trade canlı'" if name.startswith("autotrade") else "")
+    try:
+        with open(os.path.join(folder, "health.tmp"), "w") as f:
+            f.write("x" * 5000)
+        os.remove(os.path.join(folder, "health.tmp"))
+    except OSError as e:
+        out["write"] = "I cannot write to my disk (%s): I forget everything new at the next restart" % (e.strerror or e)
+    return out
 
 
 def _check_server():
@@ -146,7 +165,8 @@ def _check_watch():
     return {}
 
 
-CHECKS = [_check_jobs, _check_prices, _check_bingx, _check_orders, _check_telegram, _check_model, _check_bugs, _check_server, _check_watch]
+CHECKS = [_check_jobs, _check_prices, _check_bingx, _check_orders, _check_telegram, _check_model, _check_bugs, _check_files, _check_server,
+          _check_watch]
 
 
 def problems():
@@ -193,6 +213,8 @@ def _beat(now):
     why = ""
     if now - _watch["wa"] > WA_DOWN:
         why = "Jarvis runs, but WhatsApp is not connected: its messages do not arrive."
+    elif notify._failing[1] - notify._failing[0] > WA_DOWN:
+        why = "Jarvis runs and WhatsApp is connected, but it takes none of its messages."
     elif now - _watch["checked"] > STUCK:
         why = "Jarvis runs, but its self-check is stuck."
     error = _signal(why)
@@ -233,7 +255,8 @@ def _step(ctx, st, now):
                 st["told"][key] = now
     for key in [k for k in st["told"] if k not in found]:
         del st["told"][key]
-        ctx.notify("Fixed, sir: the earlier problem (%s) is gone." % key)
+        if key != "file":                                          # what was lost stays lost, however old the news
+            ctx.notify("Fixed, sir: the earlier problem (%s) is gone." % key)
     local = datetime.datetime.fromtimestamp(now, config.TZ)
     if (local.hour, local.minute) >= DIGEST_AT and st["digest"] != local.date():
         st["digest"] = local.date()
