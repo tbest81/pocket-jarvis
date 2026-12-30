@@ -69,8 +69,9 @@ class Lap:
 
     def model(self, parts, **k):
         assert k["models"] == errand.HANDS and "gemini-3.5-flash" not in k["models"]
-        if parts[-1].startswith("Write this product search in English"):
-            self.translated.append(parts[-1].split("\n")[-1])
+        if parts[-1].startswith("What has to be typed into the search box of"):
+            self.translated.append(parts[-1])
+            assert parts[-1].endswith(" ->")
             return type("R", (), {"text": self.english})
         if parts[-1].startswith("This is a page of results of a shop"):
             self.compared.append(parts[0].inline_data.data.decode())
@@ -271,7 +272,8 @@ def test_a_site_is_known_however_it_is_written(site, known):
 def test_what_he_wants_from_amazon_is_looked_for_there(lap, site):
     start(lap, "Amazon'daki en ucuz USB-C kabloyu bulup aç.", "x", DONE, site=site, search="USB-C kablo")
     finish()
-    assert lap.did[0] == {"open": "https://www.amazon.it/s?k=USB-C+cable&s=price-asc-rank"} and lap.translated == ["USB-C kablo"]
+    assert lap.did[0] == {"open": "https://www.amazon.it/s?k=USB-C+cable&s=price-asc-rank"} and len(lap.translated) == 1
+    assert lap.translated[0].endswith("\nUSB-C kablo ->")
 
 
 @pytest.mark.parametrize("text, price", [
@@ -619,10 +621,116 @@ def test_several_steps_are_not_taken_for_one_click(lap, monkeypatch, said):
     assert brain.ask(said, store=False, via="pc-voice") == "From the model, sir." and not lap.did
 
 
+CHEAP_THERE = ["Amazon'daki en ucuz USB-C kabloyu bulup aç.", "Amazon'da USB-C kablo ara ve en ucuzunu seç.", "amazonda mouse bul",
+               "Amazon'daki en ucuz USB-C kablo-kabloyu bulup açar mısın?", "find the cheapest usb c cable on Amazon and open it",
+               "can you search for a desk lamp on amazon", "ebayde eski gameboy ara", "amazondan bana ucuz bir kulaklık bulsana",
+               "go to amazon and search for a keyboard", "Amazon'a gir, klavye ara"]
+
+
+@pytest.mark.parametrize("said", CHEAP_THERE)
+def test_a_plain_wish_in_a_shop_begins_without_the_model(shop, monkeypatch, said):
+    """30 Dec, 16:18: the model answered "Hemen yapıyorum, sir" and nothing was started."""
+    monkeypatch.setattr(llm, "run", lambda contents, **k: pytest.fail("the model was asked"))
+    shop.steps, shop.english = [DONE], "the thing"
+    out = brain.ask(said, via="pc-voice")
+    finish()
+    assert out in ("On it, sir.", "Bakıyorum, sir.") and brain.in_turkish(said) == (out == "Bakıyorum, sir.")
+    first, shop_name = shop.did[0]["open"], "ebay" if "ebay" in said else "amazon"
+    assert first.startswith(errand.SITES[shop_name][1] + "the+thing") and said in shop.translated[0] and "in English" in shop.translated[0]
+    assert bool(errand.CHEAPEST.search(said)) == ("price-asc" in first) == bool(shop.compared)
+
+
+@pytest.mark.parametrize("said", [
+    "Amazon hissesi ne durumda", "Amazon'dan gelen maili bul", "what do you think about Amazon", "open amazon", "amazonu aç",
+    "Amazon'a gir", "Amazon'daki siparişlerimi göster", "show my orders on amazon", "amazon ormanlarını göster", "find me a usb cable",
+    "youtube'da uzi aç", "Amazon'a bak bakalım ne kadar düşmüş", "Amazon'da kaç para bul", "did you find a cable on amazon?",
+    "Amazon'da ne arıyorsun, neden açtın", "close it and never open amazon", "Amazon'daki sepetimi aç",
+    "Amazon'da kulaklık güzel"])
+def test_anything_else_about_a_shop_is_for_the_model(shop, monkeypatch, said):
+    monkeypatch.setattr(llm, "run", lambda contents, **k: llm.Result("From the model, sir.", ["web_search"], "m"))
+    brain.ask(said, store=False, via="pc-voice")
+    assert not errand._now[0] and not shop.did
+
+
+def test_the_same_wish_twice_goes_on_with_the_first(shop):
+    shop.steps = [lambda lap: time.sleep(0.2) or DONE]
+    said = CHEAP_THERE[2]
+    assert brain.ask(said, via="pc") == "Bakıyorum, sir."
+    assert brain.ask(said, via="pc") == "Hâlâ bakıyorum, sir."
+    finish()
+    assert len([d for d in shop.did if d != "end"]) == 1
+
+
+@pytest.mark.parametrize("said, answer", [("Amazon'daki en ucuz USB-C kabloyu bulup aç", "USB-C kabloyu"), ("amazonda mouse bul", "mouse"),
+                                          ("go to amazon and search for a keyboard", "keyboard"), ("Amazon'a gir, klavye ara", "klavye")])
+def test_without_a_model_his_own_words_are_searched(shop, said, answer):
+    shop.english = ""
+    shop.steps = [DONE]
+    brain.ask(said, via="pc")
+    finish()
+    assert shop.did[0]["open"].split("k=")[1].split("&")[0] == answer.replace(" ", "+")
+
+
+def test_when_the_model_only_talks_the_job_begins_all_the_same(lap, monkeypatch):
+    """Any site he names, not only a shop: twice "I am doing it" and no tool, then the code begins it."""
+    said = []
+    monkeypatch.setattr(llm, "run", lambda contents, **k: said.append(contents) or llm.Result("Hemen yapıyorum, sir.", [], "m"))
+    lap.steps = [DONE]
+    assert brain.ask("Wikipedia'dan Paris sayfasını aç", via="pc-voice") == "Bakıyorum, sir." and len(said) == 2
+    finish()
+    assert lap.did[0] == {"open": "https://en.wikipedia.org"} and lap.told[-1][0]
+    lap.did.clear()
+    assert "sir" in brain.ask("saatin alarmını kur", via="pc-voice") and not errand._now[0]                    # nothing it could begin
+    assert brain.ask("binance'ı reddit'ten aç", via="pc-voice") and not lap.did and not errand._now[0]         # and never where money is
+    assert brain.ask("gmail'i aç", via="pc-voice") and not lap.did and not errand._now[0]                      # nor his mail
+    brain.ask("amazonu aç da kablo bul", via="pc-voice")
+    finish()
+    assert lap.did[0]["open"].endswith("k=USB-C+cable")           # in a shop it searches at once
+    lap.did.clear()
+    done = llm.Result("Hemen yapıyorum, sir.", ["web_search"], "m")
+    monkeypatch.setattr(llm, "run", lambda contents, **k: done)
+    assert brain.ask("Wikipedia'dan Paris sayfasını aç", via="pc-voice") == "Hemen yapıyorum, sir." and not lap.did
+    done.failed = True                                            # a tool was called and did not work: that is said, nothing else is begun
+    assert brain.ask("Wikipedia'dan Paris sayfasını aç", via="pc-voice") == brain.HONEST_FAIL_TR and not errand._now[0]
+
+
+def test_a_shop_the_model_goes_to_by_itself_is_compared_too(shop):
+    """It may begin elsewhere, and leave out the order: he wants the cheapest, so the code looks for that."""
+    search = {"do": "search", "site": "amazon.it", "text": "USB-C cable"}
+    start(shop, CHEAP, CHEAP, search, DONE)
+    finish()
+    assert shop.did[1]["open"].endswith("USB-C+cable&s=price-asc-rank") and shop.compared and errand._now == [None]
+    shop.did.clear(), shop.compared.clear()
+    start(shop, "Amazon'da bir kablo bul", "x", search, DONE)
+    finish()
+    assert shop.did[1]["open"].endswith("USB-C+cable") and not shop.compared
+
+
+def test_what_is_said_when_a_job_begins_is_not_shown_to_the_model_again(lap, monkeypatch):
+    """It looks there like an answer without a tool, and it learns to answer like that."""
+    storage.save(brain.HIST, [["user", "find a lamp"], ["model", "On it, sir."], ["user", "how are you"], ["model", "Fine, sir."],
+                              ["user", "kablo bul"], ["model", "Bakıyorum, sir."], ["user", "peki"], ["model", "Hemen yapıyorum, sir."],
+                              ["user", "(The job in the browser: kablo)"], ["model", "Kablo açık, sir."]])
+    texts = [c.parts[0].text for c in brain._contents("and now?")]
+    assert texts == ["how are you", "Fine, sir.", "(The job in the browser: kablo)", "Kablo açık, sir.", "and now?"]
+
+
 def test_a_promise_with_nothing_started_is_no_answer(monkeypatch):
     for reply in ("On it, sir.", "I am on it. I will let you know when it is done.", "Bakıyorum, bitince haber veririm."):
         assert brain._violation("find me a flight", reply, [])[0] == "claim"
         assert brain._violation("find me a flight", reply, ["do_in_browser"]) is None
+    for reply in ("Hemen yapıyorum, sir.", "Hemen, sir.", "Tabii, sir.", "Açıyorum, sir.", "Right away, sir.",
+                  "Certainly, sir, opening it now.", "I'm opening the page, sir.", "Kontrol ediyorum, sir.", "Let me check, sir.",
+                  "Arıyorum, sir.", "Hallediyorum.",
+                  "Elbette, birazdan açacağım, sir."):
+        for asked in ("Amazon'daki en ucuz kabloyu bulup aç", "can you open the page", "ışığı açar mısın?"):
+            assert brain._violation(asked, reply, [])[0] == "claim", (asked, reply)
+            assert brain._violation(asked, reply, ["pc_command"]) is None
+        for asked in ("kapıyı neden açtın", "do you check my trades?", "ne yapıyorsun, açıyor musun", "merhaba"):
+            assert not (brain._violation(asked, reply, []) or ["", ""])[1].startswith("says that you are doing it"), (asked, reply)
+    for reply in ("Bunu yapamıyorum, sir.", "I cannot open that, sir.", "Which page do you mean, sir?", "Neyi açayım, sir?",
+                  "You can open it from the menu at the top, sir."):
+        assert brain._violation("can you open the page", reply, []) is None
     for reply in ("I will tell you what I think, sir.", "It depends on it.", "I will let you know when he opens a new trade, sir.",
                   "Yeni işlem açılınca haber veririm, sir."):
         assert brain._violation("hm", reply, []) is None

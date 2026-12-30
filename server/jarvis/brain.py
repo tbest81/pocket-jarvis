@@ -119,7 +119,9 @@ def talk(n=10):
 
 
 def _contents(text, doc_part=None):
-    recent = _history()[-(config.HISTORY_MESSAGES - 1):]
+    rows = _history()
+    said = {i for i, (role, t) in enumerate(rows) if role == "model" and _ONLY_SAID.search(t)}
+    recent = [r for i, r in enumerate(rows) if i not in said and i + 1 not in said][-(config.HISTORY_MESSAGES - 1):]
     while recent and recent[0][0] == "model":
         recent.pop(0)
     contents = [llm.content(r, t) for r, t in recent] + [llm.content("user", text)]
@@ -139,6 +141,33 @@ _YAPTIM = re.compile(r"\b(?:kurdum|ayarlad[ıi]m|ekledim|kaydettim|sildim|iptal 
 _LATER = re.compile(r"\bI(?:'m| am) on it\b|^\W*on it\b|\bI(?:'ll| will) (?:let you know|tell you|report back|get back to you) "
                     r"(?:when|once|as soon as) (?:it is|it'?s|I(?:'m| am|'ve| have)) (?:done|finished|ready|found)\b|"
                     r"\bbitince (?:sana )?(?:haber ver|s[öo]yle|bildir)\w*", re.I)
+# "Hemen yapıyorum, sir" and nothing was started (30 Dec, 16:18): a short answer that only says he is at it, to a message that asks for
+# something to be done. ("Yes, I am checking them" to a question about what he does is none.)
+_AT_IT = re.compile(
+    r"\b(?:yap|a[çc]|ar|bul|bak|halled|ba[şs]l|ba[şs]lat|kontrol ed|g[öo]nder|g[öo]ster|kapat|[çc]al|kur|ekl|sil|getir|gir|gid|oynat|"
+    r"se[çc]|ilgilen|kar[şs][ıi]la[şs]t[ıi]r|durdur|yaz|ok|tar|incel|haz[ıi]rl|d[üu]zelt|ayarl|kayded|yoll|den)"
+    r"(?:[ıiuü]yorum|[ae]ca[ğg][ıi]m)\b|"
+    r"^\W*(?:(?:of course|certainly|sure|very well|as you wish|yes|okay|alright|sir)\W+)*(?:on it|right away|at once|immediately|"
+    r"one moment|just a (?:moment|second)|doing (?:it|that|so)|let me (?:open|find|look|search|check|do|get|see)|opening|searching|looking|"
+    r"checking|starting|closing|playing|pausing|sending|finding|getting|i(?:['’]m| am) (?:doing|opening|searching|looking|checking|"
+    r"starting|sending|working|finding|getting|going to)|i(?:['’]ll| will) (?:do|open|search|look|find|check|start|send|get|play|close|"
+    r"take care|see to))\b|^\W*(?:hemen|derhal|tabii(?: ki)?|elbette|olur|peki)(?:\W+(?:hemen|sir|efendim))*\W*$", re.I)
+_ASKS_TO = re.compile(
+    r"\b(?:open|find|search|look (?:for|up)|play|close|send|set|show|go to|check|get|start|stop|pause|write|add|delete|remove|compare|buy|"
+    r"a[çc]\w*|bul\w*|ara|arat\w*|arar|[çc]al|[çc]alar|kapat\w*|g[öo]nder\w*|g[öo]ster\w*|kur|kurar|sil|siler|ekle\w*|oynat\w*|git|gir|"
+    r"gider|girer|bak|bakar|yap|yapar|yapsana|se[çc]\w*|kar[şs][ıi]la[şs]t[ıi]r\w*|durdur\w*|getir\w*|yaz|yazar)\b", re.I)
+_ASKS_WHAT = re.compile(r"^\W*(?:(?:hey|jarvis|so|and|but|ok|okay)\W+)*(?:are|do|does|did|is|was|were|have|has|had|why|what\w*|how|when|"
+                        r"who|which|where)\b|yor ?mu|\b(?:neden|niye|nas[ıi]l)\b", re.I)
+
+
+def asks_what(text):
+    """A question about what is, not something to be done."""
+    return bool(_ASKS_WHAT.search(text))
+
+
+# What he is told at once when a job begins, and his yes: said by code. In the history it looks like an answer without a tool, and the
+# model copies it.
+_ONLY_SAID = re.compile(r"^\W*(?:on it|bak[ıi]yorum|hemen(?: yap[ıi]yorum)?|right away|very well|tamam)\W+sir\W*$", re.I)
 # A tool that did nothing says FAILED. 30 Dec: "get off full screen" was no command of the laptop, and he heard "Exiting full screen now".
 # Any "not", "sorry" or question in the answer will do; only one without a doubt in it is held back.
 _ADMITS = re.compile(r"\b(?:not|cannot|never|nothing|no|none|unable|fail\w*|unfortunately|sorry|afraid|offline|unreachable|error|problem|"
@@ -164,6 +193,8 @@ def _violation(question, reply, called):
             return "claim", "says in Turkish that something was done, without calling any tool"
         if _LATER.search(reply):
             return "claim", "promises to do something later, without calling any tool"
+        if len(reply.split()) <= 12 and _AT_IT.search(reply) and _ASKS_TO.search(question) and not asks_what(question):
+            return "claim", "says that you are doing it, but no tool was called, so nothing happens"
         for rx in registry.LIVE:
             if rx.search(question):
                 return "live", "live-data question answered without any tool"
@@ -214,8 +245,10 @@ _TR = set("bir bi bu su ve ne neden niye nasil nasilsin kac kim nerede var yok m
           "seni benim senin bunu sunu simdi bugun yarin dun ama yani kanka evet hayir tamam lutfen tesekkurler tesekkur sagol merhaba "
           "selam naber gunaydin iyi hava saat sonra kadar lazim ac kapat goster yap soyle oku yaz acikla anlat tikla hangi olur olsun oldu "
           "ile daha gibi sey bak abi knk suan suanki okmu dimi yada zaten artik kendi hicbir hicbisi hersey buyur al napiyon napiyorsun "
-          "noldu nolur ise uzun kisa karda zararda acik kapali degil bulundu buldum actim".split())
-_TR_END = re.compile(r"\w{2,}(?:larim|lerim|[iu]yor\w*|[iu]yo[mn]|mak|mek|misin|imda|imde|dim|madi|medi|acak|ecek|[iu]n[iu]z)$")
+          "noldu nolur ise uzun kisa karda zararda acik kapali degil bulundu buldum actim bul ara gir gel peki eski yeni kur sil hadi "
+          "gonder getir durdur baslat".split())
+_TR_END = re.compile(r"\w{2,}(?:larim|lerim|[iu]yor\w*|[iu]yo[mn]|mak|mek|misin|imda|imde|dim|madi|medi|acak|ecek|[iu]n[iu]z)$|"
+                     r"\w{2,}'(?:[ae]|y[aeiu]|[dt][ae](?:n|ki)?|n?[iu]n?|y?l[ae]|n[ae])$")              # "Amazon'a", "Spotify'da"
 _EN = set("the is are am was what what's how who why when where which do does did you your my me i i'm it to of on in for and can could "
           "would should please open close show tell this that there have has now today about with any play a an not no yes thanks thank "
           "hello next price more see know think want need help good great sorry they we our from if then them these those her his".split())
@@ -223,10 +256,10 @@ _EN = set("the is are am was what what's how who why when where which do does di
 
 def _signs(text):
     """How many of its words are surely Turkish, and how many English. (A title or a name in the other language does not decide.)"""
-    words = re.findall(r"[\w']+", text or "")
+    words = re.findall(r"[\w']+", (text or "").replace("’", "'"))
     plain = [w.translate(_PLAIN).lower() for w in words]
     turkish = sum(bool(re.search("[ığşİĞŞöüçÖÜÇ]", w)) or p in _TR or bool(_TR_END.search(p)) for w, p in zip(words, plain))
-    return turkish, sum(p in _EN for p in plain)
+    return turkish, sum(p in _EN or bool(re.search(r"\w'(?:s|m|re|ve|ll|t|d)$", p)) for p in plain)
 
 
 def in_turkish(text):
@@ -294,8 +327,9 @@ def answer(text, doc_part=None, deep=None, via=None):
     problem2 = _violation(text, reply2, called2) or _hides_a_failure(res2)
     if reply2 and (problem2 is None or problem2[0] == "live"):
         return in_language(want, reply2, text)
-    log("brain", "still claims an action without a tool after retry -> honest failure")
-    return HONEST_FAIL_TR if in_turkish(text) else HONEST_FAIL
+    begun = None if res.called + res2.called else registry.instead(text)
+    log("brain", "still claims an action without a tool after retry -> " + ("begun by code" if begun else "honest failure"))
+    return begun or (HONEST_FAIL_TR if in_turkish(text) else HONEST_FAIL)
 
 
 # "Jarvis, trade dur" is the command, and so is "hemen trade kapat HOME": until 30 Dec both went to the model, and nothing was done

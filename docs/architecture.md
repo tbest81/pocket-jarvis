@@ -33,6 +33,7 @@ A skill is a plain module that may define:
 | `COMMANDS` | `(regex, handler)` answered directly, without the model ("usage?", "health?", "close doc") |
 | `CLAIMS` | sentences that count as "I did X" only if one of these tools ran |
 | `LIVE` | questions that must be answered with a tool (prices, my alerts ...) |
+| `INSTEAD` | does it by code when the model has twice only said that it is doing it |
 | `AHEAD` | `(fn(text), tool)`: a tool that is run before the model is asked, when the question needs it for sure; it may return a picture |
 | `SHOWS` | tools that put his screen before the model, so that the answer may describe what is on it |
 | `ROUTES` / `STATUS` | extra HTTP endpoints / fields of `GET /status` |
@@ -106,6 +107,11 @@ In a shop "the cheapest" is a step of its own (`_compared`): the model is asked 
 that fits, and until then no product is opened. What he says in Turkish is looked for there in English. When it wants to stop half way it is
 told once to go on by itself. What he is told at the end is in his language and calls him "sir" (`_polite`).
 
+A job begins without the model when the wish is plain (`_cmd_shop`: "find ... on Amazon"); shares, orders, mails and questions about Amazon are
+left to the model. For any other site the model has to call the tool, and once it only said "right away, sir" (30 Dec). So a short answer that
+says no more than that it is at it, with no tool called, is held back (`brain._AT_IT`) and asked for once more; the second time the code begins
+the job itself on the site he named (`INSTEAD`). The "on it, sir" said by code is left out of the history the model sees, or it copies it.
+
 "The newest video of ..." is not left to the eye: the first result of a search is the most relevant one. `laptop/youtube.py` asks YouTube for the
 channel of that name and its newest video (without Shorts), for a job and for "play the newest video of ..." alone; "cheapest" and "newest"
 elsewhere use the sorted search of the site (`SITES`).
@@ -125,7 +131,8 @@ that concerns everything else: the model has no order tool, only code sends orde
 3. `llm.run`: the model answers or asks for tools; each asked tool runs once; repeat until there is a text answer.
    Every model step is raced (`HEDGE_AFTER` 2.5 s) and limited (`MODEL_WAIT` 25 s); the whole answer has 45 s.
 4. Honesty check: an action claimed without its tool, or a live-data answer without any tool, is retried once
-   with a note; a false action claim that survives becomes an honest "I could not do that". Saying that
+   with a note; a false action claim that survives becomes an honest "I could not do that". "Right away, sir" with no tool called is such a
+   claim too. Saying that
    it changed its own rules or settings is always such a false claim: no tool does that.
 5. WhatsApp and the laptop use the same `/ask`, history, memory and commands, also the exact `trade ...` ones; `via` says where it
    came from (`pc` typed on the laptop, `pc-voice` spoken there, `wa-voice` a voice note, none typed on WhatsApp). On the laptop

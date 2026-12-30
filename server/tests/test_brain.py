@@ -246,7 +246,10 @@ def test_who_asks_aloud_waits_less(monkeypatch, spoken, wait):
     # typed without Turkish letters, as he does on WhatsApp
     ("suan baska bisi yok dimi", False, "tr"), ("islemlerim nasil", False, "tr"), ("abi hesaplamadi", False, "tr"), ("al knk", False, "tr"),
     ("napiyon", False, "tr"), ("suan islemler cakismaz yada sorun olmaz dimi", False, "tr"), ("how much did I lose today", False, "en"),
-    ("ok thanks", False, "en"), ("who is Ben Fero", False, "en")])
+    ("Amazon'a gir, klavye ara", False, "tr"), ("Amazon’da mouse bul", False, "tr"), ("Spotify'ın sesi", False, "tr"),
+    ("Amazon’da mouse", False, "tr"), ("he’s gone", False, "en"), ("uzi’yi bul", False, "tr"),
+    ("ok thanks", False, "en"), ("who is Ben Fero", False, "en"), ("it’s five o'clock", False, "en"),
+    ("let's see what's on, they've said we'd go", False, "en")])
 def test_which_language_he_speaks(text, aloud, lang):
     assert brain.language(text, aloud) == lang
 

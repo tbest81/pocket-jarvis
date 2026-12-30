@@ -9,6 +9,7 @@
     CLAIMS    [(compiled regex, {tool names})]  "the reply says X happened" -> one of these tools must have run
     LIVE      compiled regex: questions that must be answered with a fresh tool call
     SHOWS     {tool names} that put his screen before the model: "Spotify is playing" is then no claim that Jarvis did it
+    INSTEAD   fn(text) -> reply or None: does what he asks for when the model has twice only said that it does
     ROUTES    {"POST /path": handler(request_dict) -> response_dict}   extra HTTP endpoints
     STATUS    {"key": fn() -> json}   fields of GET /status (the laptop HUD)
     start(ctx)   background work (ctx.notify(text) sends him a WhatsApp message)
@@ -114,6 +115,16 @@ def ahead(text):
         except Exception as e:                      # too slow, or broken: then as before
             log("skills", "not read ahead:", tool.__name__, repr(e)[:100])
     return out
+
+
+def instead(text):
+    """What a skill does with this message by itself, and what he is told then; None: nothing."""
+    for mod in skills:
+        fn = getattr(mod, "INSTEAD", None)
+        said = fn(text) if fn else None
+        if said:
+            return said
+    return None
 
 
 def check_unique(tools):

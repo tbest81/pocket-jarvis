@@ -74,6 +74,7 @@ CHOOSE = """- "choose": "things", a list of the things on the page that have a p
 """  # noqa: E501
 # On a shop the cheapest is found in a step of its own: asked only for the prices, the model has nothing else to decide
 SHOPS = ("amazon", "ebay")
+ASK_FIRST = "?"                    # in place of the words to search for: they are taken from his sentence in the job itself
 COMPARE = """This is a page of results of a shop, on the laptop screen of the person who asks. He wants the cheapest: {job}
 His own words: {said}
 Write down what is offered there with a price, at most 12 things, the cheapest looking ones first. Answer only with JSON:
@@ -304,15 +305,29 @@ def _compared(job, look):
             "compared the prices of %d things; the cheapest that fits is “%s” for %.2f: opened it" % (len(things), label, price))
 
 
-def _english(text):
-    """What to look for in a shop, in English: there "kablo" finds little, and that little is dear."""
+def _search_words(site, text):
+    """What to type into the search box of that site for his request; in a shop in English, there "kablo" finds little and dear things."""
+    ask = ("What has to be typed into the search box of %s for this? Answer only with these words%s, without words like cheapest, newest, "
+           "find or open.\nExample: En ucuz kulaklığı bulup aç -> %s\n%s ->" % (
+               site, ", in English" if site in SHOPS else "", "headphones" if site in SHOPS else "kulaklık", text))
     try:
-        said = llm.text_of(llm.call(["Write this product search in English. Answer only with the words to search for:\n" + text],
-                                    models=llm.quick(HANDS), deadline_s=6, hedge_after=1.5))
+        said = llm.text_of(llm.call([ask], models=llm.quick(HANDS), deadline_s=6, hedge_after=1.5))
     except (llm.LLMUnavailable, llm.LLMBadRequest):
         said = ""
     said = " ".join(said.split("\n")[0].split()).strip(" \"'“”.")
-    return said if said and len(said.split()) <= 8 and not re.search(r"[{}\[\]:]", said) else text
+    return said if said and len(said.split()) <= 8 and not re.search(r"[{}\[\]:>]", said) else _bare(text) or text[:80]
+
+
+_NOT_WORDS = re.compile(
+    r"\b(?:(?:%s)(?:['’]?\w+)?|en|ucuz\w*|uygun\w*|yeni\w*|bul\w*|ara|arat\w*|arar|a[çc]\w*|se[çc]\w*|bak\w*|g[öo]ster\w*|getir\w*|"
+    r"bana|benim|i[çc]in|m[ıi]s[ıi]n|ve|sonra|[şs]u|bir?|l[üu]tfen|kanka|jarvis|hey|hadi|git|gir|the|a|an|on|in|at|to|from|for|me|my|and|"
+    r"then|it|please|can|could|you|cheap|cheapest|newest|latest|best|find|search|look|open|get|show|go|pick|choose|compare)\b"
+    % "|".join(NAMED), re.I)
+
+
+def _bare(text):
+    """The same without a model: his sentence without the words that are no thing; "" when nothing is left of it."""
+    return " ".join(re.findall(r"[\w-]+(?:['’]\w+)?", _NOT_WORDS.sub(" ", text)))[:80]
 
 
 def _polite(job, text):
@@ -341,6 +356,8 @@ def _checked(job, d):
         if kind == "search" and text:
             site = site if site and SITES[site][1] else "google"
             sort = str(d.get("sort") or "").lower()
+            if site in SHOPS and CHEAPEST.search(job.said + " " + job.what):
+                sort, job.compare = "cheapest", 3                 # how many pages of prices are looked at, at most
             if site == "youtube" and sort == "newest" and not TOPIC.search(job.said + " " + job.what):
                 return ({"newest": text}, job.say("Looking for the newest video of “%s”…", "“%s” kanalının en yeni videosu aranıyor…")
                         % text[:60], "opened the newest video of “%s”" % text)
@@ -437,10 +454,8 @@ def _first(job, first):
     if not first:
         return {}, "", ""                                         # with the page he has open: only look
     shop = first["do"] == "search" and _known(first["site"]) in SHOPS
-    if shop and job.tr:
-        first = dict(first, text=_english(first["text"]))
-    if shop and first["sort"] == "cheapest":
-        job.compare = 3                                           # how many pages of prices are looked at, at most
+    if first["text"] == ASK_FIRST or shop and job.tr:
+        first = dict(first, text=_search_words(_known(first["site"]), job.said if first["text"] == ASK_FIRST else first["text"]))
     try:
         return _checked(job, first)
     except Refused:                                               # a site it does not know: found by searching for it
@@ -596,16 +611,23 @@ def do_in_browser(job: str, site: str = "", search: str = "") -> str:
     if MONEY.search(job) or MONEY.search(said):
         return ("FAILED - nothing was done: exchanges, banks and payments are his alone, and trades are opened only by the copying itself. "
                 "Tell him so.")
+    words = said + " " + str(job)
+    named = [s for s in NAMED if re.search(r"\b" + s, words, re.I)]
+    if named and _known(site) in ("", "google") and not re.search(r"\bgoogle", said, re.I):
+        site = named[0]                                           # (30 Dec: "the cheapest ... on Amazon" was looked for on google first)
+        search = re.sub(r"\b%s\S*\s*" % site, "", search, flags=re.I).strip()
+    return _begin(job, site, search) or "STARTED already; it goes on. Tell him in a few words that you are on it."
+
+
+def _begin(job, site, search):
+    """Starts the job in a thread of its own; what he hears at once, None when these words have just started one."""
+    said = pc._said()
     with _lock:
         old = _now[0]
         if old and old.said == said and time.time() - old.t0 < 20:
-            return "STARTED already; it goes on. Tell him in a few words that you are on it."
+            return None
         new = Job(" ".join(str(job).split())[:600], said[:400], brain.CURRENT.get("via"))
         words = said + " " + new.what
-        named = [s for s in NAMED if re.search(r"\b" + s, words, re.I)]
-        if named and _known(site) in ("", "google") and not re.search(r"\bgoogle", said, re.I):
-            site = named[0]                                       # (30 Dec: "the cheapest ... on Amazon" was looked for on google first)
-            search = re.sub(r"\b%s\S*\s*" % site, "", search, flags=re.I).strip()
         sort = "newest" if NEWEST.search(words) else "cheapest" if CHEAPEST.search(words) else ""
         first = {"do": "search" if search else "open", "site": site or "google", "text": search, "sort": sort} if site or search else None
         if old:
@@ -614,6 +636,39 @@ def do_in_browser(job: str, site: str = "", search: str = "") -> str:
     log("errand", "%s: %r" % (new.id, new.what[:150]))
     threading.Thread(target=_work, args=(new, first), daemon=True, name="errand").start()
     return llm.Answer(new.say("On it, sir.", "Bakıyorum, sir."))
+
+
+# "Amazon'daki en ucuz USB-C kabloyu bulup aç", "find a usb cable on Amazon": there is nothing to think about, so it begins without the
+# model. (30 Dec, 16:18: the model answered "Hemen yapıyorum, sir" and started nothing.)
+_THERE = re.compile(r"\b(?P<a>amazon|ebay)(?:['’]?[dt][ae](?:ki|n)?|['’]?y?[ae])\b|"
+                    r"\b(?:on|in|to|from|at|search|check|open) (?P<b>amazon|ebay)\b", re.I)
+_LOOK_FOR = re.compile(r"\b(?:find|search|look for|open|get|show|compare|pick|choose|bul\w*|ara|arat\w*|arar|a[çc]\w*|se[çc]\w*|"
+                       r"g[öo]ster\w*|getir\w*|kar[şs][ıi]la[şs]t[ıi]r\w*)\b", re.I)
+_SOMETHING_ELSE = re.compile(
+    r"mail|posta|hisse|stock|\bshares?\b|borsa|nasdaq|amzn|grafi|chart|d[üu][şs][tm][üu]|y[üu]ksel|piyasa|market|"
+    r"ka[çc] (?:dolar|para|lira|euro)|"
+    r"sipari[şs]|\borders?\b|kargo|paket|package|deliver|haber|\bnews\b|prime|alexa|\baws\b|fatura|invoice|hesab|account|[şs]ifre|password|"
+    r"iade|return|refund|d[üu][şs][üu]n|think|(?:bu|this) (?:sayfa|page)|remind|hat[ıi]rlat|nedir|what is|orman|forest|river|nehri|\ball|"
+    r"ge[çc]mi[şs]|history|sepet|cart|basket|wish ?list|not (?:al|on)|de[ğg]il|[şs]irket|company|\bnever\b|n['’]t\b|\bnot\b|\bclose\b|"
+    r"kapat|\b(?:a[çc]|ara|bul|g[öo]ster|se[çc]|getir|yap)m[ae]\b", re.I)
+
+
+def _cmd_shop(text, m):
+    """Looks for something in a shop, when he plainly asks for that; anything else is for the model."""
+    there = _THERE.search(text)
+    if (not _LOOK_FOR.search(text) or _SOMETHING_ELSE.search(text) or MONEY.search(text) or brain.asks_what(text) or not _bare(text)):
+        return None
+    brain.CURRENT["text"] = text
+    said = _begin(text, (there.group("a") or there.group("b")).lower(), ASK_FIRST)
+    return said or ("Hâlâ bakıyorum, sir." if brain.in_turkish(text) else "I am still at it, sir.")
+
+
+def INSTEAD(text):
+    """The model has said twice that it is doing it, and has called nothing: a job on a site he names begins here. None: not my business."""
+    site = next((s for s in NAMED if SITES[s][1] and re.search(r"\b" + s, text, re.I)), "")
+    if not site or MONEY.search(text):
+        return None
+    return _begin(text, site, ASK_FIRST if site in SHOPS else "")
 
 
 # ---------------------------------------------------------------- what he says while it runs
@@ -651,7 +706,7 @@ def _cmd_stop(text, m):
     return job.say("Stopped, sir.", "Durdum, sir.")
 
 
-COMMANDS = [(browser.YES, _cmd_yes), (browser.NO, _cmd_no), (STOP, _cmd_stop)]
+COMMANDS = [(browser.YES, _cmd_yes), (browser.NO, _cmd_no), (STOP, _cmd_stop), (_THERE, _cmd_shop)]
 TOOLS = [do_in_browser]
 
 
