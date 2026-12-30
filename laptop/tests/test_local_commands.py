@@ -260,3 +260,60 @@ def test_a_slow_spotify_does_not_keep_the_microphone_waiting():
     t0 = time.time()
     assert m.music_on("") is False and time.time() - t0 < 5
     gate.set()
+
+
+class Spotify:
+    """What is on, and what it was asked to do; deaf: how many times it ignores "play"."""
+
+    def __init__(self, deaf=0, broken=0):
+        self.on, self.did, self.deaf, self.broken = {}, [], deaf, broken
+
+    def __call__(self, method, path, params=None, body=None):
+        if method == "GET":
+            return self.on
+        self.did.append((path.rsplit("/", 1)[1], (params or {}).get("state") or (body or {}).get("context_uri", "")))
+        if path.endswith("/play") and self.broken:
+            self.broken -= 1
+            raise RuntimeError("Spotify 404: not yet")
+        if path.endswith("/play") and self.deaf:
+            self.deaf -= 1
+        elif path.endswith("/play"):
+            self.on = {"is_playing": True, "context": {"type": "playlist", "uri": body["context_uri"]}}
+        return {}
+
+
+def player(tmp_path, **k):
+    m, calls = load(NEW, "lc_needle")
+    m.PLAYLIST, m._spotify, m._ensure_device, m._greet = str(tmp_path / "p.txt"), Spotify(**k), lambda: "pc", lambda *a: calls.append(a[0])
+    return m, calls
+
+
+def test_drop_my_needle_plays_his_playlist_from_a_random_song(tmp_path):
+    m, calls = player(tmp_path)
+    assert "this is my playlist" in m.handle("Drop my needle.") and not m._spotify.did and not calls          # not known yet
+    for on in ({}, {"context": None}, {"context": {"type": "album", "uri": "spotify:album:1"}}):
+        m._spotify.on = on
+        assert m.handle("This is my playlist.").startswith("I see no playlist")
+    m._spotify.on = {"is_playing": True, "context": {"type": "playlist", "uri": "spotify:playlist:his"}}
+    assert m.handle("This is my playlist.").startswith("Noted, sir")
+    for said in ("Drop my needle.", "drop the needle", "Play my playlist", "shuffle my playlist, please", "Play my music",
+                 "Drop the beat, Jarvis", "put on my songs on shuffle"):
+        m._spotify.on, m._spotify.did = {}, []
+        calls.clear()
+        assert m.handle(said) == "Playing your playlist." and calls == ["music"], said
+        assert m._spotify.did == [("play", "spotify:playlist:his"), ("shuffle", "true"), ("next", "")]
+    assert m.music_on("Playing your playlist.")
+
+
+@pytest.mark.parametrize("k, plays, reply", [({"deaf": 1}, 2, "Playing your playlist."), ({"broken": 1}, 2, "Playing your playlist."),
+                                             ({"deaf": 9}, 2, "I sent it to Spotify but it did not start.")])
+def test_a_spotify_that_has_just_started_is_asked_twice(tmp_path, k, plays, reply):
+    m, _ = player(tmp_path, **k)
+    (tmp_path / "p.txt").write_text("spotify:playlist:his")
+    assert m.handle("drop my needle") == reply and [d[0] for d in m._spotify.did].count("play") == plays
+
+
+@pytest.mark.parametrize("said", ["play my favorite song", "play needle and thread", "drop my position", "this is my song", "play music",
+                                  "my playlist is boring"])
+def test_what_does_not_mean_his_playlist(said):
+    assert not load(NEW, "lc_n")[0].NEEDLE.fullmatch(said) and not load(NEW, "lc_n")[0].THIS_ONE.fullmatch(said)

@@ -29,6 +29,7 @@ import youtube
 from common import DATA, setting
 
 TOKEN_FILE = os.path.join(DATA, "spotify_token.json")
+PLAYLIST = os.path.join(DATA, "playlist.txt")          # his own one, see "drop my needle"
 REDIRECT = "http://127.0.0.1:8888/callback"
 SCOPES = "user-modify-playback-state user-read-playback-state"
 
@@ -284,6 +285,52 @@ def spotify_play(query):
     return "I sent it to Spotify but it did not start."
 
 
+# "Drop my needle", as Tony Stark says it: his playlist, every time from another song.
+NEEDLE = re.compile(r"(?:(?:hey|ok|okay|please|jarvis),? )*(?:drop (?:my|the|a|me the|me a) (?:needles?|needless|noodles?|beat)|"
+                    r"(?:play|start|shuffle|put on) my (?:playlist|music|songs)(?:,? (?:on shuffle|shuffled?|randomly|at random))?)"
+                    r"(?:,? (?:please|jarvis|sir))*", re.I)
+THIS_ONE = re.compile(r"(?:(?:hey|ok|okay|please|jarvis),? )*(?:(?:this|that)(?: is|['’]?s) my playlist|"
+                      r"(?:save|remember|use) this playlist)(?:,? (?:please|jarvis|sir))*", re.I)
+
+
+def playlist_is():
+    """Keeps the playlist that is on now as his own: no link to copy, and Spotify needs no other permission for it."""
+    on = (_spotify("GET", "/me/player") or {}).get("context") or {}
+    if on.get("type") not in ("playlist", "collection") or not on.get("uri"):
+        return "I see no playlist on Spotify right now, sir. Start yours and tell me again."
+    with open(PLAYLIST, "w", encoding="utf-8") as f:
+        f.write(on["uri"])
+    return "Noted, sir. Say drop my needle, and I shuffle it."
+
+
+def playlist_play():
+    try:
+        with open(PLAYLIST, encoding="utf-8") as f:
+            uri = f.read().strip()
+    except OSError:
+        uri = ""
+    if not uri:
+        return "I do not know your playlist yet, sir. Start it on Spotify and tell me: this is my playlist."
+    _greet("music", "Welcome home, sir.", MUSIC_LATER)
+    dev = _ensure_device()
+    if not dev:
+        return "I could not reach Spotify. Please open it once."
+    for again in (False, True):                  # Spotify just started: it often ignores the first request
+        try:
+            _spotify("PUT", "/me/player/play", {"device_id": dev}, {"context_uri": uri})
+        except RuntimeError:
+            if again:
+                raise
+        for _ in range(8):
+            time.sleep(1)
+            st = _spotify("GET", "/me/player") or {}
+            if st.get("is_playing") and (st.get("context") or {}).get("uri") == uri:
+                _spotify("PUT", "/me/player/shuffle", {"state": "true"})
+                _spotify("POST", "/me/player/next")              # it begins with the first song: go to a random one
+                return "Playing your playlist."
+    return "I sent it to Spotify but it did not start."
+
+
 def _control(action, value=None):
     try:
         return _control_raw(action, value)
@@ -417,6 +464,10 @@ def open_target(name):
 
 
 def _handle(s, low):
+    if NEEDLE.fullmatch(low):
+        return playlist_play()
+    if THIS_ONE.fullmatch(low):
+        return playlist_is()
     m = re.fullmatch(r"(pause|stop)( the)?( music| song| playback)?", low)
     if m:
         return _song_or_video("pause", m.group(3))

@@ -90,6 +90,9 @@ is told where he asked (`POST /tell`: spoken by the voice loop, or shown in the 
 - When he moves the mouse, it waits until he lets go and looks again; when he goes on, it ends.
 - The two lite models decide (`HANDS`); the bigger ones are left for reading the traders' cards.
 
+**"Drop my needle"** plays his own playlist shuffled, from another song every time (`local_commands.playlist_play`; also "play my playlist").
+Which one it is he says once while it plays: "this is my playlist". Spotify needs no other permission for that.
+
 **He can cut in.** While Jarvis speaks, a thread listens for "hey jarvis" (`audio.Meanwhile`); his call ends the sentence and what he says
 next is a command. It only runs in the thread that reads the microphone anyway, and only his own voice counts.
 
