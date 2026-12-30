@@ -166,12 +166,12 @@ def race(contents, *, models, deadline_s, config_obj=None, hedge_after=None):
     raise LLMUnavailable(last)
 
 
-def call(contents, *, models, deadline_s, system=None, extra_config=None):
+def call(contents, *, models, deadline_s, system=None, extra_config=None, hedge_after=None):
     """A plain request without tools (transcription, learning ...). Returns the response."""
     cfg = dict(extra_config or {})
     if system is not None:
         cfg["system_instruction"] = system
-    return race(contents, models=models, deadline_s=deadline_s,
+    return race(contents, models=models, deadline_s=deadline_s, hedge_after=hedge_after,
                 config_obj=types.GenerateContentConfig(**cfg) if cfg else None)[0]
 
 

@@ -3,6 +3,7 @@
     TOOLS     functions Gemini may call (docstring = description, type hints = parameters)
     RULE      one paragraph added to the system prompt
     NOW       fn() -> str: one line on the present state, asked again for every prompt
+    AHEAD     [(fn(text) -> bool, tool)]  the model would call this tool anyway: it is run before the model is asked, one round less
     COMMANDS  [(compiled regex, handler(text, match) -> reply)]   answered directly, no model involved
     CLAIMS    [(compiled regex, {tool names})]  "the reply says X happened" -> one of these tools must have run
     LIVE      compiled regex: questions that must be answered with a fresh tool call
@@ -13,6 +14,7 @@
 Skills are loaded in a fixed order. Two tools with the same name stop the server at start-up
 (Gemini rejects such requests, which used to make Jarvis answer without tools).
 """
+import concurrent.futures
 import functools
 import importlib
 import time
@@ -44,15 +46,18 @@ def _timed(fn):
 ORDER = ["reminders", "school", "activity", "weather", "market", "bingx", "news", "web", "mail", "pc", "voice", "docs", "quiz",
          "trader_words", "copytrade", "autotrade", "telegram_watch", "usage", "health", "briefing"]
 
+AHEAD_WAIT = 2.5             # seconds he waits for such a tool at most; then the model is asked without it and can still call it
+_pool = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="ahead")
 skills = []
 NOWS = []
+AHEAD = []
 TOOLS, RULES, COMMANDS, CLAIMS, LIVE, ROUTES, STATUS = [], [], [], [], [], {}, {}
 
 
 def load(names=None):
     """(Re)load the skills; safe to call again (everything is rebuilt from scratch)."""
     from . import brain, memory, notify
-    del skills[:], NOWS[:], TOOLS[:], RULES[:], COMMANDS[:], CLAIMS[:], LIVE[:]
+    del skills[:], NOWS[:], AHEAD[:], TOOLS[:], RULES[:], COMMANDS[:], CLAIMS[:], LIVE[:]
     ROUTES.clear()
     STATUS.clear()
     COMMANDS.extend(brain.CORE_COMMANDS)
@@ -69,6 +74,7 @@ def load(names=None):
             RULES.append(mod.RULE)
         if getattr(mod, "NOW", None):
             NOWS.append(mod.NOW)
+        AHEAD.extend((wanted, _timed(tool)) for wanted, tool in getattr(mod, "AHEAD", []))
         COMMANDS.extend(getattr(mod, "COMMANDS", []))
         CLAIMS.extend(getattr(mod, "CLAIMS", []))
         if getattr(mod, "LIVE", None) is not None:
@@ -89,6 +95,19 @@ def rules():
             out.append(fn())
         except Exception as e:                      # a broken state file must not stop him from getting an answer
             log("skills", "no state from", fn.__module__, str(e)[:100])
+    return out
+
+
+def ahead(text):
+    """[(tool, what it says)] for the tools this question needs for sure. Until 30 Dec the model asked for them itself, and an answer about
+    his trades took two rounds and up to 12 seconds."""
+    out = []
+    for wanted, tool in AHEAD:
+        try:
+            if wanted(text):
+                out.append((tool.__name__, _pool.submit(tool).result(timeout=AHEAD_WAIT)))
+        except Exception as e:                      # too slow, or broken: then as before
+            log("skills", "not read ahead:", tool.__name__, repr(e)[:100])
     return out
 
 

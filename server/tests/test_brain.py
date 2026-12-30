@@ -139,28 +139,77 @@ def test_bad_request_is_never_retried_without_tools():
     assert "broken" in r and len(fake.seen) == 1
 
 
-def test_slow_model_is_raced_and_the_fast_one_wins():
-    llm.HEDGE_AFTER = 0.5
-    try:
+def test_slow_model_is_raced_and_the_fast_one_wins(monkeypatch):
+    monkeypatch.setattr(config, "CHAT_HEDGE", 0.5)
+    t0 = time.time()
+    r = run("hello", [Resp("slow answer", delay=3.0), Resp("quick answer")])
+    assert r == "quick answer" and time.time() - t0 < 2.0
+
+
+def test_only_what_he_waits_for_is_raced_early(monkeypatch):
+    """A quick weak model must not overtake the strong ones that read a trade card."""
+    from jarvis.skills import copytrade, voice
+    seen = []
+
+    def race(contents, *, models, deadline_s, config_obj=None, hedge_after=None):
+        seen.append(hedge_after)
+        return _text_response('{"trades": []}'), models[0]
+    monkeypatch.setattr(llm, "race", race)
+    voice._written("audio", "write it down", 5)
+    copytrade._read([], "$DOGE short")
+    brain._generate([llm.content("user", "hello")], deep=False)
+    brain._strong_rest_until[0] = 0
+    brain._generate([llm.content("user", "hello")], deep=True)
+    assert seen == [config.CHAT_HEDGE, None, config.CHAT_HEDGE, config.DEEP_HEDGE] and config.CHAT_HEDGE < llm.HEDGE_AFTER
+
+
+def ahead(monkeypatch, tool, live=(), claims=()):
+    """This tool is read ahead when he says "positions". -> a list that gets what the model was given."""
+    monkeypatch.setattr(registry, "AHEAD", [(lambda t: "positions" in t, tool)])
+    monkeypatch.setattr(registry, "LIVE", list(live))
+    monkeypatch.setattr(registry, "CLAIMS", list(claims))
+    given, real = [], fake.generate_content
+    monkeypatch.setattr(fake, "generate_content", lambda model, contents, config: given.append(
+        "\n".join(p.text or "" for p in contents[-1].parts)) or real(model, contents, config))
+    return given
+
+
+def test_his_account_is_read_before_the_model_is_asked(monkeypatch):
+    """28 Dec: "should I close it?" took 12.6 seconds, because the model first had to ask for his account itself."""
+    def bingx_trade_status():
+        return "HOME-USDT short: unrealized -2.59 USDT, stop loss 0.02655"
+    from jarvis.skills import bingx
+    given = ahead(monkeypatch, bingx_trade_status, [bingx.LIVE], bingx.CLAIMS)        # (what may only be said after that tool has run)
+    r = run("what are my positions?", [Resp("HOME short, about 2.59 dollars down; its stop loss is at 0.02655, sir.")])
+    assert r.startswith("HOME short") and len(fake.seen) == 1                       # one round, and nothing rejected
+    assert given[0].startswith("what are my positions?") and "stop loss 0.02655" in given[0] and "bingx_trade_status" in given[0]
+    given.clear()
+    run("tell me a joke", [Resp("No, sir.")])
+    assert "HOME" not in given[0]
+    monkeypatch.setattr(registry, "AHEAD", [])                                       # not read: such an answer is not taken
+    run("what are my positions?", [Resp("HOME short, stop loss at 0.02655, sir."), Resp("HOME short, stop loss at 0.02655, sir.")])
+    assert len(fake.seen) == 2
+
+
+def test_a_slow_or_broken_tool_does_not_hold_up_the_answer(monkeypatch):
+    monkeypatch.setattr(registry, "AHEAD_WAIT", 0.1)
+    for tool in (lambda: time.sleep(1), lambda: 1 / 0):
+        tool.__name__ = "bingx_trade_status"
+        given = ahead(monkeypatch, tool)
         t0 = time.time()
-        r = run("hello", [Resp("slow answer", delay=3.0), Resp("quick answer")])
-        assert r == "quick answer" and time.time() - t0 < 2.0
-    finally:
-        llm.HEDGE_AFTER = 2.5
+        assert run("my positions please", [Resp("Here you are.")]) == "Here you are."
+        assert time.time() - t0 < 0.8 and "bingx_trade_status" not in given[0]      # the model may still call it itself
 
 
-def test_racing_never_runs_a_tool_twice():
-    llm.HEDGE_AFTER = 0.3
-    try:
-        before = len(storage.load("reminders.json", []))
-        r = run("remind me at 9 to call mum", [
-            Resp("Set.", [("set_reminder", {"when": "2099-03-01T09:00", "text": "call mum"})], delay=1.5),
-            Resp("Set.", [("set_reminder", {"when": "2099-03-01T09:00", "text": "call mum"})])])
-        time.sleep(1.6)                                    # let the slow loser finish too
-        new = storage.load("reminders.json", [])[before:]
-        assert r.endswith("Set.") and [i["text"] for i in new] == ["call mum"]
-    finally:
-        llm.HEDGE_AFTER = 2.5
+def test_racing_never_runs_a_tool_twice(monkeypatch):
+    monkeypatch.setattr(config, "CHAT_HEDGE", 0.3)
+    before = len(storage.load("reminders.json", []))
+    r = run("remind me at 9 to call mum", [
+        Resp("Set.", [("set_reminder", {"when": "2099-03-01T09:00", "text": "call mum"})], delay=1.5),
+        Resp("Set.", [("set_reminder", {"when": "2099-03-01T09:00", "text": "call mum"})])])
+    time.sleep(1.6)                                        # let the slow loser finish too
+    new = storage.load("reminders.json", [])[before:]
+    assert r.endswith("Set.") and [i["text"] for i in new] == ["call mum"]
 
 
 def test_stalled_strong_models_are_overtaken_and_rest():

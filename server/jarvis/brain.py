@@ -154,7 +154,7 @@ def _generate(contents, deep):
             log("brain", "strong models too slow (%s answered); strong rest %d min" % (res.model, config.STRONG_REST // 60))
         return res
     return llm.run(contents, models=config.FAST_MODELS, deadline_s=config.FAST_DEADLINE,
-                   system=system, tools=registry.TOOLS)
+                   system=system, tools=registry.TOOLS, hedge_after=config.CHAT_HEDGE)
 
 
 # 24 Dec: spoken to on the laptop, the model said "we are talking on WhatsApp": both send the same /ask
@@ -164,6 +164,9 @@ TYPED_NOTE = ("(Channel: he is typing to you in the Jarvis window on his laptop 
               "shown in that small window; keep it short.)")
 
 
+AHEAD_NOTE = ("(Read just now with %s, so do not call it again. It is only for the case that he means this:\n%s)")
+
+
 def answer(text, doc_part=None, deep=None, via=None):
     """The model's checked reply to text (no history saved). via: where he said it, see spoken.py."""
     if deep is None:
@@ -171,8 +174,11 @@ def answer(text, doc_part=None, deep=None, via=None):
     contents = _contents(text, doc_part)
     if via in ("pc", "pc-voice"):
         contents[-1].parts.append(llm.part_text(PC_NOTE if via == "pc-voice" else TYPED_NOTE))
+    ahead = registry.ahead(text)
+    for name, said in ahead:
+        contents[-1].parts.append(llm.part_text(AHEAD_NOTE % (name, said)))
     res = _generate(contents, deep)
-    reply, called = res.text, res.called
+    reply, called = res.text, [name for name, _ in ahead] + res.called
     problem = _violation(text, reply, called)
     if problem is None:
         return reply or "I have nothing to say, sir."

@@ -19,7 +19,7 @@ jarvis/events.py     problems noticed at runtime, for the self-check
 jarvis/storage.py    small JSON files, written atomically, with per-file locks; a damaged one is kept as .broken and he is told, also
                      after another restart (health looks for these files, and whether the disk can be written at all)
 jarvis/spoken.py     trade commands said aloud: he is always asked "yes or no?" first
-jarvis/notify.py     sending him a WhatsApp message through the bridge; the last 40 it sent by itself are kept, so the
+jarvis/notify.py     sending him a WhatsApp message through the bridge; the last 60 it sent by itself are kept, so the
                      model can say what it did and why (recent_alerts)
 jarvis/skills/       one file per area (below)
 ```
@@ -33,6 +33,7 @@ A skill is a plain module that may define:
 | `COMMANDS` | `(regex, handler)` answered directly, without the model ("usage?", "health?", "close doc") |
 | `CLAIMS` | sentences that count as "I did X" only if one of these tools ran |
 | `LIVE` | questions that must be answered with a tool (prices, my alerts ...) |
+| `AHEAD` | `(fn(text), tool)`: a tool that is run before the model is asked, when the question needs it for sure |
 | `ROUTES` / `STATUS` | extra HTTP endpoints / fields of `GET /status` |
 | `start(ctx)` | starts a background job; `ctx.notify(text)` sends him a WhatsApp message (False = not taken), `ctx.sure(text)` keeps trying for 6 h (used for money) |
 
@@ -40,6 +41,11 @@ Mail sending is a command, not a tool: `draft_mail` only stores a draft; "send"/
 
 Skills: reminders, school, activity, weather, market, bingx, news, web, mail, pc, voice, docs, quiz, trader_words, copytrade,
 autotrade, telegram_watch, usage, health, briefing.
+
+**Speed.** A question that needs his BingX account for sure (`AHEAD` of a skill) has it read before the model is asked, from what the
+watcher read last; until then the model asked for it itself and an answer took two rounds. For what he waits for, answers and
+transcriptions, the next model joins after 1.5 seconds without an answer (`CHAT_HEDGE`), and the first one that is ready counts. A trade
+card is not read that way: there a quicker, weaker model must not overtake the strong ones.
 
 **Copy trading** (`telegram_watch`, `copytrade`, `autotrade`, `trader_words`) has its own page: [copy-trading.md](copy-trading.md). The one rule
 that concerns everything else: the model has no order tool, only code sends orders.

@@ -65,6 +65,7 @@ FAST_DEADLINE = 45        # seconds for a normal answer incl. tool calls (PC fil
 MODEL_WAIT = 25           # seconds one model step may take (all models raced); then give up honestly instead of 45 s
 QUOTA_REST = 10 * 60      # a model that says its quota is used up is skipped for this long
 STRONG_REST = 15 * 60     # after the strong chain stalls, deep questions use the fast chain for this long
+CHAT_HEDGE = 1.5          # an answer or a transcription he waits for: a healthy lite model needs 0.6-1.2 s; after this the next joins
 DEEP_HEDGE = 4.0          # deep questions: strong models get 4 s each before the next joins (fast ones join at 8 s)
 HISTORY_MESSAGES = 24     # chat messages sent as context (12 exchanges)
 

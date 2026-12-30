@@ -206,3 +206,12 @@ def test_main_gives_the_money_modules_the_sure_way(monkeypatch):
     monkeypatch.setattr(autotrade, "_notify_later", [None])
     autotrade.start(ctx)
     assert [n("x") for n in got] == ["sure"] * 3
+
+
+def test_what_the_skills_want_read_ahead_is_collected_and_logged(capsys):
+    """registry.load() runs again after a change: nothing may be in the list twice."""
+    registry.load()
+    registry.load()
+    assert [tool.__name__ for _, tool in registry.AHEAD] == ["bingx_trade_status"] and registry.ahead("günaydın") == []
+    registry.AHEAD[0][1]()
+    assert "[tool] bingx_trade_status" in capsys.readouterr().out

@@ -243,3 +243,19 @@ def test_the_status_uses_what_the_watcher_has_just_read(monkeypatch):
         bingx.bingx_trade_status()
         assert asked == ["openOrders"]
     bingx._levels.clear(), bingx._last.clear()
+
+
+def test_which_questions_are_about_his_trades(monkeypatch):
+    """Then his account is read before the model is asked."""
+    monkeypatch.setattr(bingx, "_creds", lambda: ("k", "s"))
+    monkeypatch.setitem(bingx._last, "positions", (0, [{"symbol": "HOME-USDT"}, {"symbol": "NCSKANTHROPIC2USD-USDT"}]))
+    yes = ("home", "What's your opinion on home? Should I close it or hold it?", "okay, what are my trades?", "I want a large profit",
+           "our stop, can you check where it is", "HOME'u kapatayım mı", "anthropic ne durumda", "bakiyem ne kadar", "işlemlerim nasıl",
+           "liq olur muyuz", "stopum nerede")
+    no = ("what's the weather in Paris?", "remind me at nine", "günaydın", "who won the match", "how long is the exam")
+    assert [t for t in yes if not bingx._about_his_trades(t)] == [] and [t for t in no if bingx._about_his_trades(t)] == []
+    assert bingx.AHEAD == [(bingx._about_his_trades, bingx.bingx_trade_status)]
+    monkeypatch.setitem(bingx._last, "positions", (0, []))
+    assert not bingx._about_his_trades("home")                   # he holds none: then it is a word
+    monkeypatch.setattr(bingx, "_creds", lambda: ("", ""))
+    assert not bingx._about_his_trades("what are my trades?")    # no BingX key: nothing to read

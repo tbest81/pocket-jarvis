@@ -61,7 +61,8 @@ CALLED = re.compile(
 
 # ---------------------------------------------------------------- transcription
 def _written(part, asked, seconds):
-    return llm.text_of(llm.call([part, asked], models=config.FAST_MODELS + config.STRONG_MODELS, deadline_s=seconds))
+    return llm.text_of(llm.call([part, asked], models=config.FAST_MODELS + config.STRONG_MODELS, deadline_s=seconds,
+                                hedge_after=config.CHAT_HEDGE))
 
 
 def _route_transcribe(req):

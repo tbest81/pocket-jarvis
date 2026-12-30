@@ -698,3 +698,14 @@ RULE = ("BINGX: these tools only read; copied trades are opened by your own code
 CLAIMS = [claim(r"stop[- ]?loss|take[- ]?profit|SL|TP|positions?|longs?|shorts?|liquidation|margin|leverage|entry",
                 {"bingx_trade_status", "copy_trades", "recent_alerts"})]
 LIVE = live(r"\b(?:balance|positions?|my trades?|pnl|profit|bakiye|pozisyon\w*|equity)\b")
+_HIS = re.compile(r"\b(?:trades?|stop(?:s|u\w*|lar\w*)?|[iİıI][sşSŞ]lem\w*|liq\w*|likit\w*|bakiye\w*)\b", re.I)
+
+
+def _about_his_trades(text):
+    """Does this question need his account: a word for it, or a coin he holds?"""
+    from .. import spoken
+    held = [p.get("symbol", "") for p in _last.get("positions", (0, []))[1] or []]
+    return bool(_creds()[0]) and bool(LIVE.search(text) or _HIS.search(text) or spoken._coins(text, held))
+
+
+AHEAD = [(_about_his_trades, bingx_trade_status)]
