@@ -101,3 +101,13 @@ def test_a_sentence_that_does_not_fit_into_the_recording_was_not_said(m, monkeyp
         assert heard is None and m.STATE["ui"] == "idle"
     else:
         assert heard[0].lower().startswith(text.lower()[:8])
+
+
+@pytest.mark.parametrize("said, text", [
+    ("Play Uzi's, uh, newest video.", "Play Uzi's newest video."), ("Uh, can you open YouTube?", "can you open YouTube?"),
+    ("Hmm, pause the video.", "pause the video."), ("trade, um, durum", "trade durum"), ("ıı, bugün hava nasıl", "bugün hava nasıl"),
+    ("Mm-hmm.", "Mm-hmm."), ("Uh.", "Uh."), ("open the album", "open the album"), ("eve gidiyorum", "eve gidiyorum")])
+def test_an_uh_is_no_word(said, text):
+    """30 Dec: with "uh" in the middle "the newest video" was not recognised, and a song started."""
+    import speech_text
+    assert speech_text._fix_misheard(said) == text

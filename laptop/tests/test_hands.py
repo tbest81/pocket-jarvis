@@ -204,14 +204,15 @@ def test_a_new_page_gets_time_to_show_something(desk):
     assert wait(True) >= least + after and least + change <= wait(False) < least + change + 0.7
 
 
-SEVERAL = """click the second video and make it full screen|go to YouTube, find the newest video of Uzi and play it
-open the first one then scroll down|youtube'a gir, mertcan bahar ara, en son videosunu aç|youtube'a girip mertcan bahar arat
+SEVERAL = """click the second video and make it full screen|go to YouTube, look for Uzi and like the first video
+open the first one then scroll down|youtube'a gir, mertcan bahar ara, ikinci videoyu aç|youtube'a girip mertcan bahar arat
+play Uzi's newest video and like it|play lofi on youtube and turn the comments off
 open youtube, search for lofi and open the second one|Amazon'da usb kablo ara ve en ucuzunu aç
 can you go to wikipedia and search for Alan Turing"""
 ONE = """open youtube and play lofi beats|open spotify and play Get Lucky|play Search and Destroy|play some music|sesi 40 yap|wake up
 open the video about cats and dogs|volume 40|go to youtube and search for cats|open discord|play Wait and Bleed|close this tab
 write Uzi in the search bar|type dogs in the search box and search|arama kutusuna uzi yaz ve ara|müziği durdur|anarchy çal
-uzi'nin arabadan şarkısını aç"""
+uzi'nin arabadan şarkısını aç|go to YouTube and find the newest video of Uzi and play it in full screen"""
 
 
 def test_what_has_several_steps_is_left_to_the_server(monkeypatch):

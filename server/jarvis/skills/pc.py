@@ -90,7 +90,8 @@ def pc_command(command: str) -> str:
 
     Args:
         command: the command in plain English as the laptop understands it, e.g. "play Get Lucky Daft Punk",
-                 "pause", "volume 40", "open youtube", "open youtube lofi beats", "wake up".
+                 "pause", "volume 40", "open youtube", "open youtube lofi beats",
+                 "play the newest video of MKBHD in full screen" (the newest of that channel, not of a search), "wake up".
     """
     try:
         return "PC: " + _pc("/cmd", {"text": command}, timeout=40).get("reply", "")

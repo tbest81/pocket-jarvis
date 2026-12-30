@@ -46,7 +46,8 @@ def command(text):
 
 
 _VERB = (r"(?:open|go|visit|search|look|find|click|press|type|write|scroll|select|choose|pick|read|tell|show|compare|check|"
-         r"put|add|make|close|start|play|watch|give)\b")
+         r"put|add|make|close|start|play|watch|give|like|"
+         r"turn|skip|subscribe|pause|mute|share|send|buy|order|sort|filter|download|copy)\b")
 _FIL = r"(?:(?:hey|ok|okay|now|also|please|jarvis|can you|could you|would you|just|i want you to|you|me|it)\b\W*)*"
 _FIIL = re.compile(r"^(?:a[çc]|gir|git|ara|bul|t[ıi]kla|bas|yaz|oku|s[öo]yle|g[öo]ster|oynat|izle|[çc]al|se[çc]|kayd[ıi]r|bak|kapat|yap|"
                    r"kar[şs][ıi]la[şs]t[ıi]r|ba[şs]lat)(?:[ıiuü]p|t|sana|sene|[ıi]n[ıi]z|ar|er|[ıi]r)?$", re.I)
@@ -62,7 +63,8 @@ def several(text):
     text = _LAST.sub("", text)
     parts = [p for p in re.split(r"\s*[,;.!?]\s*|\s+(?:and then|then|and|ve|sonra|sonra da)\s+", text) if p.strip()]
     steps = [bool(re.match(r"\W*" + _FIL + _VERB, p, re.I)) for p in parts]
-    first = re.match(r"\W*" + _FIL + r"(?:play|watch|put on)\b", text, re.I)                 # "play Search and Destroy" is one song
+    first = re.match(r"\W*" + _FIL + r"(?:play|watch|put on)\b(?P<it>.*)", text, re.I | re.S)      # "play Search and Destroy" is one song
+    first = first and not youtube.NO_SONG.search(first.group("it").strip())
     if sum(steps) > 1 and not first:
         return sum(steps) > 2 or not _ONE.fullmatch(text)
     return sum(bool(_FIIL.match(w)) for w in re.findall(r"\w+", text)) > 1 and not _ONE.fullmatch(text)
@@ -70,7 +72,7 @@ def several(text):
 
 def here(lc, text):
     """What local_commands does on this laptop at once, or None: then the server answers. Several steps are always the server's."""
-    return command(text) or (lc.handle(text) if lc and not several(text) else None)
+    return command(text) or (lc.handle(text) if lc and (youtube.wants(text) or not several(text)) else None)
 
 
 # ---------------------------------------------------------------- one step

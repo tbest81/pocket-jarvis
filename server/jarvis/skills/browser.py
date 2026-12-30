@@ -53,7 +53,7 @@ TYPE = re.compile(
     _FILL + r"(?P<fb>arama (?:kutusu|[çc]ubu[ğg]u|yeri)|kutu|form|buray?|ekran)\w*\s+(?P<b>.+?) yaz(?:ar m[ıi]s[ıi]n|sana)?"
     r"(?P<eb> ve (?:ara|g[öo]nder|enter\S* bas)\w*)?" + _END + "|" + _FILL + r"[şs]unu yaz\w*[:,]?\s+(?P<c>.+?)" + _END, re.I | re.S)
 _VERB = (r"(?:open|go|visit|search|look|find|click|press|type|write|play|watch|scroll|select|choose|pick|read|tell|show|compare|check|"
-         r"put|add|make|close|start|give)\b")
+         r"put|add|make|close|start|give|like|turn|skip|subscribe|pause|mute|share|send|buy|order|sort|filter|download|copy)\b")
 _FIL = r"(?:(?:hey|ok|okay|now|also|please|jarvis|can you|could you|would you|just|i want you to|you|me|it)\b\W*)*"
 _FIIL = re.compile(r"^(?:a[çc]|gir|git|ara|bul|t[ıi]kla|bas|yaz|oku|s[öo]yle|g[öo]ster|oynat|izle|[çc]al|se[çc]|kayd[ıi]r|bak|kapat|yap|"
                    r"kar[şs][ıi]la[şs]t[ıi]r|ba[şs]lat)(?:[ıiuü]p|t|sana|sene|[ıi]n[ıi]z|ar|er|[ıi]r)?$", re.I)

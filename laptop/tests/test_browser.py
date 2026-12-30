@@ -190,6 +190,18 @@ def test_the_video_is_paused_with_its_own_key(desk, said, reply):
     assert browser.command(said) is None and not d.did
 
 
+def test_does_he_look_at_a_video(desk):
+    desk(ME, WEB, OLD)
+    assert browser.video_in_front()
+    desk(OLD, WEB)
+    assert not browser.video_in_front()
+    d = desk(CHAT)
+    d.titles[CHAT] = ("Telegram.exe", "Notes - YouTube")
+    assert not browser.video_in_front()
+    desk(ME)
+    assert not browser.video_in_front()
+
+
 def test_a_new_line_in_the_text_is_no_enter(desk):
     d = desk(WEB)
     assert browser.write("Hello\n\nthere\t!") == {"title": "Lo-fi beats - YouTube - Brave"} and d.did == [(WEB, "Hello there !")]

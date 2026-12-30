@@ -6,6 +6,8 @@ import sys
 import threading
 import time
 
+import pytest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 NEW = os.path.join(HERE, "..", "local_commands.py")
@@ -115,6 +117,31 @@ def test_the_newest_video_of_a_channel(monkeypatch):
         raise OSError("no internet")
     monkeypatch.setattr(mod.youtube, "newest", fails)
     assert run(mod, calls, "play the newest video of Uzi") == ("youtube", [("youtube", "Uzi")])
+
+
+def test_a_video_is_no_song(monkeypatch):
+    """30 Dec: "Play Uzi's, uh, newest video and play it on full screen" started a song on Spotify."""
+    mod, calls = load(NEW, "lc_video")
+    full = []
+    monkeypatch.setattr(mod.youtube, "newest", lambda name: {"title": "New", "url": "u", "channel": "UZI", "day": ""})
+    monkeypatch.setattr(mod.youtube, "in_full_screen", lambda go: full.append(1) or go())
+    assert run(mod, calls, "Play Uzi's newest video and play it on full screen.")[1] == [("browser", "u")] and full == [1]
+    assert run(mod, calls, "play lofi on youtube in full screen")[1] == [("youtube", "lofi")] and len(full) == 2
+    assert run(mod, calls, "play Uzi's newest video and like it") == (None, [])                    # the server's
+    for song in ("Video Games", "Video Killed the Radio Star", "Get Lucky"):
+        assert run(mod, calls, "play " + song)[1] == [("spotify", song)]
+
+
+@pytest.mark.parametrize("said, video, song, did", [
+    ("pause", True, False, "pause the video"), ("durdur", True, False, "pause the video"), ("continue", True, False, "resume the video"),
+    ("pause", True, True, ("control", "pause", None)), ("pause", False, False, ("control", "pause", None)),
+    ("pause the music", True, False, ("control", "pause", None)), ("resume the song", True, False, ("control", "resume", None))])
+def test_pause_means_what_is_playing(monkeypatch, said, video, song, did):
+    mod, calls = load(NEW, "lc_pause")
+    monkeypatch.setattr(mod.browser, "command", lambda text: calls.append(text) or "Paused." if text.endswith("the video") else None)
+    monkeypatch.setattr(mod.browser, "video_in_front", lambda: video)
+    mod._song_plays = lambda: song
+    assert run(mod, calls, said)[1] == [did]
 
 
 def test_new_file_has_no_layered_patches():

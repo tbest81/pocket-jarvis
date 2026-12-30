@@ -88,7 +88,13 @@ _MISHEAR = {
 }
 
 
+# "Play Uzi's, uh, newest video": ElevenLabs writes down every "uh", and with it no command was recognised (30 Dec)
+_UH = re.compile(r"\s*,?\s*\b(?:u+h+m*|u+m+|e+rm+|h+m+|ı+h+|ıı+|ee+)\b\s*[,.…]*\s*", re.I)
+
+
 def _fix_misheard(text):
+    without = _UH.sub(" ", text).strip()
+    text = without if len(without.split()) > 1 else text                 # ("Uh-huh" alone is a word)
     lower = text.lower()
     has_crypto_context = any(re.search(r"\b" + re.escape(t) + r"\b", lower) for t in _CRYPTO_TRIGGERS)
     if has_crypto_context:

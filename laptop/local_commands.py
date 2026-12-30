@@ -5,6 +5,7 @@ Run directly:  python local_commands.py auth | devices | <command text>"""
 import base64
 import datetime
 import difflib
+import functools
 import hashlib
 import json
 import os
@@ -345,6 +346,10 @@ def music_on(reply=""):
         _sound[0] = time.time() + (30 if reply.startswith(_SONG_ON) else 600)
     if time.time() < _sound[0]:
         return True
+    return _song_plays()
+
+
+def _song_plays():
     playing = []
 
     def look():
@@ -356,6 +361,13 @@ def music_on(reply=""):
     t.start()
     t.join(1.5)                                   # a slow Spotify must not keep the microphone waiting
     return bool(playing and playing[0])
+
+
+def _song_or_video(action, named):
+    """"Pause" with a YouTube video in front of him and no song playing means the video."""
+    if not named and browser.video_in_front() and not _song_plays():
+        return browser.command(action + " the video")
+    return _control(action)
 
 
 def youtube_play(query):
@@ -405,10 +417,12 @@ def open_target(name):
 
 
 def _handle(s, low):
-    if re.fullmatch(r"(pause|stop)( the)?( music| song| playback)?", low):
-        return _control("pause")
-    if re.fullmatch(r"(resume|continue)( the)?( music| song| playback)?|play( the| some)? music", low):
-        return _control("resume")
+    m = re.fullmatch(r"(pause|stop)( the)?( music| song| playback)?", low)
+    if m:
+        return _song_or_video("pause", m.group(3))
+    m = re.fullmatch(r"(resume|continue)( the)?( music| song| playback)?|play( the| some)?( music)", low)
+    if m:
+        return _song_or_video("resume", m.group(3) or m.group(5))
     if re.fullmatch(r"(next|skip)( the)?( song| track)?", low):
         return _control("next")
     if re.fullmatch(r"(previous|go back)( the)?( song| track)?|last song", low):
@@ -434,6 +448,8 @@ def _handle(s, low):
         webbrowser.open("https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(m.group(1)))
         return "Searching YouTube for " + m.group(1) + "."
     m = re.fullmatch(r"(?:play|put on) (.+)", s, re.I)
+    if m and youtube.NO_SONG.search(m.group(1)):
+        return None                              # 30 Dec: "play Uzi's, uh, newest video and play it on full screen" started a song
     if m:
         return spotify_play(m.group(1))
     m = re.fullmatch(r"open (.+)", s, re.I)
@@ -499,9 +515,11 @@ def handle(text):
         return page
     if browser.on_screen(text):                  # "open the second video": the server looks for it on the screen
         return None
-    whose = youtube.asked(text.strip())
-    if whose:
-        return newest_video(whose)
+    video = youtube.wants(text)
+    if video:
+        kind, what, full = video
+        go = functools.partial(newest_video if kind == "newest" else youtube_play, what)
+        return youtube.in_full_screen(go) if full else go()
     s = _turkish(text.strip().strip(" .,!?"))
     s = FIXMAP.get(s.lower(), s)
     s = re.sub(r"\s*%", " percent", s)

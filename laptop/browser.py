@@ -227,6 +227,13 @@ def money_in_front():
     return bool(win) and bool(MONEY.search(desk.about(win)[1]))
 
 
+def video_in_front():
+    """Does he look at a YouTube page?"""
+    desk = _desk()
+    win = desk and (_behind(desk) if _mine(desk, desk.front()) else desk.front())
+    return bool(win) and _is_browser(desk, win) and " - youtube" in desk.about(win)[1].lower()
+
+
 def click(x, y, only_browser=False):
     """Clicks a point of the main screen; x and y from 0 to 1. {"title": whose window it was} or {"error": "money" / "no window"}."""
     desk = _desk()
