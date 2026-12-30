@@ -11,6 +11,7 @@ import numpy as np
 import sounddevice as sd
 
 import echo
+import voice_id
 from common import HOME, SR, STATE, bubble, log
 from server_link import _fetch_wav
 from speech_text import _speakable, _tts_chunks, spoken_part
@@ -96,6 +97,8 @@ WAKE_THRESHOLD = 0.15
 # So a weak score alone cannot tell them apart. What woke it is kept and sent with the command, and below SURE the server says
 # whether "Jarvis" was called in it (transcribe(..., wake=True)); if not, nothing is answered. From SURE on he is believed
 # without asking: on 29 Dec the server refused two clear calls (0.94 and 0.92) and Jarvis seemed broken.
+# Where his voice is known (voice_id.py) a weaker call is enough, because anybody else's is refused: then all 21 were heard.
+WAKE_HIS = 0.10
 SURE = 0.6
 RISING = 3             # frames (80 ms) after the threshold in which the score still rises: 0.41 at first is 0.81 two frames later
 _score = [0.0]
@@ -178,38 +181,73 @@ def with_wake(audio):
     return np.concatenate([(p * min(8.0, 0.9 / max(float(np.max(np.abs(p))), 1e-6))).astype("float32") for p in parts])
 
 
+class Ear:
+    """Hears "hey jarvis" in blocks of sound and keeps the last two seconds, which are what woke him."""
+
+    def __init__(self, model, gain, least=WAKE_THRESHOLD):
+        model.reset()
+        self.model, self.gain, self.least, self.buf = model, gain, least, np.zeros(0, dtype=np.int16)
+        self.best, self.top, self.more, self.deaf = 0.0, 0.0, 0, 0
+        self.last = deque(maxlen=int(2.0 * SR / BLOCK))
+
+    def again(self):
+        """That call is dealt with: for 0.6 s its rest is not taken for another one. The detector itself goes on, because after a reset
+        it needs a second to hear anything, and the owner may be calling right now."""
+        self.deaf = int(0.6 * SR / BLOCK)
+
+    def hears(self, block):
+        """How sure it is that Jarvis has just been called, 0 = he was not."""
+        self.last.append(block.copy())
+        self.deaf = max(0, self.deaf - 1)
+        self.buf = np.concatenate([self.buf, (np.clip(block * self.gain, -1.0, 1.0) * 32767).astype(np.int16)])
+        while len(self.buf) >= 1280:
+            frame, self.buf = self.buf[:1280], self.buf[1280:]
+            score = float(max(self.model.predict(frame).values()))
+            self.best = max(self.best, score)
+            if self.deaf:
+                continue
+            if self.top or score >= self.least:       # the next frames say how sure it is; what comes in meanwhile is in last
+                self.top, self.more = max(self.top, score), self.more + 1
+                if self.top >= SURE or self.more > RISING:
+                    sure, self.top, self.more = self.top, 0.0, 0
+                    return sure
+        return 0.0
+
+
+def new_ear():
+    """A second detector, for listening through a recording while the first one waits for him."""
+    return Ear(wake_model_class()(wakeword_models=["hey_jarvis"], inference_framework="onnx"), _wake_gain(), WAKE_HIS)
+
+
 def wait_for_wake():
-    """Block until 'hey jarvis' is heard (True) or listening is switched off (False)."""
-    oww.reset()
-    _woken_by.clear()
-    gain = _wake_gain()
-    buf = np.zeros(0, dtype=np.int16)
-    best, best_t, peak = 0.0, time.time(), 0.0
-    top, more = 0.0, 0
+    """Block until he calls "hey jarvis" (True) or listening is switched off (False). Nobody else's call counts (voice_id.py)."""
+    ear = Ear(oww, _wake_gain())
+    looked, peak = time.time(), 0.0
     while True:
         if not STATE["listening"]:
             return False
         block = stream.read(BLOCK)[0][:, 0]
-        _woken_by.append(block.copy())
         if not STATE["busy"]:
             STATE["ui"] = "idle"
             STATE["level"] = 0.0
         peak = max(peak, float(np.max(np.abs(block))))
-        buf = np.concatenate([buf, (np.clip(block * gain, -1.0, 1.0) * 32767).astype(np.int16)])
-        while len(buf) >= 1280:
-            frame, buf = buf[:1280], buf[1280:]
-            score = max(oww.predict(frame).values())
-            best = max(best, score)
-            if top or score >= WAKE_THRESHOLD:       # the next frames say how sure it is; what comes in meanwhile is in _woken_by
-                top, more = max(top, float(score)), more + 1
-                if top >= SURE or more > RISING:
-                    _score[0] = top
-                    log("wake word (%.2f, gain %.0f)" % (top, gain))
-                    return True
-        if time.time() - best_t >= 3.0:          # diagnostics: something was said but not enough
-            if best >= 0.05 or peak >= 0.05:
-                log("wake check: best score %.2f, mic peak %.3f (gain %.0f)" % (best, peak, gain))
-            best, best_t, peak = 0.0, time.time(), 0.0
+        ear.least = WAKE_HIS if voice_id.active() else WAKE_THRESHOLD
+        sure = ear.hears(block)
+        if sure:
+            like = voice_id.likeness(np.concatenate(list(ear.last)))
+            how = "(%.2f, gain %.0f%s)" % (sure, ear.gain, "" if like is None else ", his voice %.2f" % like)
+            if like is None or like >= voice_id.LIMIT:
+                _score[0] = sure
+                _woken_by.clear()
+                _woken_by.extend(ear.last)
+                log("wake word", how)
+                return True
+            log("somebody else called", how)
+            ear.again()
+        if time.time() - looked >= 3.0:          # diagnostics: something was said but not enough
+            if ear.best >= 0.05 or peak >= 0.05:
+                log("wake check: best score %.2f, mic peak %.3f (gain %.0f)" % (ear.best, peak, ear.gain))
+            ear.best, looked, peak = 0.0, time.time(), 0.0
 
 
 def wake_model_class():

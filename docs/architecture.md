@@ -103,11 +103,26 @@ are heard instead of none. Without the package, or when it fails, the microphone
 it takes away. `laptop/record_room.py` records the microphone and the music side by side, to try both on the real room: on 30 Dec 2 of
 15 calls over music were heard as recorded, 12 behind the filter, 14 with the lower threshold below, and 6 of 6 in silence instead of 4.
 
+### Only his voice
+
+Whoever says "hey jarvis", in the room or in a film, wakes the detector. `laptop/voice_id.py` compares the two seconds that woke it with the
+owner's own calls: a small speaker model (CAM++ of 3D-Speaker, run on the laptop with onnxruntime, its input computed in numpy) gives 192
+numbers for a voice, and a call that is less than 0.45 alike is not his. It never leaves the laptop: no sound is sent, and `voice.log` has
+the line "somebody else called". After an answer, when Jarvis listens on without a call, only what is clearly not him is ignored (below
+0.25: songs reach 0.20); his ordinary speech has not been measured yet, so its likeness is only written to the log.
+
+His voice is learned once from the recording of `record_room.py`. Tried on 30 Dec with his 20 heard calls and, sent through the same
+room, 940 artificial and 60 real other voices: his calls are 0.75-0.92 alike, over loud music too, the others 0.13-0.28 on average and at
+most 2 in 100 above the limit. In the trial with the app's own code 84 calls of strangers between his were all refused, and because they
+are, a weaker call is enough for him: all 21 of the recording are heard, instead of 19. From the other end of the room or beside a loud
+fan his own stay above 0.5. It is no lock: a very similar voice or a recording of him gets in. "Only my
+voice" in the menu of the window switches it off; when it fails or nothing has been recorded, everybody can call.
+
 ### Was he really called?
 
 The "hey jarvis" detector on the laptop is small and the microphone quiet: real calls score 0.11-0.98, most of them 0.3-0.5, and on 29
-Dec talk in the room scored 0.35 and 0.49, so a weak score alone does not tell them apart. Jarvis wakes at 0.15 and takes the best
-score of the next frames. The two seconds that woke him are sent along with the command. From a score of 0.6 on (`SURE` in
+Dec talk in the room scored 0.35 and 0.49, so a weak score alone does not tell them apart. Jarvis wakes at 0.15, or at 0.10
+where the owner's voice is known, and takes the best score of the next frames. The two seconds that woke him are sent along with the command. From a score of 0.6 on (`SURE` in
 `audio.py`) he is believed. Below it the server looks for the name
 (`transcribe(..., wake=True)`): the model only writes down what it hears (`WAKE_PROMPT` in `skills/voice.py`), and `CALLED` finds
 the name, also as his accent makes it sound ("Carvis"), at the start, after "hey" or after a full stop. Without it the answer is
@@ -162,6 +177,8 @@ ids, so that nothing is done twice after a restart.
 |---|---|
 | `jarvis_app.py` | the main loop: wait for "hey jarvis", record, run a local command or ask the server, speak; starts the window |
 | `echo.py` | takes the laptop's own music out of the microphone sound |
+| `voice_id.py` | is it the owner who calls? The speaker model, his profile, learning it from the recording |
+| `record_room.py` | records the owner's calls, in silence and over music |
 | `activity.py` | which kind of program is in front and for how long, for the server's `skills/activity.py` |
 | `talk.py` | what makes the window and WhatsApp one Jarvis: noting local commands, showing both conversations, files and pictures |
 | `audio.py` | microphone stream, recording a command, the openWakeWord "hey jarvis" detector (loaded without its training libraries, which made start-up slow), playing answers |

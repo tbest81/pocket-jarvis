@@ -68,7 +68,7 @@ def test_the_recording_holds_both_sounds_and_where_each_part_is(tool):
     assert len(d["mic"]) == 800 * len(d["at"]) and marks["music"][1] <= len(d["at"]) and len(d["loop"]) >= d["at"][-1]
     assert abs(d["mic"][800] / 32767 - .002) < .001 and abs(d["loop"][0] / 32767 - .2) < .001
     assert info["mic"] == "input" and info["api"] == "MME" and info["latency"] == 0.18
-    assert "kaydettim" in tool.said[-1] and "KAPALI" in tool.said[0]
+    assert "sesini bundan öğrenecek" in tool.said[-1] and "KAPALI" in tool.said[0]
 
 
 def test_a_microphone_that_cannot_be_read_is_told(tool, monkeypatch):

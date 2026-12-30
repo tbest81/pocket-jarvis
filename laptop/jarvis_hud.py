@@ -13,6 +13,7 @@ from PySide6.QtGui import (QKeySequence, QPixmap, QPainter, QColor, QRadialGradi
 from PySide6.QtWidgets import QApplication, QWidget, QMenu, QLineEdit
 
 import talk
+import voice_id
 
 DATA = os.path.join(os.path.expanduser("~"), "jarvis-data")
 HUD_FILE = os.path.join(DATA, "hud_state.json")
@@ -820,12 +821,15 @@ class HUD(QWidget):
             "QMenu::item { padding: 6px 18px; } QMenu::item:selected { background: #28100e; }")
         listening = self.ctl.state.get("listening", True)
         a1 = m.addAction("Listening: " + ("on" if listening else "off"))
+        voice = m.addAction("Only my voice: " + ("on" if voice_id.active() else "off")) if voice_id.known() else None
         a2 = m.addAction("Type a command")
         a3 = m.addAction("Expand to full HUD" if self.mode == "mini" else "Minimize to orb")
         a4 = m.addAction("Quit")
         act = m.exec(pos)
         if act == a1:
             self.ctl.on_toggle_listening()
+        elif act and act == voice:
+            voice_id.toggle()
         elif act == a2:
             self.bar.popup()
         elif act == a3:

@@ -1,5 +1,5 @@
-"""Records him and what the laptop plays, side by side, so that "hey jarvis" and the music filter (echo.py) can be tried on the real
-room instead of a computed one. With Jarvis closed, in this folder:
+"""Records him and what the laptop plays, side by side. From it the app learns his voice (voice_id.py), and "hey jarvis" and the music
+filter (echo.py) can be tried on the real room instead of a computed one. With Jarvis closed, in this folder:
 
     .venv\\Scripts\\python.exe record_room.py
 
@@ -90,7 +90,7 @@ def main(quiet=20, music=35):
     if not len(played) or float(np.max(np.abs(played))) < 0.01:
         print("\n⚠️ Laptoptan müzik sesi gelmedi. Şarkı telefonda ya da başka cihazda çalıyor olabilir: laptopta aç, bir daha dene.")
         return False
-    print("\n✅ Kaydedildi. Claude'a \"kaydettim\" yaz.")
+    print("\n✅ Kaydedildi. Jarvis'i yeniden aç, sesini bundan öğrenecek.")
     return True
 
 

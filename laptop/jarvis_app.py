@@ -25,6 +25,7 @@ from audio import BLOCK, NOISE, flush, listen, open_stream, say, wait_for_wake  
 from bubble import Bubble  # noqa: E402
 import notices  # noqa: E402
 import talk  # noqa: E402
+import voice_id  # noqa: E402
 from instance import LOCK_PORT, _bring_to_front, _show_requests, _wake_running_copy  # noqa: E402
 from common import SERVER, SR, STATE, bubble, log, recent  # noqa: E402,F401
 from server_link import ensure_tunnel, think, transcribe, tunnel_watchdog  # noqa: E402,F401
@@ -119,10 +120,15 @@ def _next_sound():
 
 def _understood(sound, need, called):
     """(what he said, the goodbye if it ends the talk), or None when it was nothing for him to do."""
+    clicked = STATE.pop("clicked", False)
     if len(sound) < 6400 or STATE["busy"]:
         return None
-    peak = float(np.max(np.abs(sound)))
-    log("captured: %.1fs peak=%.3f" % (len(sound) / SR, peak))
+    peak, like = float(np.max(np.abs(sound))), voice_id.talk(sound)
+    log("captured: %.1fs peak=%.3f%s" % (len(sound) / SR, peak, "" if like is None else ", his voice %.2f" % like))
+    if like is not None and like < voice_id.NOT_HIM and not called and not clicked:
+        log("not him, ignored")               # after an answer he listens on without a call: a song or a film is not meant
+        STATE["ui"] = "idle"
+        return None
     sound = (sound * min(8.0, 0.9 / max(peak, 1e-6))).astype("float32")
     STATE["ui"] = "thinking"
     STATE["level"] = 0.0
@@ -191,6 +197,7 @@ def voice_loop():
         return threading.Timer(15, voice_loop).start()        # no microphone yet? before 28 Dec he stayed deaf
     STATE["ui"] = "idle"
     log("ready (cloud voice, wake word: hey jarvis)")
+    voice_id.start_later(audio_mod.new_ear)
     errors = 0
     while True:
         try:
@@ -233,7 +240,7 @@ class Controller:
 
     def on_click_talk(self):
         if STATE["listening"]:
-            STATE["follow"] = True
+            STATE["follow"] = STATE["clicked"] = True               # who clicks may speak, whoever it is
             STATE["follow_min"] = 1
             STATE["follow_until"] = time.time() + FOLLOW_UP
 

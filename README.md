@@ -14,7 +14,7 @@ Gemini tier). It is published to show how it works, not as a ready-to-install ap
 | | |
 |---|---|
 | **WhatsApp** | Chat by text; send a voice note and get the transcript plus a spoken answer; send a PDF or photo and ask about it |
-| **Laptop** | "Hey Jarvis" wake word, cloud speech in and out, Spotify / YouTube / volume / apps by voice (English and Turkish), a full-screen HUD, every WhatsApp alert also slides in at the top of the screen with a chime and is kept in a small Notifications box on the HUD. It is the same Jarvis as on WhatsApp: one memory and one conversation (the window shows what was said on both). After an answer he listens on for a moment; "thank you" or "that's all" ends that. A PDF or picture can be dropped on the window or pasted |
+| **Laptop** | "Hey Jarvis" wake word that only my own voice sets off (checked on the laptop, nothing is sent), cloud speech in and out, Spotify / YouTube / volume / apps by voice (English and Turkish), a full-screen HUD, every WhatsApp alert also slides in at the top of the screen with a chime and is kept in a small Notifications box on the HUD. It is the same Jarvis as on WhatsApp: one memory and one conversation (the window shows what was said on both). After an answer he listens on for a moment; "thank you" or "that's all" ends that. A PDF or picture can be dropped on the window or pasted |
 | **PC remote control** | From WhatsApp: run a command, take a screenshot, get a file from the PC, send a file to the PC's Downloads ("send this to my PC" — the AI never reads it), lock / sleep / shut down (shutdown needs a "yes" in the next message) |
 | **Markets** | Live crypto prices from BingX every second, stocks, FX and indices; price alerts on WhatsApp; read-only BingX account with open positions and a message when one opens (with its stop loss, or a warning if there is none) or closes |
 | **Daily life** | Reminders and tasks, exam and appointment countdowns, weather, news, web search, Gmail (read, plus drafts I approve before they are sent; bank cash-withdrawal mails forwarded at once, day or night), Calendar, a morning briefing |
@@ -102,6 +102,7 @@ Tavily (web search), BingX read-only key (and, for automatic copy trades, a seco
    `bridge/wa_bridge.mjs` as a second service and link it to the bot's WhatsApp number with the pairing code.
 3. Laptop: Python venv in `laptop/.venv` with `laptop/requirements.txt`, settings in
    `%USERPROFILE%\jarvis-data\laptop.env`, SSH key access to the server, then `install_shortcut.ps1`.
+   `record_room.py`, run once with Jarvis closed, teaches it your voice; without it everybody can call.
 
 ## Privacy and security
 
@@ -123,5 +124,6 @@ Tavily (web search), BingX read-only key (and, for automatic copy trades, a seco
   sessions. The design decisions, the server and laptop setup, the testing on real use, and the daily use are mine.
 - Code: MIT (see `LICENSE`). Libraries: google-genai, Baileys, PySide6, sounddevice, openWakeWord.
 - The "hey jarvis" wake-word model from openWakeWord is downloaded at runtime, not included here; its pre-trained
-  models are licensed CC BY-NC-SA 4.0 (non-commercial).
+  models are licensed CC BY-NC-SA 4.0 (non-commercial). So is the speaker model CAM++ of 3D-Speaker (Apache 2.0), which tells whose
+  voice it is.
 - "Jarvis" is a nod to the Iron Man films; this project is not affiliated with Marvel or Disney.
