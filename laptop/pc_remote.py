@@ -9,6 +9,8 @@ Routes (POST, JSON):
   /ping                          -> {"ok": true}
   /cmd       {"text"}           -> run a local command (music, volume, open site/app, YouTube)
   /screenshot {"without_me"?}    -> {"jpg_b64"}; without_me: what is behind the Jarvis window instead of the window
+  /click     {"x","y"}          -> clicks that point of the screen (0 to 1), {"title"} of the window or {"error"}
+  /type      {"text","enter"?}  -> types it where the cursor is, {"title"} or {"error"} (both: browser.py)
   /power     {"action","target"} -> lock | sleep | shutdown | restart | cancel | close_app
   /file      {"name"}           -> {"name","mime","b64"} from Desktop / Downloads / Documents
   /save      {"name","b64"}     -> saves a file sent on WhatsApp into Downloads (never overwrites)
@@ -208,6 +210,12 @@ def serve(lc, screenshot):
                     return self._reply(200, {"reply": out or "That is not a PC command I know."})
                 if self.path == "/screenshot":
                     return self._reply(200, {"jpg_b64": base64.b64encode(screenshot(bool(req.get("without_me")))).decode("ascii")})
+                if self.path == "/click":
+                    import browser
+                    return self._reply(200, browser.click(float(req.get("x", -1)), float(req.get("y", -1))))
+                if self.path == "/type":
+                    import browser
+                    return self._reply(200, browser.write(req.get("text", ""), bool(req.get("enter"))))
                 if self.path == "/power":
                     return self._reply(200, {"reply": _power(req.get("action", ""), req.get("target", ""))})
                 if self.path == "/file":

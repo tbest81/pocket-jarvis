@@ -150,7 +150,7 @@ def _understood(sound, need, called):
         STATE["ui"] = "listening"
         return None
     said = text.strip(" .,!?")
-    short_ok = (SHORT_CMD_RE.fullmatch(said)                                # "pause", "next", "durdur"... in follow-up
+    short_ok = (SHORT_CMD_RE.fullmatch(said) or lc and lc.browser.knows(said)           # "pause", "durdur", "next tab"... in follow-up
                 or STATE.get("asked") and YES_NO_RE.fullmatch(said))        # or the answer to Jarvis's own question
     over = farewell(text)          # "okay, thank you": answered, and then he waits to be called again
     if not over and (not text or not short_ok and (
@@ -187,7 +187,7 @@ def _carry_out(command, over):
         STATE["ack"] = time.time()
     playing = bool(lc and lc.music_on(local or ""))                          # a song would be heard as his next words
     # What is done here ("pause", "volume 50") ends the talk; he listens on only after an answer, a question or a failure
-    STATE["follow"] = not over and not playing and (local is None or STATE["asked"] or _local_failed(local))
+    STATE["follow"] = not over and not playing and (local is None or STATE["asked"] or _local_failed(local) or lc.browser.goes_on(local))
     STATE["follow_min"] = 3
     STATE["follow_until"] = time.time() + FOLLOW_UP if STATE["follow"] else 0.0
     STATE["ui"] = "idle"

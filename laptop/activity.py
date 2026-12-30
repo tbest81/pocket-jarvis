@@ -124,17 +124,11 @@ def _open_windows():
     return ctypes, w, user, kernel, LastInput
 
 
-def front():
-    """(program, window title, seconds since the last key or mouse movement)."""
+def about(hwnd):
+    """(program, title) of a window."""
     if not _windows:
         _windows.extend(_open_windows())
-    ctypes, w, user, kernel, LastInput = _windows
-    last = LastInput(ctypes.sizeof(LastInput), 0)
-    user.GetLastInputInfo(ctypes.byref(last))
-    idle = ((kernel.GetTickCount() - last.time) & 0xFFFFFFFF) / 1000.0
-    hwnd = user.GetForegroundWindow()
-    if not hwnd:
-        return "", "", idle
+    ctypes, w, user, kernel, _ = _windows
     text, pid, program = ctypes.create_unicode_buffer(400), w.DWORD(), ""
     user.InternalGetWindowText(hwnd, text, 400)
     user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
@@ -144,7 +138,19 @@ def front():
         if kernel.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)):
             program = path.value.replace("/", "\\").rsplit("\\", 1)[-1]
         kernel.CloseHandle(handle)
-    return program or "unknown", text.value, idle
+    return program or "unknown", text.value
+
+
+def front():
+    """(program, window title, seconds since the last key or mouse movement)."""
+    if not _windows:
+        _windows.extend(_open_windows())
+    ctypes, w, user, kernel, LastInput = _windows
+    last = LastInput(ctypes.sizeof(LastInput), 0)
+    user.GetLastInputInfo(ctypes.byref(last))
+    idle = ((kernel.GetTickCount() - last.time) & 0xFFFFFFFF) / 1000.0
+    hwnd = user.GetForegroundWindow()
+    return (*about(hwnd), idle) if hwnd else ("", "", idle)
 
 
 # ---------------------------------------------------------------- times

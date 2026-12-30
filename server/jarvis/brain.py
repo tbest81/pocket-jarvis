@@ -49,6 +49,7 @@ SIMPLE = re.compile(r"^\W*(?:remind|set|cancel|open|play|close|what(?:'s| is) th
                     r"hey|thanks?)\b", re.I)
 
 HONEST_FAIL = "I am sorry, sir, I could not actually do that just now. Please ask me again in a moment."
+HONEST_FAIL_TR = "Kusura bakma, sir, bunu şu an yapamadım. Birazdan tekrar söyler misin?"
 BRAIN_DOWN = ("I cannot reach my language model right now (Google's servers are busy or not answering), sir. "
               "Please try again in a minute.")
 
@@ -123,6 +124,11 @@ def _contents(text, doc_part=None):
 
 # ---------------------------------------------------------------- honesty checks
 _I_DID = re.compile(r"\bI(?:'ve)?\b|^\W*(?:done|all set)\b", re.I)
+# The skills' claims are English. In Turkish "kurdum", "sildim" need some tool behind them; "yazdım" may be the text itself and "kuruldu"
+# history, so they are not among them.
+_YAPTIM = re.compile(r"\b(?:kurdum|ayarlad[ıi]m|ekledim|kaydettim|sildim|iptal ettim|g[öo]nderdim|a[çc]t[ıi]m|kapatt[ıi]m|ba[şs]latt[ıi]m|"
+                     r"durdurdum|olu[şs]turdum|i[şs]aretledim|not ald[ıi]m|not ettim|akl[ıi]mda tutaca[ğg][ıi]m|hat[ıi]rlataca[ğg][ıi]m|"
+                     r"t[ıi]klad[ıi]m|de[ğg]i[şs]tirdim|tamamlad[ıi]m)\b", re.I)
 _I_SEE = re.compile(r"\bI(?:'m| am)? (?:can |do )?(?:see|seeing|read|reading|notice|looking|think|believe|would|suggest)\b", re.I)
 
 
@@ -139,6 +145,8 @@ def _violation(question, reply, called):
             return "claim", "claims an action without calling " + "/".join(sorted(tools)) if tools else (
                 "says you changed how you work, which nothing in this chat can do")
     if not called:
+        if _YAPTIM.search(reply):
+            return "claim", "says in Turkish that something was done, without calling any tool"
         for rx in registry.LIVE:
             if rx.search(question):
                 return "live", "live-data question answered without any tool"
@@ -175,6 +183,23 @@ TYPED_NOTE = ("(Channel: he is typing to you in the Jarvis window on his laptop 
 
 
 AHEAD_NOTE = ("(Read just now with %s, so do not call it again. It is only for the case that he means this:\n%s)")
+IN_TURKISH = "(His message is in Turkish, so answer in Turkish.)"
+_PLAIN = str.maketrans("ıİöÖüÜçÇşŞğĞ", "iIoOuUcCsSgG")               # he often types without the Turkish letters
+_TR = set("bir bi bu su ve ne neden niye nasil nasilsin kac kim nerede var yok mi mu misin musun de da icin cok ben sen bana sana beni "
+          "seni benim senin bunu sunu simdi bugun yarin dun ama yani kanka evet hayir tamam lutfen tesekkurler tesekkur sagol merhaba "
+          "selam naber gunaydin iyi hava saat sonra kadar lazim ac kapat goster yap soyle oku yaz acikla anlat tikla hangi olur olsun oldu "
+          "ile daha gibi sey bak".split())
+_TR_END = re.compile(r"\w{2,}(?:larim|lerim|[iu]yor\w*|mak|mek|misin|imda|imde|dim|acak|ecek)$")
+_EN = set("the is are am was what what's how who why when where which do does did you your my me i i'm it to of on in for and can could "
+          "would should please open close show tell this that there have has now today about with any play a an not no yes".split())
+
+
+def in_turkish(text):
+    """Is it Turkish? A title or a name in the other language does not decide: the words that are surely one or the other are counted."""
+    words = re.findall(r"[\w']+", text or "")
+    plain = [w.translate(_PLAIN).lower() for w in words]
+    turkish = sum(bool(re.search("[ığşİĞŞöüçÖÜÇ]", w)) or p in _TR or bool(_TR_END.search(p)) for w, p in zip(words, plain))
+    return turkish > sum(p in _EN for p in plain)
 
 
 def answer(text, doc_part=None, deep=None, via=None):
@@ -182,6 +207,8 @@ def answer(text, doc_part=None, deep=None, via=None):
     if deep is None:
         deep = needs_thinking(text)
     contents = _contents(text, doc_part)
+    if in_turkish(text):
+        contents[-1].parts.append(llm.part_text(IN_TURKISH))
     if via in ("pc", "pc-voice"):
         contents[-1].parts.append(llm.part_text(PC_NOTE if via == "pc-voice" else TYPED_NOTE))
     ahead = registry.ahead(text)
@@ -200,13 +227,13 @@ def answer(text, doc_part=None, deep=None, via=None):
     try:
         res2 = _generate(contents, deep, via == "pc-voice")
     except (llm.LLMUnavailable, llm.LLMBadRequest):
-        return HONEST_FAIL
+        return HONEST_FAIL_TR if in_turkish(text) else HONEST_FAIL
     reply2, called2 = res2.text, called + res2.called
     problem2 = _violation(text, reply2, called2)
     if reply2 and (problem2 is None or problem2[0] == "live"):
         return reply2
     log("brain", "still claims an action without a tool after retry -> honest failure")
-    return HONEST_FAIL
+    return HONEST_FAIL_TR if in_turkish(text) else HONEST_FAIL
 
 
 # "Jarvis, trade dur" is the command, and so is "hemen trade kapat HOME": until 30 Dec both went to the model, and nothing was done
@@ -220,6 +247,7 @@ def ask(text, store=True, doc_part=None, via=None):
     text = (text or "").strip()
     if not text:
         return "I did not catch that, sir."
+    CURRENT["text"], CURRENT["via"] = text, via
     said, text = text, BEFORE_TRADE.sub("", NAME.sub("", text))
     try:
         text, reply = spoken.before(text, via)  # money is never moved on a spoken sentence alone
@@ -251,7 +279,7 @@ def ask(text, store=True, doc_part=None, via=None):
             text, deep = text[len(prefix):].strip(), True
     if doc_part is None:
         doc_part = _doc_part()
-    CURRENT["text"], CURRENT["via"] = text, via
+    CURRENT["text"] = text
     t0 = time.monotonic()
     try:
         reply = answer(text, doc_part, deep, via)

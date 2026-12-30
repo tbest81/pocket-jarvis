@@ -36,6 +36,17 @@ def test_what_is_done_here_ends_the_talk(m, command, reply, listens):
     assert m.asked_about == [reply or ""]                       # local_commands has to know of "Paused." in any case
 
 
+def test_after_scrolling_he_can_go_on_without_a_call(m, monkeypatch):
+    """"Scroll down" ... "more" ... "next tab": two words are enough then, and nothing is said aloud."""
+    m.done["scroll down"] = "Down."
+    monkeypatch.setattr(m.lc.browser, "goes_on", lambda reply: reply == "Down.")
+    m._carry_out("scroll down", None)
+    assert m.STATE["follow"] and not m.spoken
+    for text, taken in (("Next tab.", True), ("sekmeyi kapat", True), ("Okay great.", False)):
+        monkeypatch.setattr(m, "transcribe", lambda audio, wake=False, text=text: text)
+        assert bool(m._understood(np.full(2 * m.SR, .1, dtype="float32"), 3, False)) is taken, text
+
+
 def test_neither_music_nor_a_goodbye_leaves_him_listening(m):
     m.playing = True
     m._carry_out("how is it going", None)

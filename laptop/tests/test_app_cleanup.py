@@ -53,7 +53,7 @@ def _fake_env():
 
 
 LAPTOP_MODULES = ("instance", "common", "speech_text", "server_link", "audio", "bubble", "jarvis_hud", "local_commands", "talk",
-                  "activity", "echo", "voice_id")
+                  "activity", "echo", "voice_id", "browser", "desk")
 
 
 def load(path, name):

@@ -8,7 +8,7 @@ import re
 
 ACTION = re.compile(r"\b(?:set|created|added|scheduled|saved|cancel+ed|removed|deleted|completed|marked|noted|done|"
                     r"sent|send|played|playing|paused|resumed|opened|locked|closed|started|initiated|taken|"
-                    r"all set|taken care|active|in place|already|still)\b", re.I)
+                    r"all set|taken care|active|in place|already|still|clicked|typed|pressed)\b", re.I)
 REFUSAL = re.compile(r"\b(?:could ?n[o']t|can ?n[o']t|cannot|unable|not able|did ?n[o']t|failed|no (?:active|pending)|"
                      r"there (?:is|are) no|don'?t have|nothing)\b", re.I)
 

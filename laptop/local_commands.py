@@ -22,6 +22,7 @@ import urllib.request
 import webbrowser
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
+import browser
 import voice_id
 from common import DATA, setting
 
@@ -39,6 +40,20 @@ SITES = {
     "gmail": "https://mail.google.com",
     "github": "https://github.com",
     "claude": "https://claude.ai",
+    "google": "https://www.google.com",
+    "googlemaps": "https://maps.google.com",
+    "googledrive": "https://drive.google.com",
+    "translate": "https://translate.google.com",
+    "whatsapp": "https://web.whatsapp.com",
+    "x": "https://x.com",
+    "twitter": "https://x.com",
+    "instagram": "https://www.instagram.com",
+    "reddit": "https://www.reddit.com",
+    "netflix": "https://www.netflix.com",
+    "wikipedia": "https://www.wikipedia.org",
+    "linkedin": "https://www.linkedin.com",
+    "chatgpt": "https://chatgpt.com",
+    "amazon": "https://www.amazon.it",
 }
 # Programs Jarvis may start ("open calculator"). A value with a colon is a protocol link.
 APPS = {"spotify": "spotify:", "calculator": "calc", "notepad": "notepad", "code": "code"}
@@ -465,6 +480,11 @@ def handle(text):
     mine = voice_id.command(text)
     if mine:
         return mine
+    page = browser.command(text)
+    if page:
+        return page
+    if browser.on_screen(text):                  # "open the second video": the server looks for it on the screen
+        return None
     s = _turkish(text.strip().strip(" .,!?"))
     s = FIXMAP.get(s.lower(), s)
     s = re.sub(r"\s*%", " percent", s)

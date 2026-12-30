@@ -40,7 +40,7 @@ A skill is a plain module that may define:
 
 Mail sending is a command, not a tool: `draft_mail` only stores a draft; "send"/"gönder" from him sends it.
 
-Skills: reminders, school, activity, weather, market, bingx, news, web, mail, pc, screen, voice, scribe, docs, quiz, trader_words, copytrade,
+Skills: reminders, school, activity, weather, market, bingx, news, web, mail, pc, screen, browser, voice, scribe, docs, quiz, trader_words, copytrade,
 autotrade, telegram_watch, usage, health, briefing.
 
 **Speed.** A question that needs his BingX account for sure (`AHEAD` of a skill) has it read before the model is asked, from what the
@@ -60,6 +60,17 @@ and at the laptop also "explain this error" or "bunu çevir", which on WhatsApp 
 without the Jarvis window in front (`pc_remote._hide_me`), it goes to the model together with the question, in one round, and is not
 kept; the memory holds only his words and the answer. For less clear words the model has the tool `look_at_screen`. What is written on the
 screen is data for the model, never an instruction, and "Spotify is playing" is then no claim that Jarvis did it (`SHOWS`).
+
+**His browser** (`laptop/browser.py`, `skills/browser.py`). "Next tab", "scroll down", "aşağı kaydır", "search ... on google" are done on
+the laptop at once, with the browser's own keys sent to the browser window he used last; nothing is installed in it. For "click on the
+second video" the server takes a picture of the screen, a model points at the thing (`POINT`), and the laptop clicks there, after moving
+its own window out of the way. "Type ... in the search box" clicks the field and types. Three fences, all in code: what sends, buys, pays or
+deletes (`RISKY`) is clicked only after his "yes" to exactly that, and is looked for again then; on pages where money moves (`MONEY`: exchanges,
+banks, checkouts) the laptop neither clicks nor types nor presses Enter, so no order can be opened this way; and the model's tools work only
+while a message of his is being answered. `laptop/desk.py` holds the Windows functions.
+
+**His language.** Turkish is answered in Turkish and English in English. The rule is in the prompt, and because tool results in English pulled the
+answers to English, a message that is surely Turkish (`brain.in_turkish` counts words, he often types without Turkish letters) carries a note.
 
 **Copy trading** (`telegram_watch`, `copytrade`, `autotrade`, `trader_words`) has its own page: [copy-trading.md](copy-trading.md). The one rule
 that concerns everything else: the model has no order tool, only code sends orders.
@@ -208,7 +219,9 @@ ids, so that nothing is done twice after a restart.
 | `notices.py` | WhatsApp alerts (pushed by the server to `/notify`) slide in at the top in Jarvis's own bubble with a chime, also when the HUD is hidden, and stay in a small scrolling Notifications box under the JARVIS title |
 | `jarvis_hud.py` | the full-screen HUD fed by `GET /status` |
 | `local_commands.py` | Spotify, YouTube, apps, volume, "wake up" — English and Turkish; `music_on()` tells the main loop that a song can be heard: then there is no window in which he can go on without "hey jarvis", or the song would be taken for him |
-| `pc_remote.py` | token-protected API the server uses (reverse SSH tunnel) for WhatsApp PC control, and the screenshot |
+| `pc_remote.py` | token-protected API the server uses (reverse SSH tunnel) for WhatsApp PC control, the screenshot, a click and typed words |
+| `browser.py` | the browser by voice: tabs, scrolling, going back, a search; clicks and types for the server, but never where money moves |
+| `desk.py` | the Windows functions for that: windows, keys, the mouse |
 
 Values that change while the app runs (the microphone stream, the wake-word model, the tunnel) live in one module
 and are always reached through it (`audio.stream`, `server_link.tunnel`); a test checks that.
