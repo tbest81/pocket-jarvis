@@ -399,6 +399,7 @@ def test_no_stop_at_all_closes_the_position(ex, monkeypatch):
     monkeypatch.setattr(ex, "_fill", with_target)
     said = run(plan(target=18.0))
     assert ex.pos[("INJ-USDT", "short")] == 0 and said[-1].startswith("🚨 INJ SHORT: stop konulamadı, pozisyonu kapattım")
+    assert at.closed_by_me("INJ-USDT", "short", time.time() - 60)
     assert [o["status"] for o in ex.orders.values() if o["type"] == "TAKE_PROFIT_MARKET"] == ["CANCELLED"]       # nothing is left behind
 
 
@@ -541,10 +542,20 @@ def test_a_network_failure_while_waiting_does_not_leave_the_order_behind(ex, mon
 def test_closing_when_they_close(ex):
     run(plan())
     said = []
+    assert not at.closed_by_me("INJ-USDT", "short", time.time() - 60)
     at._close("INJ-USDT", "short", said.append, "onlar kapattı")
     assert ex.pos[("INJ-USDT", "short")] == 0 and said[-1] == "🏁 *INJ SHORT kapatıldı*\nOnlar kapattı"
+    assert at.closed_by_me("INJ-USDT", "short", time.time() - 60) and not at.closed_by_me("INJ-USDT", "long", 0)
     assert all(o["status"] != "NEW" for o in ex.orders.values())          # the left-over stop is cancelled
     assert storage.load(at.STATE, {})["held"] == {}
+
+
+def test_only_an_order_that_may_have_been_taken_counts_as_a_close_of_the_bot(ex, monkeypatch):
+    for answer, counts in (((None, "BingX 1: no"), False), ((None, "UNKNOWN"), True), (("7", ""), True)):
+        at._by_me.clear()
+        monkeypatch.setattr(at, "_place", lambda o, answer=answer: answer)
+        at._close_all("INJ-USDT", "short", False, 5.0)
+        assert at.closed_by_me("INJ-USDT", "short", time.time() - 60) is counts
 
 
 def test_a_close_of_a_trade_jarvis_did_not_open_does_nothing(ex):

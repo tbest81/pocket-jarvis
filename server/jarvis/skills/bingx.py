@@ -262,6 +262,12 @@ def _levels_of(sym, side, amt):
     return got
 
 
+def _just_seen(sym, side, amt):
+    """The stop and target the watcher read in the last half minute, when there is a stop; asking for each position again cost seconds."""
+    t, was, got = _levels.get("%s|%s" % (sym, side), (0, None, None))
+    return got if got and got[1] and was == amt and time.time() - t <= STOP_AGE else None
+
+
 def _tpsl_sure(sym):
     """_tpsl for an answer to him. Without a stop it looks twice: BingX answers empty for a moment now and then, and "no stop"
     must be true when he hears it."""
@@ -324,8 +330,8 @@ def bingx_trade_status() -> str:
     if not k:
         return "No BingX API key is saved on the server yet."
     try:
-        bal = _balance()
-        pos = _positions()
+        bal = _recent("balance", SCREEN_BALANCE, _balance)    # the watcher and the laptop screen have just read them
+        pos = _recent("positions", POLL + 1, _positions)
     except Exception as e:
         return "BingX account data is not available right now: " + str(e)[:150]
     lines = []
@@ -339,7 +345,7 @@ def bingx_trade_status() -> str:
         liq_txt = "none"
         if liq > 0:
             liq_txt = _p(liq) + ((" (%.1f%% from the current price)" % (abs(liq - mark) / mark * 100)) if mark else "")
-        tpsl = _tpsl_sure(sym)
+        tpsl = _just_seen(sym, side, n["amt"]) or _tpsl_sure(sym)
         if tpsl is None:
             tps = ", take profit and stop loss could not be read just now (that does NOT mean there is no stop: say you could not check)"
         else:
@@ -429,8 +435,10 @@ def bingx_risk(balance: float, entry: float, stop: float, leverage: float = 3, r
 
 
 
-_HOW = {"take profit": "your take profit was hit", "stop loss": "your stop loss was hit", "liquidated": "you were LIQUIDATED"}
-_HOW_SHORT = {"take profit": "take profit hit", "stop loss": "stop loss hit", "liquidated": "liquidated"}
+_HOW = {"take profit": "your take profit was hit", "stop loss": "your stop loss was hit", "liquidated": "you were LIQUIDATED",
+        "me": "I closed it myself, my message about it says why"}
+_HOW_SHORT = {"take profit": "take profit hit", "stop loss": "stop loss hit", "liquidated": "liquidated",
+              "me": "closed by you (the copy trading)"}
 
 
 def _read_state():
@@ -546,6 +554,7 @@ def _open_text(p):
 
 
 def _cycle(notify):
+    from . import autotrade                           # it imports this module
     snap = _snapshot()
     with _lock:
         state = _read_state()
@@ -580,6 +589,8 @@ def _cycle(notify):
             p = prev[k]
             since = state.get("ts", now_ms) - 180000
             rec = dict(_close_record(p, _income(p["symbol"], since)), since=since)
+            if rec["how"] != "liquidated" and autotrade.closed_by_me(p["symbol"], p["side"].lower(), since / 1000):
+                rec["how"] = "me"                             # until 30 Dec: "manually, or by a trigger I could not identify"
             try:
                 b = _balance()
                 eq = _num(b.get("equity")) or _num(b.get("balance"))
@@ -613,7 +624,8 @@ def _again(notify):
         new = dict(r, reads=sum(now - r["ts"] / 1000 >= s for s in AGAIN))
         if inc and inc["n"]:
             if r.get("prev"):
-                new.update({k: v for k, v in _close_record(r["prev"], inc).items() if k not in ("ts", "reads", "prev")})
+                new.update({k: v for k, v in _close_record(r["prev"], inc).items() if k not in ("ts", "reads", "prev")
+                            and not (k == "how" and r.get("how") == "me")})
             else:                                                 # stored before this was kept: only the result can be mended
                 new.update(net=inc["pnl"] + inc["fee"] + inc["fund"], fee=inc["fee"], fund=inc["fund"], known=True)
         with _lock:

@@ -38,11 +38,11 @@ A skill is a plain module that may define:
 
 Mail sending is a command, not a tool: `draft_mail` only stores a draft; "send"/"gönder" from him sends it.
 
-Skills: reminders, school, activity, weather, market, bingx, news, web, mail, pc, voice, docs, quiz, copytrade, autotrade,
-telegram_watch, usage, health, briefing.
+Skills: reminders, school, activity, weather, market, bingx, news, web, mail, pc, voice, docs, quiz, trader_words, copytrade,
+autotrade, telegram_watch, usage, health, briefing.
 
-**Copy trading** (`telegram_watch`, `copytrade`, `autotrade`) has its own page: [copy-trading.md](copy-trading.md). The one rule that
-concerns everything else: the model has no order tool, only code sends orders.
+**Copy trading** (`telegram_watch`, `copytrade`, `autotrade`, `trader_words`) has its own page: [copy-trading.md](copy-trading.md). The one rule
+that concerns everything else: the model has no order tool, only code sends orders.
 
 ### One question, step by step
 
@@ -120,8 +120,9 @@ more words than anybody can say in the recorded time (`made_up`) is dropped: the
 
 ### Background jobs
 
-market (prices every 1 s, alerts every 5 s), bingx (positions every 2 s; a close counts only after 3 missing snapshots, and its result is
-read again after 1, 5 and 30 minutes, because BingX books it a little later), telegram_watch (the chosen chats, at once), autotrade (every 30 s:
+market (prices every 1 s, alerts every 5 s), bingx (positions every 2 s; a close counts only after 3 missing snapshots, its reason names the
+stop, the target, a liquidation or the bot itself, and its result is read again after 1, 5 and 30 minutes, because BingX books it a little
+later), telegram_watch (the chosen chats, at once), trader_words (what is no trade, not at night), autotrade (every 30 s:
 entries that broke off, closes that failed, copies against BingX), reminders, school countdowns, mail alerts, usage warnings, health (every
 5 min; also asks whether BingX still takes the trading key), heartbeat (every 2 min, below), briefing (morning brief and nightly
 learning). Messages that cannot be delivered because WhatsApp is down are retried.

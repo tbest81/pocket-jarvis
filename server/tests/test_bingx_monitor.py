@@ -186,3 +186,60 @@ def test_the_status_for_him_looks_twice_before_it_says_there_is_no_stop(monkeypa
     monkeypatch.setattr(bingx, "_positions", lambda: [pos])
     monkeypatch.setattr(bingx, "_get", lambda *a, **k: answers.pop(0))
     assert "stop loss 0.02655" in bingx.bingx_trade_status()
+
+
+def test_a_position_the_bot_closed_itself_is_not_called_closed_by_hand(monkeypatch):
+    """30 Dec: "it was closed (manually, or by a trigger I could not identify)" came right after "the trader closed, so I did"."""
+    from jarvis.skills import autotrade
+    monkeypatch.setitem(autotrade._by_me, "BTC-USDT|long", bingx.time.time())
+    sent = run([dict(POS), {}, {}, {}])
+    assert "closed: I closed it myself" in sent[0] and "manually" not in sent[0]
+    assert bingx.last_closed()[0]["how"] == "me"
+    monkeypatch.setattr(bingx, "AGAIN", (0,))                    # the exact result is read later: the reason stays
+    monkeypatch.setattr(bingx, "_income", lambda *a: {"pnl": -20.0, "fee": 0.0, "fund": 0.0, "liq": False, "n": 1})
+    more = []
+    bingx._again(more.append)
+    assert bingx.last_closed()[0]["how"] == "me" and "I closed it myself" in more[0]
+
+
+def test_a_liquidation_is_never_called_a_close_of_the_bot(monkeypatch):
+    from jarvis.skills import autotrade
+    monkeypatch.setitem(autotrade._by_me, "BTC-USDT|long", bingx.time.time())
+    snaps, sent = iter([dict(POS), {}, {}, {}]), []
+    monkeypatch.setattr(bingx, "_snapshot", lambda: next(snaps))
+    monkeypatch.setattr(bingx, "_income", lambda *a: {"pnl": -50.0, "fee": 0.0, "fund": 0.0, "liq": True, "n": 1})
+    monkeypatch.setattr(bingx, "_balance", lambda: {"equity": "60"})
+    for _ in range(4):
+        bingx._cycle(sent.append)
+    assert "LIQUIDATED" in sent[0]
+
+
+def test_an_old_close_of_the_bot_says_nothing_about_a_new_position(monkeypatch):
+    from jarvis.skills import autotrade
+    monkeypatch.setitem(autotrade._by_me, "BTC-USDT|long", bingx.time.time() - 3600)
+    monkeypatch.setitem(autotrade._by_me, "BTC-USDT|short", bingx.time.time())
+    assert "manually, or by a trigger" in run([dict(POS), {}, {}, {}])[0]
+
+
+def test_the_status_uses_what_the_watcher_has_just_read(monkeypatch):
+    """Asking BingX again for each position made him wait; a stop that was seen half a minute ago is still there."""
+    asked = []
+    monkeypatch.setattr(bingx, "_creds", lambda: ("k", "s"))
+    monkeypatch.setattr(bingx, "_balance", lambda: asked.append("balance") or {"equity": "200"})
+    pos = {"symbol": "HOME-USDT", "positionAmt": "1811", "positionSide": "SHORT", "avgPrice": "0.013", "markPrice": "0.014", "leverage": 20}
+    monkeypatch.setattr(bingx, "_get", lambda path, *a, **k: asked.append(path.rsplit("/", 1)[-1]) or (
+        [pos] if "positions" in path else {"orders": [{"type": "STOP_MARKET", "stopPrice": "0.02655"}]}))
+    bingx._levels.clear(), bingx._last.clear()
+    bingx._cycle(lambda t: None)                                 # the watcher's look
+    del asked[:]
+    assert "stop loss 0.02655" in bingx.bingx_trade_status() and asked == ["balance"]
+    assert "stop loss 0.02655" in bingx.bingx_trade_status() and asked == ["balance"]
+    bingx._levels["HOME-USDT|SHORT"] = (bingx.time.time() - 60, 1811.0, (0.0, 0.02655))           # too long ago: asked again
+    bingx.bingx_trade_status()
+    assert asked == ["balance", "openOrders"]
+    for amount, seen in ((1811.0, (0.0, 0.0)), (900.0, (0.0, 0.02655))):       # "no stop" is never taken on trust; the position has grown
+        del asked[:]
+        bingx._levels["HOME-USDT|SHORT"] = (bingx.time.time(), amount, seen)
+        bingx.bingx_trade_status()
+        assert asked == ["openOrders"]
+    bingx._levels.clear(), bingx._last.clear()

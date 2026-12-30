@@ -58,7 +58,7 @@ def fresh_autotrade():
     for name in (autotrade.STATE, copytrade.STATE, copytrade.DIARY, telegram_watch.POSTS):
         if os.path.exists(config.data_path(name)):
             os.remove(config.data_path(name))
-    for kept in (autotrade._missing, autotrade._bare, autotrade._stops, autotrade._fitted, autotrade._tried):
+    for kept in (autotrade._missing, autotrade._bare, autotrade._stops, autotrade._fitted, autotrade._tried, autotrade._by_me):
         kept.clear()
     autotrade._dual[:] = [None, 0.0]
     telegram_watch._info.update(state="kurulu değil", seen=0.0, told=False)

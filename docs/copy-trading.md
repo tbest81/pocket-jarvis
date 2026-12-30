@@ -10,6 +10,7 @@ something fails.
 | `copytrade.py` | what the post says, which trade it is about, how big the owner's trade should be, what he is told |
 | `autotrade.py` | the only code that can send an order: checks, entry, stop, closing, and what is left after a failure |
 | `bingx.py` | reading the account, with a key that cannot trade |
+| `trader_words.py` | passes on what the traders write besides trades, as information; it decides nothing |
 
 The model has **no order tool**. It reads a post and copies numbers from it; everything that is computed or decided is code. The trading key
 can trade futures, cannot withdraw and works only from the server.
@@ -79,6 +80,14 @@ sentences by a model; a sentence with a number or a claim of an order in it is r
 A position the owner opened himself is never touched, and Jarvis's copy stops being followed the moment it is gone: what he opens later in
 that coin is his. A second position with isolated margin in the same coin (a BingX voucher opens such a one) is not the copy either.
 
+## What they write besides trades
+
+A post of a trader in which no trade was read, and about which the owner was told nothing else, reaches him with its words
+(`trader_words.py`, messages with 💬). It is handed over after everything about trades is done, put in a file, and sent by a thread of its
+own, so it can neither hold up nor break the reader. The same words from a second chat come once, what is written between midnight and
+eight waits for the morning. `trade mesaj kapat` and `trade mesaj aç` switch it; the words about it are looked at before every other trade
+command, because a sentence that ends with "kapat" is otherwise about closing trades.
+
 ## One trade in two chats
 
 A trader may post the same trade in his channel and in the group, hours apart and with the numbers of two accounts, and the next trade in the
@@ -130,8 +139,8 @@ trade from a made-up post. A restart in the middle of it (`check_cut_off`) close
 | the trading key is no longer taken, the reader is silent, a chat is lost, a data file is damaged | the self-check or the reader tells him |
 | the whole server is down, or WhatsApp takes no messages for 10 minutes | an outside watcher mails him; the stops are orders on BingX and stay |
 
-BingX counts the questions of the whole account. The screen therefore uses what the watcher read last, and the position mode is asked at most
-once a minute.
+BingX counts the questions of the whole account. The screen and the answer to "what are my trades" therefore use what the watcher read last
+(a missing stop is always looked up again), and the position mode is asked at most once a minute.
 
 ### Known limits
 

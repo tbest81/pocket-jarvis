@@ -16,7 +16,7 @@ import types
 
 from .. import config, llm, storage
 from ..log import log
-from . import autotrade, bingx
+from . import autotrade, bingx, trader_words
 
 STATE = "copytrade.json"
 RISK = 0.05                # one coin, additions included, costs at most this share of his balance at the stop
@@ -1576,12 +1576,15 @@ def auto(parts, text, sender, notify, late=0, talk=True, src="", uid="", shown=(
     """_auto(), written down."""
     row, seen = {"t": time.time(), "who": sender[:60], "src": src, "text": _quote(text, 400), "pictures": len(parts)}, {}
     try:
-        return _auto(parts, text, sender, notify, late, talk, src, uid, shown, reshared, seen)
+        n = _auto(parts, text, sender, notify, late, talk, src, uid, shown, reshared, seen)
     except Exception as e:
         row["error"] = str(e)[:120]
         raise
     finally:
         _diary(row, seen)
+    if uid and not n and not seen.get("items") and (late <= LATE or reshared):      # no trade in it: then he gets the words
+        trader_words.heard(text, sender, len(parts), late=0 if reshared else late)
+    return n
 
 
 def _auto(parts, text, sender, notify, late, talk, src, uid, shown, reshared, seen):
@@ -1987,6 +1990,7 @@ def _cmd_help(text, m):
             "• trade gir ARC: sadece haber verdiğim bir işleme (son 24 saat) senin onayınla girerim\n"
             "• trade günlük: son gönderiler, ne okuduğum ve ne yaptığım\n"
             "• trade unut ARC: yanlış okuduğum bir haberi listeden silerim, açık işlemlere dokunmam\n"
+            "• trade mesaj kapat / trade mesaj aç: işlem olmayan yazdıkları da gelsin mi\n"
             "• trade kontrol: küçük bir gerçek işlem açıp hemen kapatırım, zincir çalışıyor mu görürsün\n"
             "• trade canlı: gerçek emir · trade dur: durdur\n"
             "• trade kapat: açtıklarımın hepsini kapat · trade kapat ARC: sadece onu (emri daha yoldaysa girmem)")
@@ -2031,7 +2035,7 @@ def _open_lines(ps):
     return out
 
 
-ENDED = {"stop loss": "stop oldu", "take profit": "hedefe değdi", "liquidated": "likit oldu"}
+ENDED = {"stop loss": "stop oldu", "take profit": "hedefe değdi", "liquidated": "likit oldu", "me": "ben kapattım"}
 
 
 def _ended(s):

@@ -162,21 +162,23 @@ async def _pictures(client, messages):
 async def _handle(client, chat, post, notify):
     """Read one post. True when it is finished with, False to try it again later. Whatever is wrong with a post, it may not hold up the
     ones behind it for longer than its tries."""
-    from . import copytrade
+    from . import copytrade, trader_words
     first, text, sender, ready = post[0], "", "", False
     key = (chat["id"], first.id)
     if key in _tries and time.time() < _tries[key]["next"]:
         return False
     try:
-        text, sender = _words(post), _sender(first, chat)
+        text, sender, age = _words(post), _sender(first, chat), time.time() - first.date.timestamp()
         parent, older = await _answered(first)                # "kapattım" under his own card names no coin
         if not any(map(_is_image, post)) and not WORTH.search(text) and not copytrade.concerns("%s %s" % (text, older)) \
                 and not copytrade.concerns(text, sender):
-            said = not text.strip() and any(getattr(m, k, None) for m in post for k in SPOKEN) and copytrade.unheard(sender)
+            spoken = any(getattr(m, k, None) for m in post for k in SPOKEN)
+            said = spoken and not text.strip() and copytrade.unheard(sender)
             if said:
                 notify(said)
+            elif age < LONG_AGO:
+                trader_words.heard(text + (copytrade.REPLY % older[:500] if older else ""), sender, spoken=spoken, late=age)
             return True
-        age = time.time() - first.date.timestamp()
         first_said = time.time() - _first_said(first, text)
         late = {"late": int(age)} if age > FRESH else {"late": int(first_said), "reshared": True} if first_said > LONG_AGO else {}
         parts, shown = await _pictures(client, [m for m in post if _is_image(m)]), []

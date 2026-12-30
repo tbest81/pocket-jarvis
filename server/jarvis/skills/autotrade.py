@@ -330,6 +330,22 @@ def _covers(orders, amount):
     return covered >= amount * 0.999
 
 
+_by_me = {}                                       # "SYM|side" -> when an order of this process closed all of it
+
+
+def closed_by_me(sym, side, since):
+    """Did the bot itself close this position after since? For the notice of bingx.py, which only sees that it is gone."""
+    return _by_me.get("%s|%s" % (sym, side), -1) >= since
+
+
+def _close_all(sym, side, hedge, amount):
+    """The order that closes the whole position. (its id or None, why not)"""
+    oid, why = _place(_closing(sym, side, hedge, amount))
+    if oid or why == "UNKNOWN":
+        _by_me["%s|%s" % (sym, side)] = time.time()
+    return oid, why
+
+
 def _closing(sym, side, hedge, qty, price_type="MARKET", stop=None, rule=None):
     """An order that can only make this position smaller."""
     p = {"symbol": sym, "side": "BUY" if side == "short" else "SELL", "type": price_type, "quantity": _plain(qty),
@@ -758,7 +774,7 @@ def _after_fill(p, sym, side, hedge, rule, qty, notify, name, held, cid=None):
             if seen:
                 break
         if not seen and not taken:                # (taken but not shown yet: no reason to give the trade up, _sync() goes on looking)
-            _place(_closing(sym, side, hedge, amount))
+            _close_all(sym, side, hedge, amount)
             for _ in range(5):
                 time.sleep(1)
                 if not _position(sym, side)[0]:
@@ -1083,7 +1099,7 @@ def _close_now(sym, side, notify, why):
         raise Unsure("BingX pozisyonu göstermiyor ama stopu duruyor")       # never cancel a stop on a bad answer
     money = _upnl(sym, side) if amount else None
     if amount:
-        oid, err = _place(_closing(sym, side, hedge, amount))
+        oid, err = _close_all(sym, side, hedge, amount)
         if not oid:
             raise RuntimeError("BingX'ten cevap gelmedi" if err == "UNKNOWN" else err)
         sent = _went_out(key)
