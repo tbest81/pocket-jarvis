@@ -153,7 +153,7 @@ func TestTheDoorOnTheServer(t *testing.T) {
 	up = true
 	p := &Phone{busy: true}
 	h = server{p, func() bool { return up }}.handler()
-	if _, got := do("POST", "/call", `{"say":"Hello, sir."}`); !strings.Contains(got, "a call already") {
+	if _, got := do("POST", "/call", `{"say":"Hello, sir."}`); got != `{"answered":false,"rang":false,"why":"there is a call already"}` {
 		t.Error(got)
 	}
 	if !p.Busy() {

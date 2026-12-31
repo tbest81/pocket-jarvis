@@ -41,8 +41,8 @@ def _write(row):
 
 
 def ring(say, why):
-    """Rings him and says this when he answers. why: the reason, in English, as Jarvis will remember it. (answered, why not); comes back
-    when he has answered or will not."""
+    """Rings him and says this when he answers. why: the reason, in English, as Jarvis will remember it. (answered, why not, did his
+    phone ring at all); comes back when he has answered or will not."""
     t0 = time.time()
     try:
         req = urllib.request.Request(URL + "/call", data=json.dumps({"say": say}).encode("utf-8"),
@@ -50,14 +50,15 @@ def ring(say, why):
         with urllib.request.urlopen(req, timeout=RINGS) as r:
             d = json.loads(r.read())
     except Exception as e:
-        d = {"why": str(e)[:150]}
+        d = {"why": str(e)[:150], "rang": False}
     answered, no = bool(d.get("answered")), str(d.get("why") or "")
-    log("phone", "he answered" if answered else "no call: %s" % no)
-    if "call already" not in no:
+    rang = answered or bool(d.get("rang", True))          # (a program that does not say so is an older one: it has rung)
+    log("phone", "he answered" if answered else "%s: %s" % ("no answer" if rang else "his phone did not ring", no))
+    if rang:
         _write({"t": t0, "by": "jarvis", "why": why, "say": say, "answered": answered, **({} if answered else {"no": no})})
     if answered:
         brain.note("(You phoned me: %s.)" % why, say, "call")
-    return answered, no
+    return answered, no, rang
 
 
 def _missed(now):
@@ -107,6 +108,8 @@ OFF = "phone_off.txt"
 UNSEEN = 4 * 60                  # seconds after which a reminder nobody has looked at is followed by a call
 AGAIN = {False: 6 * 60, True: 3 * 60}          # and the pause before the next try, for a call he did not ask for and one he did
 TRIES = {False: 2, True: 3}
+SOON = 15                        # seconds until the next try when his phone did not even ring (31 Dec: the calling program was just being
+#                                  updated, that counted as a try, and he was called three minutes late)
 OVER = 45 * 60                   # older than this it is no news any more
 QUIET = range(0, 7)              # hours in which only the calls ring that he asked for
 
@@ -131,6 +134,9 @@ def next_ring(item, now):
     asked, tries, sent = bool(item.get("call")), item.get("rung", 0), item["sent_at"]
     if now - sent > OVER or tries >= TRIES[asked]:
         return "over"
+    failed = item.get("failed", 0)
+    if failed and now - item["failed_at"] < SOON * 2 ** min(max(failed - 3, 0), 4):         # 15 seconds three times, then slower
+        return None
     if asked and not tries:
         return "ring"
     if not asked and (storage.read_text(OFF).strip() or datetime.datetime.fromtimestamp(now, config.TZ).hour in QUIET):
@@ -185,8 +191,8 @@ def _cmd_call(text, m):
             "I am not connected for calls right now, sir. Try again in a minute."
 
     def job():
-        answered, why = ring(_greeting(tr), "he had asked you to")
-        if not answered and not re.search(r"did not answer|timeout|reject|declin|busy|hangup", why, re.I) and _notify[0]:
+        answered, why, rang = ring(_greeting(tr), "he had asked you to")
+        if not rang and "call already" not in why and _notify[0]:
             _notify[0](("Seni arayamadım efendim: %s" if tr else "I could not call you, sir: %s") % why)
     threading.Thread(target=job, daemon=True).start()
     return "Arıyorum efendim." if tr else "Calling you, sir."

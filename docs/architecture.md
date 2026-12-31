@@ -303,6 +303,8 @@ How it behaves:
 
 - A reminder he asked to be called for ("call me at seven": `set_reminder(call=True)`) rings at its time, up to three times, three minutes
   apart, until he answers or reads it. It is not written as well: that message comes only when he does not answer.
+  When his phone did not even ring (no connection, the calling program is being updated), that is no try: it goes on every 15 seconds, later
+  more slowly, and after the fourth time the text is written.
 - Any other reminder that he has not seen after four minutes is followed by a call, once more six minutes later, then never. Not between
   midnight and 7, and not after "don't call me" / "beni arama" (`phone_off.txt`; "you can call me" allows it again).
 

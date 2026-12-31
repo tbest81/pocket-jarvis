@@ -130,7 +130,7 @@ func (s server) handler() http.Handler {
 		}
 		if err := s.phone.Ring(in.Say); err != nil {
 			log.Println("no call:", err)
-			reply(w, 200, map[string]any{"answered": false, "why": err.Error()})
+			reply(w, 200, map[string]any{"answered": false, "rang": !errors.As(err, &Silent{}), "why": err.Error()})
 			return
 		}
 		reply(w, 200, map[string]any{"answered": true})

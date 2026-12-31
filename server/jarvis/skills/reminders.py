@@ -114,6 +114,7 @@ def _tick(ctx):
 
 
 _ringing = threading.Lock()
+TROUBLE = 4                                             # tries that did not even ring, before what he wanted to hear is written
 
 
 def _follow(now=None):
@@ -151,8 +152,12 @@ def _unanswered(item):
 def _ring(item, now):
     from . import phone
     try:
-        answered, why = phone.ring(phone.words(item), "his reminder: %s" % item["text"].strip().rstrip("."))
-        if "call already" in why:                       # they are talking right now: after that
+        answered, why, rang = phone.ring(phone.words(item), "his reminder: %s" % item["text"].strip().rstrip("."))
+        if not rang:                                    # they are talking right now, or something does not work: soon again
+            trouble = item.get("failed", 0) + ("call already" not in why)
+            told = item.get("told", True) or trouble >= TROUBLE and phone.tell(
+                "I cannot phone you right now, sir (%s), so here it is: " % why[:80], item["text"])
+            _mark(item["id"], failed_at=now, failed=trouble, told=told)
             return
         told = answered or item.get("told", not item.get("call")) or _unanswered(item)
         _mark(item["id"], rung=item.get("rung", 0) + 1, rang_at=now, over=answered, told=told)

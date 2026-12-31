@@ -124,10 +124,13 @@ func (p *Phone) free() { p.mu.Lock(); p.busy = false; p.mu.Unlock() }
 
 func (p *Phone) Busy() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.busy }
 
+// Silent is why his phone has not even rung: something here or at WhatsApp, not he.
+type Silent struct{ error }
+
 // Ring calls him and says the sentence when he answers. It comes back when he has answered or will not.
 func (p *Phone) Ring(say string) error {
 	if !p.take() {
-		return errors.New("there is a call already")
+		return Silent{errors.New("there is a call already")}
 	}
 	ctx, end := context.WithCancelCause(context.Background())
 	soonest, stop := context.WithTimeout(ctx, 40*time.Second)
@@ -136,13 +139,13 @@ func (p *Phone) Ring(say string) error {
 	if err := talk.Prepare(soonest, say); err != nil { // without a voice it would ring for nothing
 		p.free()
 		end(nil)
-		return err
+		return Silent{err}
 	}
 	call, err := p.calls.Call(soonest, "+"+p.owner.User)
 	if err != nil {
 		p.free()
 		end(nil)
-		return err
+		return Silent{err}
 	}
 	log.Println("ringing")
 	accepted, ready := make(chan struct{}), make(chan struct{})
