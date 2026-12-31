@@ -288,7 +288,13 @@ How it behaves:
 - It rings only when the first sentence already has a sound. 45 seconds without an answer and it stops.
 - He speaks while Jarvis speaks: silence at once. If it was a cough, a "yeah" or Jarvis's own words out of a loudspeaker, he goes on where he
   was; "stop" and "okay" make him stop and listen; anything else is the next question. Into a question of Jarvis's, "yes" is an answer.
-- An answer that takes longer than 1.8 seconds is announced ("One moment, sir."). What he says in the meantime wins, except "okay".
+- An answer that takes longer than 3 seconds is announced ("One moment, sir."; until 31 Dec after 1.8 seconds, and then the announcement
+  itself was what he waited for). What he says in the meantime wins, except "okay".
+- A sentence is over after 0.78 seconds of silence (1.02 when it is a long one). After 0.42 it is written down already, so its text is there
+  when it turns out to be over; if he goes on, that text is thrown away.
+- Short sentences are misheard most (31 Dec: "Yani, nasıl?" and "Not my Jarvis." for things he had not said). So a short one, and one Scribe
+  is not sure of, is heard by Gemini too, which is told what was said just before; its reading counts and the model is told both. It can
+  answer no question about money and bring in no trade command: then Scribe's words stay (`voice.on_the_phone`).
 - 25 seconds of silence: "Are you still there, sir?"; as long again, and Jarvis says goodbye and hangs up. "Goodbye" ends it at once.
 - When WhatsApp unlinks it, the service stays down (exit code 3) instead of trying again and again; `deploy.sh call` links it anew.
 

@@ -13,6 +13,7 @@ from .log import log
 
 SPOKEN = ("pc-voice", "wa-voice", "call")
 WAIT = 120                    # seconds a question stands; a later "yes" does nothing
+_twice = {}                   # what he said on the phone, when two listeners did not agree: "text", "other", "t"
 _asked = {}                   # "pc" / "wa" / "call" -> (exact command, when he was asked)
 
 _YES = r"yes|yeah|yep|sure|do it|go ahead|confirm(?:ed)?|evet|tamam|olur|yap|onayl[ıi]yorum|onayla"
@@ -33,6 +34,23 @@ _HEARD = {"gir": ("gir", "gear", "geer", "girl", "gill", "ger", "gere", "enter")
 _FULL = {"BITCOIN": "BTC", "ETHEREUM": "ETH", "SOLANA": "SOL", "RIPPLE": "XRP", "DOGECOIN": "DOGE", "LITECOIN": "LTC",
          "AVALANCHE": "AVAX", "POLYGON": "MATIC", "TRON": "TRX", "MONERO": "XMR", "STELLAR": "XLM", "CARDANO": "ADA",
          "CHAINLINK": "LINK"}
+
+
+def heard_twice(text, other):
+    """The other listener wrote it down differently: the model is told both and takes what makes sense."""
+    _twice.update(text=text, other=other, t=time.time())
+
+
+def other_reading(text):
+    """What the other listener understood when this was said, or None."""
+    fresh = _twice and time.time() - _twice["t"] < 30 and text.strip() and text.strip() in _twice["text"]
+    return _twice["other"] if fresh else None
+
+
+def waiting(channel):
+    """Does a question about money stand there, that a "yes" would answer?"""
+    command, t = _asked.get(channel, (None, 0))
+    return bool(command) and time.time() - t < WAIT
 
 
 def before(text, via):

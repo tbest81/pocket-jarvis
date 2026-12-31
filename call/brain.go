@@ -58,7 +58,7 @@ func (b Brain) Ask(ctx context.Context, text string) (string, error) {
 func (b Brain) Hear(ctx context.Context, sound []float32) (string, error) {
 	var out struct{ Text string }
 	err := b.post(ctx, "/transcribe", 40*time.Second,
-		map[string]string{"audio_b64": base64.StdEncoding.EncodeToString(wav(sound)), "mime": "audio/wav"}, &out)
+		map[string]string{"audio_b64": base64.StdEncoding.EncodeToString(wav(sound)), "mime": "audio/wav", "via": "call"}, &out)
 	return out.Text, err
 }
 

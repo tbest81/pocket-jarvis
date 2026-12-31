@@ -11,18 +11,23 @@ const (
 	Rate     = 16000
 	Frame    = 960 // samples of one frame: 60 ms
 	frameMS  = 60
-	before   = 6     // frames kept from before he was sure to be speaking, so that the first syllable is not lost
-	pauseMS  = 840   // this much silence ends a sentence
+	before   = 6    // frames kept from before he was sure to be speaking, so that the first syllable is not lost
+	pauseMS  = 780  // this much silence ends a sentence
+	thinkMS  = 1020 // and this much when it is longer than longMS: he thinks while he speaks
+	longMS   = 4000
+	earlyMS  = 420   // after this much it may be over: it is written down already, so that he waits less
 	leastMS  = 240   // less speech than this is a cough or a click
 	longest  = 60000 // a sentence is never longer than this, in ms
 	quietest = 0.008 // nothing below this is speech, however silent the room is
 	steady   = 40    // frames: what never gets quieter for this long is a street or a fan, not a voice
 )
 
-// Heard is what the ears report: a sentence has begun, or it is over. Sound is empty when it was no speech after all.
+// Heard is what the ears report: a sentence has begun, may be over (Early), or is over. Sound is empty when it was no speech after all.
 type Heard struct {
-	Begun bool
-	Sound []float32
+	Begun, Early bool
+	Same         bool // over, and he has said nothing since the last Early
+	Sound        []float32
+	Written      <-chan Written // what became of the last Early (talk.go)
 }
 
 type Ears struct {
@@ -34,6 +39,7 @@ type Ears struct {
 	on     bool
 	spoken int // ms of speech in this sentence
 	quiet  int // ms of silence at its end
+	same   bool
 	lately []float64
 	voice  float64 // how loud he is, for the log
 	strict int     // how often Jarvis has already taken himself for him in this call
@@ -97,7 +103,7 @@ func (e *Ears) Hear(f []float32, talking bool) (Heard, bool) {
 		if n < need {
 			return Heard{}, false
 		}
-		e.on, e.spoken, e.quiet, e.sound = true, n*frameMS, 0, nil
+		e.on, e.spoken, e.quiet, e.sound, e.same = true, n*frameMS, 0, nil, false
 		for _, p := range e.past {
 			e.sound = append(e.sound, p...)
 		}
@@ -110,14 +116,22 @@ func (e *Ears) Hear(f []float32, talking bool) (Heard, bool) {
 	e.sound = append(e.sound, f...)
 	if loud {
 		e.voice += (v - e.voice) * 0.05
-		e.spoken, e.quiet = e.spoken+frameMS, 0
+		e.spoken, e.quiet, e.same = e.spoken+frameMS, 0, false
 	} else {
 		e.quiet += frameMS
 	}
-	if e.quiet < pauseMS && len(e.sound) < longest*Rate/1000 {
+	if e.quiet == earlyMS && e.spoken >= leastMS {
+		e.same = true
+		return Heard{Early: true, Sound: slices.Clone(e.sound)}, true
+	}
+	enough := pauseMS
+	if len(e.sound) > longMS*Rate/1000 {
+		enough = thinkMS
+	}
+	if e.quiet < enough && len(e.sound) < longest*Rate/1000 {
 		return Heard{}, false
 	}
-	h := Heard{Sound: e.sound}
+	h := Heard{Sound: e.sound, Same: e.same}
 	if e.spoken < leastMS {
 		h.Sound = nil
 	}

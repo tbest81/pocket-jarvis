@@ -8,6 +8,7 @@ Voices: "edge:<name>" (free) or "eleven:<voice id>[@model]". Credit savers: repe
 cache, at most 400 characters are spoken, and below 10 % of the monthly credits the free voice takes over.
 """
 import base64
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -84,12 +85,66 @@ def by_gemini(audio, mime, wake):
     return text
 
 
+# On the phone, 31 Dec: "Yani, nasıl?" and "Not my Jarvis." were written down for short things he had not said; the long sentences were
+# right. A short one gives a machine little to hold on to, but what was said just before tells what fits. So it is heard twice.
+SECOND_PROMPT = (
+    "He is on the phone and says one short thing, in English or Turkish, with a Turkish accent.%s Write down exactly what he says in this "
+    "recording, in the language he says it in. What was said before only helps you to tell apart words that sound alike: never write what "
+    "he does not say. If it cannot be made out, output exactly <none>. Output only his words.")
+SHORT = 3.4                    # seconds of sound (silence at its end included) up to which the second one listens from the start
+SURE = 0.8                     # and below this the first one is not believed alone
+PATIENT = 1.7                  # seconds after the start at which the second one is no longer waited for
+_PLAIN = re.compile(r"^\W*(?:(?:hey|ok|okay|yes|yeah|yep|no|nope|stop|wait|thanks|thank you|good ?bye|bye|see you|good ?night|"
+                    r"evet|hay[ıi]r|tamam|dur|bekle|te[şs]ekk[üu]r\w*|sa[ğg] ?ol|g[öo]r[üu][şs][üu]r[üu]z|iyi geceler|"
+                    r"jarvis|sir|kanka|please)\W*)+$", re.I)
+_ears = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="ears")
+
+
+def _before_that():
+    from .. import brain
+    rows = [r for r in brain.talk() if time.time() - r["t"] < 300][-1:]
+    return " Just before, he said: \"%s\" and was answered: \"%s\"." % (rows[0]["u"], rows[0]["a"][:300]) if rows else ""
+
+
+def _second(audio, mime):
+    text = _written(llm.types.Part.from_bytes(data=audio, mime_type=mime), SECOND_PROMPT % _before_that(), 6)
+    return "" if NONSPEECH.match(text) else ACCENT.sub(r"\1Jarvis", text).strip()
+
+
+def _bare(text):
+    return re.findall(r"\w+", re.sub(r"\bjarvis\b", "", text.lower()))
+
+
+def on_the_phone(audio, mime):
+    """What he said on the phone: Scribe, and for what is short or unsure a second listener that knows what was said before."""
+    t0 = time.monotonic()
+    second = _ears.submit(_second, audio, mime) if len(audio) < SHORT * 32000 else None
+    text, sure = scribe.heard(audio, mime, music=False)
+    doubt = bool(text) and not _PLAIN.match(text) and (len(_bare(text)) <= 3 or sure is not None and sure < SURE)
+    other = ""
+    if doubt:
+        try:
+            other = (second or _ears.submit(_second, audio, mime)).result(max(0.1, PATIENT - (time.monotonic() - t0)))
+        except Exception as e:
+            log("voice", "the second listener:", repr(e)[:100] or "too slow")
+    log("voice", "on the phone, %s sure: %r%s" % ("?" if sure is None else "%d %%" % round(100 * sure), text[:60],
+                                                  ", the other: %r" % other[:60] if doubt else ""))
+    if not other or _bare(other) == _bare(text):
+        return text
+    # nothing that moves money may come from the one that knows what would fit
+    if spoken.waiting("call") and spoken.YES.match(other) or spoken.mentions_trades(other) and not spoken.mentions_trades(text):
+        spoken.heard_twice(text, other)
+        return text
+    spoken.heard_twice(other, text)
+    return other
+
+
 def _route_transcribe(req):
     audio, mime = base64.b64decode(req.get("audio_b64", "")), (req.get("mime") or "audio/ogg").split(";")[0]
     wake, text = bool(req.get("wake")), None
     if scribe.chosen() == "scribe":
         try:
-            text = scribe.listen(audio, mime)
+            text = on_the_phone(audio, mime) if req.get("via") == "call" else scribe.listen(audio, mime)
         except Exception as e:
             log("voice", "Scribe did not answer, Gemini listens:", repr(e)[:200])
     if text is None:

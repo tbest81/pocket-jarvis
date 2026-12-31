@@ -5,6 +5,7 @@ voice (laptop/record_sentences.py lets him read a few sentences and compares), a
   POST /stt_use {"engine": "gemini" or "scribe"} -> {"engine"}"""
 import base64
 import json
+import math
 import re
 import threading
 import time
@@ -38,12 +39,13 @@ def _added():
     return [n for n in storage.read_text(NAMES).splitlines() if n.strip()]
 
 
-def _names():
-    """What is in no dictionary: his commands, the coins he may name now, the traders, artists, and what he taught it."""
+def _names(music=True):
+    """What is in no dictionary: his commands, the coins he may name now, the traders, artists, and what he taught it. music=False: on
+    the phone he plays nothing, and every name he will not say is one more that his words can be taken for."""
     from .. import spoken
     from . import copytrade
     coins = [copytrade._short(c) for c in spoken._known()[:12]]
-    return list(dict.fromkeys([*HIS_WORDS, *coins, *config.TRADERS, *_added()[-30:], *ARTISTS]))[:MOST]
+    return list(dict.fromkeys([*HIS_WORDS, *coins, *config.TRADERS, *_added()[-30:], *(ARTISTS if music else ())]))[:MOST]
 
 
 def _cmd_add(text, m):
@@ -74,17 +76,29 @@ def _form(fields, sound, name, mime):
     return out + head.encode("utf-8") + sound + ("\r\n--%s--\r\n" % edge).encode("utf-8"), "multipart/form-data; boundary=" + edge
 
 
+def _sure(d):
+    """How sure it is of its words, 0 to 1, or None when it does not say."""
+    logs = [w["logprob"] for w in d.get("words") or [] if w.get("type", "word") == "word" and isinstance(w.get("logprob"), (int, float))]
+    return math.exp(sum(logs) / len(logs)) if logs else None
+
+
 def listen(audio, mime="audio/wav", seconds=WAIT):
     """The words in the recording ("" = nothing was said). Raises when ElevenLabs does not answer or refuses."""
+    return heard(audio, mime, seconds)[0]
+
+
+def heard(audio, mime="audio/wav", seconds=WAIT, music=True):
+    """(the words, how sure it is of them or None)."""
     with open(KEY, encoding="utf-8") as f:
         key = f.read().strip()
     fields = [("model_id", MODEL), ("language_code", "eng"), ("secondary_language_codes", "tur"), ("tag_audio_events", "false"),
-              ("timestamps_granularity", "word"), ("temperature", "0"), *(("keyterms", n[:50]) for n in _names())]
+              ("timestamps_granularity", "word"), ("temperature", "0"), *(("keyterms", n[:50]) for n in _names(music))]
     body, kind = _form(fields, audio, "a.wav" if "wav" in mime else "a.ogg", mime)
     req = urllib.request.Request(URL, data=body, headers={"xi-api-key": key, "Content-Type": kind, "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=seconds) as r:
-            return str(json.loads(r.read()).get("text") or "").strip()
+            d = json.loads(r.read())
+        return str(d.get("text") or "").strip(), _sure(d)
     except urllib.error.HTTPError as e:
         raise RuntimeError("ElevenLabs %d: %s" % (e.code, e.read().decode("utf-8", "replace")[:200])) from None
 

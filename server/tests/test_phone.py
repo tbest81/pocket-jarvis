@@ -1,5 +1,6 @@
 """Phone calls: "call me" rings, what he says on the phone goes the same way as every spoken message, and nothing he says there
 moves money without his "yes". (The call itself is tested where it is written: call/*_test.go.)"""
+import base64
 import http.server
 import json
 import os
@@ -152,3 +153,102 @@ def test_both_programs_mean_the_same_door():
     jarvis = os.path.join(HERE, "..", "jarvis")
     others = _read(jarvis, "notify.py") + _read(jarvis, "config.py") + _read(jarvis, "skills", "pc.py")
     assert port not in others                                       # 8765 is Jarvis, 8767 the bridge, 8768 the way to the laptop
+
+
+@pytest.fixture
+def ears(monkeypatch):
+    """Two listeners: .first is (words, how sure), .second the words (or how long it takes, or what goes wrong)."""
+    class Ears:
+        first, second, prompts = ("", None), "", []
+    e = Ears()
+    e.prompts = []
+    monkeypatch.setattr(voice.scribe, "chosen", lambda: "scribe")
+    monkeypatch.setattr(voice.scribe, "heard", lambda audio, mime, music=True: e.first if not music else pytest.fail("with the artists"))
+
+    def second(part, asked, seconds):
+        e.prompts.append(asked)
+        if isinstance(e.second, float):
+            time.sleep(e.second)
+            return "too late"
+        if isinstance(e.second, Exception):
+            raise e.second
+        return e.second
+    monkeypatch.setattr(voice, "_written", second)
+    monkeypatch.setattr(voice, "PATIENT", .3)
+    spoken._twice.clear()
+    return e
+
+
+def _hear(seconds=2.0):
+    sound = base64.b64encode(b"x" * int(32000 * seconds)).decode()
+    return voice._route_transcribe({"audio_b64": sound, "mime": "audio/wav", "via": "call"})["text"]
+
+
+def test_a_short_sentence_is_heard_twice(ears, monkeypatch):
+    """31 Dec, the first call: "Yani, nasıl?" and "Not my Jarvis." were written down, and he had said neither."""
+    row = {"t": time.time() - 20, "u": "Yarın hava nasıl?", "a": "Yarın 1 ile 7 derece.", "via": "call"}
+    monkeypatch.setattr(brain, "talk", lambda n=10: [row])
+    ears.first, ears.second = ("Yani, nasıl?", .7), "Yarın nasıl?"
+    assert _hear() == "Yarın nasıl?" and spoken.other_reading("Yarın nasıl?") == "Yani, nasıl?"
+    assert "Yarın hava nasıl?" in ears.prompts[0] and "1 ile 7 derece" in ears.prompts[0]
+    ears.first, ears.second = ("Not my Jarvis.", .9), "Tamam, Jarvis."
+    assert _hear() == "Tamam, Jarvis." and spoken.other_reading("Tamam, Jarvis.") == "Not my Jarvis."
+    ears.first, ears.second = ("Rain tomorrow?", .9), "rain tomorrow"
+    spoken._twice.clear()
+    assert _hear() == "Rain tomorrow?" and spoken.other_reading("Rain tomorrow?") is None               # they agree
+
+
+def test_when_the_second_is_not_believed(ears):
+    for second in ("", "<none>", RuntimeError("busy"), .6):
+        ears.first, ears.second = ("Lights on.", .9), second
+        assert _hear() == "Lights on." and spoken.other_reading("Lights on.") is None, second
+    ears.first, ears.second = ("", None), "Hello"
+    assert _hear() == ""                                                                    # nothing was said
+    for plain in ("Goodbye, Jarvis.", "Yes.", "Tamam, Jarvis.", "No, no.", "Teşekkürler."):
+        ears.first, ears.second = (plain, .5), "something else"
+        assert _hear() == plain
+    ears.prompts.clear()
+    ears.first, ears.second = ("Can you tell me all my exams, please?", .95), "no"
+    assert _hear(5) == "Can you tell me all my exams, please?" and not ears.prompts          # long and sure: no second one is asked
+    ears.first, ears.second = ("Can you tell me all my eggs, please?", .6), "Can you tell me all my exams, please?"
+    assert _hear(5) == "Can you tell me all my exams, please?"
+
+
+def test_the_second_can_move_no_money(ears, monkeypatch):
+    monkeypatch.setattr(spoken, "_known", lambda: ["DOGE-USDT"])
+    monkeypatch.setitem(spoken._asked, "call", ("trade kapat DOGE", time.time()))
+    for first, second in (("Just.", "Yes."), ("Yap mı.", "Evet, yap."), ("Great cup.", "trade kapat DOGE"), ("Okay dogs.", "close DOGE")):
+        ears.first, ears.second = (first, .4), second
+        assert _hear() == first and spoken.other_reading(first) == second
+    assert spoken.waiting("call") and not spoken.waiting("wa")
+    spoken._asked["call"] = ("trade kapat DOGE", time.time() - 2 * spoken.WAIT)
+    ears.first, ears.second = ("Just.", .4), "Yes."
+    assert _hear() == "Yes."                                         # no question stands, so it says yes to nothing
+
+
+def test_the_model_is_told_both(monkeypatch):
+    seen = []
+    monkeypatch.setattr(llm, "run", lambda contents, **k: seen.append(contents) or llm.Result("Fine, sir.", [], "m"))
+
+    def told():
+        return [p.text for p in seen[-1][-1].parts]
+    spoken.heard_twice("Jarvis, how is the lamp", "Tamam, kapat")
+    brain.ask("Jarvis, how is the lamp", store=False, via="call")
+    assert brain.TWO_NOTE % "Tamam, kapat" in told() and brain.IN_ENGLISH not in told()       # each would want another language
+    spoken.heard_twice("How is the lamb", "How is the lamp")
+    brain.ask("How is the lamb", store=False, via="call")
+    assert brain.TWO_NOTE % "How is the lamp" in told() and brain.IN_ENGLISH in told()
+    for text, via in (("How is the lamb", None), ("How is the cow", "call")):
+        brain.ask(text, store=False, via=via)
+        assert not any((t or "").startswith("(Two machines") for t in told())
+    spoken._twice["t"] -= 60
+    brain.ask("How is the lamb", store=False, via="call")
+    assert not any((t or "").startswith("(Two machines") for t in told())
+
+
+def test_how_sure_it_is(monkeypatch):
+    s = voice.scribe
+    assert s._sure({}) is None and s._sure({"words": [{"text": "a"}]}) is None
+    words = [{"type": "word", "logprob": 0.0}, {"type": "spacing", "logprob": -9}, {"type": "word", "logprob": -0.2}]
+    assert s._sure({"words": words}) == pytest.approx(.905, abs=.01)
+    assert set(s._names()) - set(s._names(music=False)) == set(s.ARTISTS) and "trade durum" in s._names(music=False)

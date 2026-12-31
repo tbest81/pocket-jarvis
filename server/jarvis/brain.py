@@ -239,8 +239,11 @@ TYPED_NOTE = ("(Channel: he is typing to you in the Jarvis window on his laptop 
 CALL_NOTE = ("(Channel: he is on the phone with you right now and hears your answer; he sees nothing. Talk as one does on the phone: "
              "one to three short sentences, the thing he asked for first, no list, no link, no symbols, and numbers rounded unless he "
              "wants them exactly. Something long belongs on WhatsApp: say the point of it here. What he said was written down by a "
-             "machine and may hold a misheard word: take it as he must have meant it; if it makes no sense at all, ask him in one short "
-             "sentence.)")
+             "machine and may hold a misheard word: take it as he must have meant it. When it is no sensible request or answer after what "
+             "you two said just before, do not build on it and do not explain yourself: say only that you did not catch it, like \"Sorry, "
+             "sir, once more?\" or \"Anlayamadım efendim, bir daha?\".)")
+TWO_NOTE = ("(Two machines wrote down what he said, and they do not agree. The other one has: \"%s\". Take the one that makes sense after "
+            "what you two said just before, answer in its language, and do not mention this.)")
 AHEAD_NOTE = ("(Read just now with %s, so do not call it again. It is only for the case that he means this:\n%s)")
 IN_TURKISH = "(His message is in Turkish, so answer in Turkish, even when the messages before it are in English.)"
 IN_ENGLISH = ("(His message is in English, so answer in English, even when the messages before it are in Turkish. Only headlines from "
@@ -306,6 +309,10 @@ def answer(text, doc_part=None, deep=None, via=None):
         deep = needs_thinking(text)
     contents = _contents(text, doc_part)
     want = language(text, via in spoken.SPOKEN)
+    other = spoken.other_reading(text) if via == "call" else None
+    if other:
+        contents[-1].parts.append(llm.part_text(TWO_NOTE % other))
+        want = want if language(other, True) == want else None
     if want:
         contents[-1].parts.append(llm.part_text(IN_TURKISH if want == "tr" else IN_ENGLISH))
     note = {"pc": TYPED_NOTE, "pc-voice": PC_NOTE, "call": CALL_NOTE}.get(via)

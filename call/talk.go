@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,8 +25,8 @@ type Mind interface {
 }
 
 var (
-	patience = 25 * time.Second        // he says nothing for so long: "Are you still there?", and after as much again he hangs up
-	soon     = 1800 * time.Millisecond // an answer that takes longer is announced
+	patience = 25 * time.Second // he says nothing for so long: "Are you still there?", and after as much again he hangs up
+	soon     = 3 * time.Second  // an answer that takes longer is announced (at 1.8 s the announcement itself was what he waited for)
 	again    = 15 * time.Second
 	atMost   = 40 * time.Minute // a call that nobody ended
 	tail     = 700 * time.Millisecond
@@ -40,6 +41,7 @@ type Talk struct {
 	heard  chan Heard
 	voice  atomic.Pointer[Voice]
 	myself atomic.Int32 // how often he has heard himself on his phone's loudspeaker
+	turn   int          // which of the waits comes next
 	next   string       // what he said while Jarvis was still speaking, already written down
 	mu     sync.Mutex
 	stock  map[string][]float32 // sentences whose sound lies ready
@@ -59,6 +61,9 @@ func (t *Talk) Frame(f []float32) {
 
 func (t *Talk) listen(ctx context.Context) {
 	ears, tick, spoke := Ears{}, time.NewTimer(time.Second), time.Time{}
+	var early <-chan Written // what he has said so far is being written down
+	drop := func() {}
+	defer func() { drop() }()
 	defer tick.Stop()
 	defer func() { log.Printf("levels: room %.4f, echo %.4f, his voice %.4f", ears.room, ears.echo, ears.voice) }()
 	for {
@@ -75,22 +80,56 @@ func (t *Talk) listen(ctx context.Context) {
 		}
 		ears.strict = int(t.myself.Load())
 		if h, new := ears.Hear(f, time.Since(spoke) < echoes); new {
+			if h.Early {
+				drop()
+				early, drop = t.begin(ctx, h.Sound)
+				continue
+			}
+			if h.Same && h.Sound != nil && early != nil {
+				h.Written, drop = early, func() {}
+			}
 			select {
 			case t.heard <- h:
 			case <-ctx.Done():
 				return
 			}
+			early = nil
+		} else if early != nil && !ears.same { // he goes on: that was not all of it
+			drop()
+			early = nil
 		}
 	}
 }
 
+// Written is what a sentence was written down as.
+type Written struct {
+	Text string
+	Err  error
+	Took time.Duration
+}
+
+// begin has it written down in the background; the function gives it up.
+func (t *Talk) begin(ctx context.Context, sound []float32) (<-chan Written, func()) {
+	ctx, stop := context.WithCancel(ctx)
+	out, begun := make(chan Written, 1), time.Now()
+	go func() {
+		defer stop()
+		text, err := t.mind.Hear(ctx, sound)
+		out <- Written{text, err, time.Since(begun)}
+	}()
+	return out, stop
+}
+
 const (
-	waitEN, waitTR   = "One moment, sir.", "Bir saniye efendim."
-	stillEN, stillTR = "Still on it, sir.", "Hâlâ bakıyorum efendim."
-	there            = "Are you still there, sir?"
-	leaving          = "I will let you go then, sir. Goodbye."
-	broken           = "Something went wrong on my side, sir."
-	unheard          = "I could not hear that, sir. Once more, please."
+	there   = "Are you still there, sir?"
+	leaving = "I will let you go then, sir. Goodbye."
+	broken  = "Something went wrong on my side, sir."
+	unheard = "I could not hear that, sir. Once more, please."
+)
+
+var ( // English, Turkish; the first ones take turns
+	waits = [][2]string{{"One moment, sir.", "Bir saniye efendim."}, {"Let me check, sir.", "Bakıyorum efendim."}}
+	still = [2]string{"Still on it, sir.", "Hâlâ bakıyorum efendim."}
 )
 
 // Prepare makes the sound of a sentence before it is needed.
@@ -116,7 +155,7 @@ func (t *Talk) Run(ctx context.Context, first string) {
 	defer stop()
 	go t.listen(ctx)
 	go func() { // made while he hears the first sentence, so that they are there at once
-		for _, s := range []string{waitEN, waitTR, stillEN, stillTR, there} {
+		for _, s := range append(slices.Concat(waits[0][:], waits[1][:], still[:]), there) {
 			_ = t.Prepare(ctx, s)
 		}
 	}()
@@ -139,7 +178,7 @@ func (t *Talk) Run(ctx context.Context, first string) {
 				continue
 			}
 			var ok bool
-			if text, ok = t.write(ctx, h.Sound); !ok {
+			if text, ok = t.write(ctx, h); !ok {
 				t.say(ctx, unheard)
 				continue
 			}
@@ -200,17 +239,27 @@ func (t *Talk) end(ctx context.Context) (Heard, bool) {
 	}
 }
 
-func (t *Talk) write(ctx context.Context, sound []float32) (string, bool) {
-	if sound == nil {
+func (t *Talk) write(ctx context.Context, h Heard) (string, bool) {
+	if h.Sound == nil {
 		return "", true
 	}
-	text, err := t.mind.Hear(ctx, sound)
-	if err != nil && ctx.Err() == nil {
-		log.Println("he could not be written down:", err)
+	over, w := time.Now(), h.Written
+	if w == nil {
+		w, _ = t.begin(ctx, h.Sound)
+	}
+	var got Written
+	select {
+	case <-ctx.Done():
+		return "", false
+	case got = <-w:
+	}
+	if got.Err != nil && ctx.Err() == nil {
+		log.Println("he could not be written down:", got.Err)
 		return "", false
 	}
-	text = strings.TrimSpace(text)
-	log.Printf("he said (%.1f s): %.80q", float64(len(sound))/Rate, text)
+	text := strings.TrimSpace(got.Text)
+	log.Printf("he said (%.1f s, written in %.1f s, waited %.1f s for it): %.80q", float64(len(h.Sound))/Rate, got.Took.Seconds(),
+		time.Since(over).Seconds(), text)
 	return text, true
 }
 
@@ -225,7 +274,7 @@ func (t *Talk) answer(ctx context.Context, text string) {
 		reply, err := t.mind.Ask(ctx, text)
 		got <- result{reply, err}
 	}()
-	timer, said := time.NewTimer(soon), 0
+	timer, said, never := time.NewTimer(soon), 0, false // never: he said "never mind" into the announcement
 	defer timer.Stop()
 	var r result
 	for waiting := true; waiting; {
@@ -235,9 +284,15 @@ func (t *Talk) answer(ctx context.Context, text string) {
 		case r = <-got:
 			waiting = false
 		case <-timer.C:
-			words := [][2]string{{waitEN, waitTR}, {stillEN, stillTR}}[min(said, 1)]
+			words := still
+			if said == 0 {
+				words = waits[t.turn%len(waits)]
+				t.turn++
+			}
 			said++
-			t.play(ctx, words[index(turkish(text))])
+			if w := t.play(ctx, words[index(turkish(text))]); hush.MatchString(w) && !fine.MatchString(w) {
+				never = true
+			}
 			timer.Reset(again)
 		}
 	}
@@ -251,6 +306,7 @@ func (t *Talk) answer(ctx context.Context, text string) {
 		later = t.meanwhile(ctx)
 	}
 	switch {
+	case never && later == "":
 	case hush.MatchString(later) && !fine.MatchString(later): // "never mind"
 	case later == "" || fine.MatchString(later) || nod.MatchString(later): // "okay" to "One moment, sir." is no new question
 		t.say(ctx, r.reply)
@@ -268,7 +324,7 @@ func index(b bool) int {
 
 // meanwhile: did he say something while Jarvis was thinking? A sentence that has begun is heard to its end.
 func (t *Talk) meanwhile(ctx context.Context) string {
-	var all []float32
+	var all Heard
 	for open := false; ; {
 		if !open && len(t.heard) == 0 {
 			break
@@ -278,21 +334,27 @@ func (t *Talk) meanwhile(ctx context.Context) string {
 			return ""
 		case h := <-t.heard:
 			open = h.Begun
-			all = append(all, h.Sound...)
+			if h.Sound != nil {
+				if all.Written = h.Written; all.Sound != nil {
+					all.Written = nil // two sentences: written down together
+				}
+				all.Sound = append(all.Sound, h.Sound...)
+			}
 		}
 	}
 	text, _ := t.write(ctx, all)
 	return text
 }
 
-// play says one of the short sentences that lie ready, or nothing.
-func (t *Talk) play(ctx context.Context, text string) {
+// play says one of the short sentences that lie ready, or nothing. It comes back with what he said into it to stop it.
+func (t *Talk) play(ctx context.Context, text string) string {
 	if pcm := t.ready(text); pcm != nil {
 		v := NewVoice()
 		v.Add(pcm)
 		v.Last()
-		t.sound(ctx, v, text)
+		return t.sound(ctx, v, text)
 	}
+	return ""
 }
 
 // say speaks a text and comes back when he has heard it or has interrupted it.
@@ -302,9 +364,10 @@ func (t *Talk) say(ctx context.Context, text string) {
 		v.Add(pcm)
 		v.Last()
 	} else {
+		begun := time.Now()
 		go func() {
 			defer v.Last()
-			for _, part := range halves(text) {
+			for i, part := range halves(text) {
 				pcm, err := t.mind.Say(ctx, part)
 				if err != nil {
 					if ctx.Err() == nil {
@@ -313,6 +376,9 @@ func (t *Talk) say(ctx context.Context, text string) {
 					return
 				}
 				v.Add(pcm)
+				if i == 0 {
+					log.Printf("the first sentence has a voice after %.1f s", time.Since(begun).Seconds())
+				}
 			}
 		}()
 	}
@@ -336,8 +402,8 @@ func echoOf(heard, own string) bool {
 	return len(words) >= 4 && there*10 >= len(words)*8
 }
 
-// sound plays what he says. words: the text of it.
-func (t *Talk) sound(ctx context.Context, v *Voice, words string) {
+// sound plays what he says. words: the text of it. It comes back with what he was stopped with.
+func (t *Talk) sound(ctx context.Context, v *Voice, words string) string {
 	question := strings.HasSuffix(strings.TrimSpace(words), "?") // then a "yes" in the middle of it is an answer, no nod
 	t.voice.Store(v)
 	defer t.voice.Store(nil)
@@ -346,9 +412,9 @@ func (t *Talk) sound(ctx context.Context, v *Voice, words string) {
 		select {
 		case <-ctx.Done():
 			_ = v.Close()
-			return
+			return ""
 		case <-v.Done():
-			return
+			return ""
 		case h := <-t.heard:
 			if !h.Begun {
 				continue
@@ -356,7 +422,7 @@ func (t *Talk) sound(ctx context.Context, v *Voice, words string) {
 			v.Hold(true) // he is speaking: silence at once
 			text := ""
 			if over, came := t.end(ctx); came {
-				text, _ = t.write(ctx, over.Sound)
+				text, _ = t.write(ctx, over)
 			}
 			if echoOf(text, words) {
 				log.Println("that was my own voice")
@@ -371,7 +437,7 @@ func (t *Talk) sound(ctx context.Context, v *Voice, words string) {
 				t.next = text
 			}
 			_ = v.Close()
-			return
+			return text
 		}
 	}
 }

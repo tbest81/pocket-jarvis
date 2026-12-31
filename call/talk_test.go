@@ -30,6 +30,9 @@ type man struct {
 	slow    map[string]float64 // and how many seconds it takes him
 	broken  string             // "ask", "hear" or "say": that does not work
 	end     context.CancelFunc
+	wrote   int           // how many times something was sent to be written down
+	until   time.Time     // when he last made a sound
+	gap     time.Duration // from there until Jarvis was asked
 }
 
 func (m *man) Speak(v *Voice) {
@@ -46,7 +49,7 @@ func (m *man) Hangup() { m.mu.Lock(); m.hung = true; m.mu.Unlock(); m.end() }
 
 func (m *man) Ask(ctx context.Context, text string) (string, error) {
 	m.mu.Lock()
-	m.asked = append(m.asked, text)
+	m.asked, m.gap = append(m.asked, text), time.Since(m.until)
 	reply, slow := m.replies[text], m.slow[text]
 	m.mu.Unlock()
 	if !wait(ctx, slow) {
@@ -59,6 +62,9 @@ func (m *man) Ask(ctx context.Context, text string) (string, error) {
 }
 
 func (m *man) Hear(ctx context.Context, sound []float32) (string, error) {
+	m.mu.Lock()
+	m.wrote++
+	m.mu.Unlock()
 	if !wait(ctx, .6) {
 		return "", ctx.Err()
 	}
@@ -133,7 +139,9 @@ func (m *man) line(ctx context.Context, t *Talk) {
 		v := m.voice
 		var f []float32
 		if len(m.mine) > 0 {
-			f, m.mine = m.mine[0], m.mine[1:]
+			if f, m.mine = m.mine[0], m.mine[1:]; f != nil {
+				m.until = time.Now()
+			}
 		}
 		m.mu.Unlock()
 		var his []float32
@@ -273,6 +281,63 @@ func TestASentenceHasPausesAndAClickIsNone(t *testing.T) {
 		after(5)
 		m.got(t, "what is, well, tomorrow")
 	})
+}
+
+func TestHeWaitsNoLongerThanHeMust(t *testing.T) {
+	m := &man{replies: map[string]string{"my day": "Nothing, sir."}, slow: map[string]float64{"my day": 2.8}}
+	call(t, m, func(<-chan struct{}) {
+		before := m.heardMS()
+		m.says("my day", 1500)
+		after(1.5 + 5)
+		m.got(t, "my day")
+		if m.gap > 1150*time.Millisecond || m.wrote != 1 { // 420 ms of silence, 600 ms to write it down
+			t.Error("asked after", m.gap, "and written down", m.wrote, "times")
+		}
+		if heard := m.heardMS() - before; heard > 60*15 { // only the answer, without an announcement for less than three seconds
+			t.Error("he heard", heard, "ms")
+		}
+	})
+	m = &man{slow: map[string]float64{"a": 4, "b": 4, "c": 4}}
+	call(t, m, func(<-chan struct{}) { // the announcements take turns
+		for _, w := range []string{"a", "b", "c"} {
+			m.says(w, 600)
+			after(9)
+		}
+		m.got(t, "a", "b", "c")
+	})
+}
+
+func TestEarsOnALongSentence(t *testing.T) {
+	run := func(speech, pause int) (early, over, begun int) {
+		e := Ears{}
+		for i := 0; i < speech+pause+speech+30; i++ {
+			f := noise(0.0005, frameMS)
+			if i < speech || i >= speech+pause && i < speech+pause+speech {
+				f = noise([]float64{0.1, 0.12, 0.002, 0.08}[i%4], frameMS) // syllables
+			}
+			if h, new := e.Hear(f, false); new {
+				switch {
+				case h.Begun:
+					begun++
+				case h.Early:
+					early++
+				case !h.Same || h.Sound == nil:
+					t.Error("over, but not known what was written down before")
+				default:
+					over++
+				}
+			}
+		}
+		return
+	}
+	for _, c := range []struct{ speech, pause, early, over int }{
+		{20, 5, 1, 1}, {20, 9, 2, 1}, {20, 13, 2, 2}, // 540 ms are a pause for breath, 780 ms the end
+		{70, 13, 2, 1}, {70, 17, 2, 2}, // in a long sentence it takes 1020 ms
+	} {
+		if early, over, begun := run(c.speech, c.pause); early != c.early || over != c.over || begun != c.over {
+			t.Errorf("%+v: %d early, %d over, %d begun", c, early, over, begun)
+		}
+	}
 }
 
 func TestOneMoreThing(t *testing.T) {
