@@ -236,6 +236,11 @@ TYPED_NOTE = ("(Channel: he is typing to you in the Jarvis window on his laptop 
               "shown in that small window; keep it short.)")
 
 
+CALL_NOTE = ("(Channel: he is on the phone with you right now and hears your answer; he sees nothing. Talk as one does on the phone: "
+             "one to three short sentences, the thing he asked for first, no list, no link, no symbols, and numbers rounded unless he "
+             "wants them exactly. Something long belongs on WhatsApp: say the point of it here. What he said was written down by a "
+             "machine and may hold a misheard word: take it as he must have meant it; if it makes no sense at all, ask him in one short "
+             "sentence.)")
 AHEAD_NOTE = ("(Read just now with %s, so do not call it again. It is only for the case that he means this:\n%s)")
 IN_TURKISH = "(His message is in Turkish, so answer in Turkish, even when the messages before it are in English.)"
 IN_ENGLISH = ("(His message is in English, so answer in English, even when the messages before it are in Turkish. Only headlines from "
@@ -303,12 +308,13 @@ def answer(text, doc_part=None, deep=None, via=None):
     want = language(text, via in spoken.SPOKEN)
     if want:
         contents[-1].parts.append(llm.part_text(IN_TURKISH if want == "tr" else IN_ENGLISH))
-    if via in ("pc", "pc-voice"):
-        contents[-1].parts.append(llm.part_text(PC_NOTE if via == "pc-voice" else TYPED_NOTE))
+    note = {"pc": TYPED_NOTE, "pc-voice": PC_NOTE, "call": CALL_NOTE}.get(via)
+    if note:
+        contents[-1].parts.append(llm.part_text(note))
     ahead = registry.ahead(text)
     for name, said in ahead:
         contents[-1].parts.extend([llm.part_text(AHEAD_NOTE % (name, said))] if isinstance(said, str) else said)
-    hurry = via == "pc-voice" and not MARKET.search(text)
+    hurry = via in ("pc-voice", "call") and not MARKET.search(text)
     res = _generate(contents, deep, hurry)
     reply, called = res.text, [name for name, _ in ahead] + res.called
     problem = _violation(text, reply, called) or _hides_a_failure(res)

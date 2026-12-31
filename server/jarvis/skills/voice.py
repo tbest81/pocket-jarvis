@@ -32,6 +32,7 @@ ALIASES = {"ryan": "edge:en-GB-RyanNeural", "thomas": "edge:en-GB-ThomasNeural",
            "finley": "eleven:fnYMz3F5gMEDGMWcH1ex@eleven_flash_v2_5",
            "daniel": "eleven:onwK4e9ZLuTAKqWW03F9", "george": "eleven:JBFqnCBsd6RMkjVDRZzb"}
 SPEAK_MAX = 400
+RATES = {"wav": "24000", "call": "16000"}      # the laptop's speakers, a phone call (call/brain.go)
 LOW_SHARE = 0.10
 CACHE_DIR = config.data_path("tts_cache")
 NONSPEECH = re.compile(r"^\W*(?:[<\[(][^>\])]*[>\])]|noise|silence|inaudible|unintelligible|music|no speech)?\W*$", re.I)
@@ -170,8 +171,8 @@ def _make(text, v, fmt, strict):
                 f.write(text)
             subprocess.run([EDGE, "--voice", vid, "--file", txt, "--write-media", mp3], check=True, timeout=90,
                            capture_output=True)
-        if fmt == "wav":           # the laptop plays plain 24 kHz WAV directly
-            args = ["-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", out + ".wav"]
+        if fmt in RATES:           # the laptop and the phone play plain WAV directly
+            args = ["-ac", "1", "-ar", RATES[fmt], "-c:a", "pcm_s16le", out + ".wav"]
             out += ".wav"
         else:                      # WhatsApp voice-note format
             args = ["-ac", "1", "-ar", "48000", "-c:a", "libopus", "-b:a", "32k", out + ".ogg"]
@@ -183,7 +184,7 @@ def _make(text, v, fmt, strict):
 
 def _route_tts(req):
     text = speakable(req.get("text", ""))
-    fmt = "wav" if req.get("fmt") == "wav" else "ogg"
+    fmt = req.get("fmt") if req.get("fmt") in RATES else "ogg"
     key = fmt + "_b64"
     if not text:
         return {key: ""}

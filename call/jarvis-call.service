@@ -1,0 +1,21 @@
+[Unit]
+Description=Jarvis on the phone (WhatsApp calls)
+After=network-online.target jarvis.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=jarvis
+ExecStart=/usr/local/bin/jarvis-call serve
+Restart=always
+RestartSec=15
+# 3: WhatsApp has unlinked it. Trying again and again would only make things worse
+RestartPreventExitStatus=3
+Environment=GOMEMLIMIT=150MiB
+MemoryMax=400M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

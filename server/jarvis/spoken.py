@@ -2,17 +2,18 @@
 song was taken for his words, so what touches real money or the settings of the copying is never done on one: Jarvis says
 back what he understood, and only a plain "yes" as the very next message does it. A typed command goes through at once.
 
-before(text, via) stands in front of every message (brain.ask). via: "pc-voice" and "wa-voice" are spoken, "pc" is typed on
-the laptop, None is typed on WhatsApp. A question asked on the laptop is answered there, one asked on WhatsApp there."""
+before(text, via) stands in front of every message (brain.ask). via: "pc-voice", "wa-voice" and "call" (the phone) are spoken, "pc"
+is typed on the laptop, None is typed on WhatsApp. A question asked on the laptop is answered there, one asked on WhatsApp there, and
+one asked on the phone in the same call."""
 import re
 import time
 
 from . import registry
 from .log import log
 
-SPOKEN = ("pc-voice", "wa-voice")
+SPOKEN = ("pc-voice", "wa-voice", "call")
 WAIT = 120                    # seconds a question stands; a later "yes" does nothing
-_asked = {}                   # "pc" / "wa" -> (exact command, when he was asked)
+_asked = {}                   # "pc" / "wa" / "call" -> (exact command, when he was asked)
 
 _YES = r"yes|yeah|yep|sure|do it|go ahead|confirm(?:ed)?|evet|tamam|olur|yap|onayl[ıi]yorum|onayla"
 _REST = r"please|sir|jarvis|do it|go ahead|that'?s right|close it|open it|kapat|gir|l[üu]tfen"
@@ -36,7 +37,7 @@ _FULL = {"BITCOIN": "BTC", "ETHEREUM": "ETH", "SOLANA": "SOL", "RIPPLE": "XRP", 
 
 def before(text, via):
     """(the message to go on with, a reply that ends it here or None)."""
-    channel = "pc" if str(via or "").startswith("pc") else "wa"
+    channel = "pc" if str(via or "").startswith("pc") else "call" if via == "call" else "wa"
     command, t = _asked.pop(channel, (None, 0))           # the next message answers it, or it is forgotten
     if command and NO.match(text):
         return text, "Alright, I did nothing, sir."

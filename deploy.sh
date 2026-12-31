@@ -3,6 +3,7 @@
 #   bash deploy.sh install    copy the new code to /home/jarvis/app and run its offline tests (nothing switches)
 #   bash deploy.sh switch     stop the old bot, start the new one (old code stays untouched)
 #   bash deploy.sh bridge     put the new WhatsApp bridge in place and restart it (old one kept)
+#   bash deploy.sh call       build the program that phones over WhatsApp, link it once and start it (the bridge is not touched)
 #   bash deploy.sh rollback   go back to the version before this one in seconds (again: forward again)
 #   bash deploy.sh rollback-v1  go back to the very first bot and bridge (it knows nothing of the copied trades)
 #   bash deploy.sh status     which version is running, and its last log lines
@@ -27,11 +28,26 @@ calm() {                                                       # an update must 
   done
 }
 
+new_go() { [ "$(go env GOVERSION 2>/dev/null | sed -nE 's/^go1\.([0-9]+).*/\1/p' | grep . || echo 0)" -ge 21 ]; }
+
+get_go() {                                                     # the language the calling program is written in; from 1.21 on it updates itself
+  new_go && return 0
+  echo "--- installing Go, once"
+  apt-get update -qq || true
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends golang-go ca-certificates >/dev/null || true
+  for v in 1.25 1.24 1.23 1.22 1.21; do
+    new_go && return 0
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "golang-$v-go" >/dev/null 2>&1 || continue
+    export PATH="/usr/lib/go-$v/bin:$PATH"
+  done
+  new_go || { echo "This server has no Go that is new enough. Nothing was changed."; exit 1; }
+}
+
 case "$1" in
 install)
   echo "--- the new code is tested first, about a minute. It is over when the last line says yes / yes: do not start it twice"
   # the new code is tested in app.new first; only if every test passes does it replace the current app
-  rm -rf "$APP.new" && cp -r "$SRC" "$APP.new" && cp -r "$SRC/../bridge" "$APP.new/bridge"
+  rm -rf "$APP.new" && cp -r "$SRC" "$APP.new" && cp -r "$SRC/../bridge" "$APP.new/bridge" && cp -r "$SRC/../call" "$APP.new/call"
   find "$APP.new" -name __pycache__ -prune -exec rm -rf {} +
   chown -R jarvis:jarvis "$APP.new"
   $PY -m pip install -q pytest >/dev/null 2>&1 || true
@@ -69,6 +85,18 @@ bridge)
   sleep 6
   journalctl -u jarvis-wa -n 8 --no-pager -o cat
   ;;
+call)
+  get_go
+  echo "--- building the calling program, a few minutes the first time ($(free -m | awk '/^Mem/ {print $7}') MB of memory are free)"
+  bash "$SRC/../call/build.sh" /usr/local/bin/jarvis-call
+  install -d -o jarvis -g jarvis -m 700 /home/jarvis/wa-call
+  sudo -u jarvis /usr/local/bin/jarvis-call link
+  cp "$SRC/../call/jarvis-call.service" /etc/systemd/system/jarvis-call.service
+  systemctl daemon-reload && systemctl enable -q jarvis-call && systemctl restart jarvis-call
+  sleep 8
+  journalctl -u jarvis-call -n 5 --no-pager -o cat
+  echo "--- starts again by itself after a crash / a reboot: the phone $(again jarvis-call)"
+  ;;
 rollback)
   [ -d "$APP.prev" ] || { echo "nothing to roll back"; exit 1; }
   mv "$APP" "$APP.swap" && mv "$APP.prev" "$APP" && mv "$APP.swap" "$APP.prev"
@@ -87,5 +115,5 @@ status)
   grep ExecStart "$UNIT"
   journalctl -u jarvis -n 15 --no-pager -o cat
   ;;
-*) echo "usage: bash deploy.sh install|switch|bridge|rollback|rollback-v1|status"; exit 1 ;;
+*) echo "usage: bash deploy.sh install|switch|bridge|call|rollback|rollback-v1|status"; exit 1 ;;
 esac

@@ -1,6 +1,7 @@
 """The local HTTP API (127.0.0.1:8765) used by the WhatsApp bridge and, through an SSH tunnel, the laptop.
 
-  POST /ask {"text", "via"?} -> {"reply"}  (via: "pc" typed on the laptop, "pc-voice" spoken there, "wa-voice" a voice note)
+  POST /ask {"text", "via"?} -> {"reply"}  (via: "pc" typed on the laptop, "pc-voice" spoken there, "wa-voice" a voice note,
+       "call" said on the phone)
   POST /note {"user", "reply", "via"} -> {}  (something the laptop did without asking: kept in the shared memory)
   GET /status -> HUD data (bingx, market, exams, tasks, talk = the last exchanges on both sides, alerts)
   + every route a skill registers (/tts, /transcribe, /set_voice, /doc ...)

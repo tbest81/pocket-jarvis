@@ -152,7 +152,7 @@ that concerns everything else: the model has no order tool, only code sends orde
    claim too. Saying that
    it changed its own rules or settings is always such a false claim: no tool does that.
 5. WhatsApp and the laptop use the same `/ask`, history, memory and commands, also the exact `trade ...` ones; `via` says where it
-   came from (`pc` typed on the laptop, `pc-voice` spoken there, `wa-voice` a voice note, none typed on WhatsApp). On the laptop
+   came from (`pc` typed on the laptop, `pc-voice` spoken there, `wa-voice` a voice note, `call` said on the phone, none typed on WhatsApp). On the laptop
    the answer is short and speakable. Notices (cards, closes) are read with `recent_alerts` on both.
 6. The answer and question are kept in the history (and an archive that the nightly learning reads when `JARVIS_AUTO_MEMORY=1`; it is off by default).
 
@@ -265,6 +265,37 @@ What he wrote while the bridge was cut off comes in as "old" messages: up to 10 
 two days) are only listed to him, because "trade kapat" from an hour ago may no longer be meant. `seen.json` keeps the last 300 message
 ids, so that nothing is done twice after a restart.
 
+## Phone calls (`call/`)
+
+A Go program of its own (service `jarvis-call`) that rings his phone over WhatsApp and talks. It is a second linked device of the
+bot's number with a login of its own, so nothing that happens in it can stop the bridge, which carries the trade alerts. It only lends
+Jarvis an ear and a voice: what he says goes to `/transcribe` and `/ask` with `via: "call"` (a spoken channel: what moves money is asked
+back first), and `/tts` with `fmt: "call"` makes the sound.
+
+| file | what it does |
+|---|---|
+| `main.go` | linking with a code, the service, `POST 127.0.0.1:8771/call {"say"}` and `GET /state` |
+| `phone.go` | places and takes calls; only his number, by phone number or by the name WhatsApp gives it inside |
+| `talk.go` | the conversation: who speaks, who is interrupted, when it is over |
+| `ears.go` | where a sentence begins and ends: louder than the room, and louder than his own echo while Jarvis speaks |
+| `voice.go` | the answer on its way: the first sentence sounds while the rest is still being made; it can be held and go on |
+| `brain.go` | the way to the API, and WAV |
+| `build.sh` | builds it on the server: both libraries at a pinned commit, little memory, tests first |
+
+How it behaves:
+
+- It rings only when the first sentence already has a sound. 45 seconds without an answer and it stops.
+- He speaks while Jarvis speaks: silence at once. If it was a cough, a "yeah" or Jarvis's own words out of a loudspeaker, he goes on where he
+  was; "stop" and "okay" make him stop and listen; anything else is the next question. Into a question of Jarvis's, "yes" is an answer.
+- An answer that takes longer than 1.8 seconds is announced ("One moment, sir."). What he says in the meantime wins, except "okay".
+- 25 seconds of silence: "Are you still there, sir?"; as long again, and Jarvis says goodbye and hangs up. "Goodbye" ends it at once.
+- When WhatsApp unlinks it, the service stays down (exit code 3) instead of trying again and again; `deploy.sh call` links it anew.
+
+`skills/phone.py` has the command ("call me", "beni ara") and `ring(say)` for everything that wants to phone him.
+
+meowcaller speaks WhatsApp's calls and is written for a copy of whatsmeow; `build.sh` puts it on the original library. There is no official
+way for a program to call somebody on WhatsApp, so an update on their side can break it; then he is told in text that it did not work.
+
 ## Laptop (`laptop/`)
 
 | file | what it does |
@@ -317,7 +348,8 @@ and are always reached through it (`audio.stream`, `server_link.tunnel`); a test
 | server `jarvis-data/.env` | Gemini key, owner name, city, time zone, bill reminder, address of the outside watcher |
 | server `secrets/` | BingX (read-only), ElevenLabs, Tavily keys, the PC token |
 | server `secrets/telegram.json` | Telegram login and the chosen groups, made by `telegram_login.py` |
-| server `wa/config.env` | owner and bot numbers |
+| server `wa/config.env` | owner and bot numbers (the bridge and the calls) |
+| server `wa-call/session.db` | the WhatsApp login of the calls, made by `deploy.sh call` |
 | laptop `jarvis-data/laptop.env` | server address, Spotify / YouTube / Google client ids |
 
 None of these are in the repository.

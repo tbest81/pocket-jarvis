@@ -14,6 +14,7 @@ Gemini tier). It is published to show how it works, not as a ready-to-install ap
 | | |
 |---|---|
 | **WhatsApp** | Chat by text; send a voice note and get the transcript plus a spoken answer; send a PDF or photo and ask about it |
+| **Phone calls** | "call me" on WhatsApp and my phone rings: a normal WhatsApp voice call with Jarvis, in English or Turkish. I can interrupt him, a "yeah" or a cough does not stop him, "goodbye" ends it; I can also call him. He calls nobody but me and answers nobody else |
 | **Laptop** | "Hey Jarvis" wake word that only my own voice sets off (checked on the laptop, nothing is sent), cloud speech in and out, Spotify (a song, my playlist, or what I listen to most) / YouTube / volume / apps by voice (English and Turkish), a full-screen HUD in which 9000 points of light form what Jarvis speaks about (candles for a trade, an open book with the days to the exam, a cloud, a letter) while the card it is about lights up and the words appear in time with the voice; the cards show my balance over the last week, a line for every price, my day so far, exams and tasks, every WhatsApp alert also slides in at the top of the screen with a chime and is kept in a small Notifications box on the HUD. It is the same Jarvis as on WhatsApp: one memory and one conversation (the window shows what was said on both). After an answer he listens on for a moment; "thank you" or "that's all" ends that. A PDF or picture can be dropped on the window or pasted |
 | **PC remote control** | From WhatsApp: run a command, take a screenshot, get a file from the PC, send a file to the PC's Downloads ("send this to my PC" — the AI never reads it), lock / sleep / shut down (shutdown needs a "yes" in the next message) |
 | **Sees the screen** | "What's on my screen", "explain this error", "translate this": looks at the laptop's screen at that moment and answers, by voice or from WhatsApp. Never by itself, and the picture is not kept |
@@ -34,6 +35,8 @@ Gemini tier). It is published to show how it works, not as a ready-to-install ap
 flowchart LR
     phone[WhatsApp on my phone] <--> bridge[WhatsApp bridge<br/>Node + Baileys]
     laptop[Laptop app<br/>wake word, HUD, Spotify] <-- SSH tunnel --> api
+    phone <-- voice call --> caller[Calls<br/>Go + whatsmeow + meowcaller]
+    caller <--> api
     bridge <--> api[Jarvis API<br/>127.0.0.1:8765]
     api --> brain[Brain<br/>prompt + honesty checks]
     brain <--> llm[Gemini models<br/>raced]
@@ -65,6 +68,8 @@ and a fake WhatsApp, so they need no keys and touch no real data; a test that as
   WhatsApp is down, the HUD data format, the self-check
 - **the real WhatsApp bridge code**, driven end to end against the real API (who may talk to Jarvis, voice notes,
   PDFs, messages queued while offline, messages I wrote while it was cut off)
+- whole phone calls with a man made of sound: he interrupts, coughs, says "yeah", thinks aloud, stands in a noisy street, hears Jarvis
+  on a loudspeaker, says nothing for a minute or hangs up in the middle (in Go, in a time that runs through at once)
 - the laptop's command parser (English, Turkish, misheard speech)
 - copy-trade instructions and the Telegram reader (their size from the card, limits, additions, cuts, closes, fake cards, albums, topics),
   sentences as traders write them, and the real Telegram and Google libraries with broken answers
@@ -86,6 +91,7 @@ Each important check was verified by deliberately breaking the code and confirmi
 ```
 server/     the brain: API, Gemini, skills, tests        (Python, runs on the Linux server)
 bridge/     WhatsApp bridge + its end-to-end test         (Node, runs on the server)
+call/       phones me over WhatsApp: the call, the listening, the talking   (Go, runs on the server)
 laptop/     Windows app: wake word, HUD, local commands   (Python + Qt)
 tools/      research only: pump-short and funding backtests on BingX data (no orders)
 examples/   settings templates (no real values)
@@ -102,6 +108,8 @@ Tavily (web search), BingX read-only key (and, for automatic copy trades, a seco
    Settings and keys go in `/home/jarvis/jarvis-data/.env` and `/home/jarvis/secrets/` (see `examples/`).
 2. Run `bash deploy.sh install` (runs the tests) and start `server/main.py` as a systemd service; run
    `bridge/wa_bridge.mjs` as a second service and link it to the bot's WhatsApp number with the pairing code.
+   For phone calls run `bash deploy.sh call`: it builds `call/` on the server and shows a code that links it to the bot's number as a
+   second device. WhatsApp has no official way for this, so it can stop working one day; the bridge does not depend on it.
 3. Laptop: Python venv in `laptop/.venv` with `laptop/requirements.txt`, settings in
    `%USERPROFILE%\jarvis-data\laptop.env`, SSH key access to the server, then `install_shortcut.ps1`.
    `record_room.py`, run once with Jarvis closed, teaches it your voice; without it everybody can call.
@@ -113,7 +121,8 @@ Tavily (web search), BingX read-only key (and, for automatic copy trades, a seco
 - No keys, tokens, phone numbers, chats or personal data are in this repository; everything personal lives in
   settings files outside it (`.gitignore` blocks them) and the tests run on empty temporary folders.
 - The API and the bridge listen on `127.0.0.1` only; the laptop reaches them through SSH tunnels.
-- Only the owner's own WhatsApp number is answered; groups and other people are ignored.
+- Only the owner's own WhatsApp number is answered; groups and other people are ignored. The same holds for calls, and a call is not
+  recorded: a sentence is written down, answered and gone.
 - The model cannot trade: it has no order tool. Orders are placed only by code (`autotrade.py`), only for trades
   read from the chosen Telegram topic, only after I switch it on, and with a separate key that can trade futures but
   cannot withdraw and works only from the server's IP. The account key used for everything else stays read-only.
@@ -126,7 +135,7 @@ Tavily (web search), BingX read-only key (and, for automatic copy trades, a seco
 
 - Built with a lot of help from **Claude** (Anthropic's AI assistant), which wrote much of the code in our
   sessions. The design decisions, the server and laptop setup, the testing on real use, and the daily use are mine.
-- Code: MIT (see `LICENSE`). Libraries: google-genai, Baileys, PySide6, sounddevice, openWakeWord.
+- Code: MIT (see `LICENSE`). Libraries: google-genai, Baileys, whatsmeow (MPL 2.0), meowcaller (MIT), PySide6, sounddevice, openWakeWord.
 - The "hey jarvis" wake-word model from openWakeWord is downloaded at runtime, not included here; its pre-trained
   models are licensed CC BY-NC-SA 4.0 (non-commercial). So is the speaker model CAM++ of 3D-Speaker (Apache 2.0), which tells whose
   voice it is.
