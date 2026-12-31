@@ -53,7 +53,8 @@ def _fake_env():
 
 
 LAPTOP_MODULES = ("instance", "common", "speech_text", "server_link", "audio", "bubble", "jarvis_hud", "local_commands", "talk",
-                  "activity", "echo", "voice_id", "browser", "desk", "scene", "figures", "holo", "backdrop")
+                  "activity", "echo", "voice_id", "browser", "desk", "scene", "figures", "holo", "backdrop", "cards",
+                  "charts")
 
 
 def load(path, name):
@@ -540,11 +541,11 @@ def test_a_no_thanks_to_his_question_still_reaches_the_server():
 
 
 def test_the_result_of_a_position_has_one_sign():
-    hud = load(os.path.join(APP, "jarvis_hud.py"), "hud_pnl")
-    assert hud.pnl_line({"pnl": -0.0, "pnl_pct": -0.5}) == ("PnL +0 USDT  (-0.5%)", False)
-    assert hud.pnl_line({"pnl": 1.25, "pnl_pct": 13.7}) == ("PnL +1.25 USDT  (+13.7%)", True)
-    assert hud.pnl_line({"pnl": -1.89, "pnl_pct": -159.8}) == ("PnL -1.89 USDT  (-159.8%)", False)
-    assert hud.pnl_line({}) == ("PnL +0 USDT  (+0%)", True)
+    line = load(os.path.join(APP, "charts.py"), "charts_pnl").pnl_line
+    assert line({"pnl": -0.0, "pnl_pct": -0.5}) == ("+0.00 $", "-0.5%", False)
+    assert line({"pnl": 1.25, "pnl_pct": 13.7}) == ("+1.25 $", "+13.7%", True)
+    assert line({"pnl": -1.89, "pnl_pct": -159.8}) == ("-1.89 $", "-159.8%", False)
+    assert line({"pnl": -0.001, "pnl_pct": -0.04}) == ("+0.00 $", "+0.0%", True) and line({}) == ("+0.00 $", "+0.0%", True)
 
 
 def test_an_old_call_is_not_sent_again():

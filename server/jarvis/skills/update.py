@@ -13,11 +13,12 @@ from ..log import log
 
 FACTS_WAIT = 3.0                 # seconds for all facts together; what comes later is left out
 WORDS_WAIT = 7.0
-ASK = """You are Jarvis, his butler. You stand beside him and he has asked for an update. Say it aloud in %s.
+ASK = """You are Jarvis, his butler. You stand beside him and he has asked for an update. Say it aloud in %s, as a person would who has
+known him for years: warm, dry, to the point.
 At most 6 short sentences. Each sentence is about ONE thing and names it: his trades, his exam, the weather, his mail, a task. The most
 important comes first; leave out what does not matter now. Use only the facts below and keep every number as it is. No list, no heading,
-no advice to buy or sell. End with the one thing that needs him, as a question, or with one dry remark that rests on a fact. Say "sir"
-once.
+no advice to buy or sell. Say "sir" once. End with one dry remark that rests on a fact, or with a question that offers one of these and
+nothing else: to read him the mails, to quiz him for the exam, to remind him of a task.
 It is %s.
 Facts:
 %s"""
@@ -73,19 +74,19 @@ def _tasks():
 
 
 def _weather():
-    from . import weather
-    got = weather.get_weather()
-    m = re.search(r"now: ([^,]+), (-?[\d.]+) C.*?Today: .*?rain chance (\d+)%", got)
-    if not m:
+    from . import window
+    got = window.outside()
+    if not got:
         return None
-    heat, rain = round(float(m.group(2))), int(m.group(3))
-    return ("The weather outside: %d degrees, %s, rain chance %d percent today." % (heat, m.group(1), rain),
-            "Hava dışarıda %d derece, bugün yağmur ihtimali yüzde %d." % (heat, rain))
+    return ("The weather outside: %d degrees, %s, rain chance %d percent today." % got,
+            "Hava dışarıda %d derece, bugün yağmur ihtimali yüzde %d." % (got[0], got[2]))
 
 
 def _mail():
     from . import mail
     n = mail.unread()                                             # what is written in them has no place in this prompt
+    if n >= mail.MOST:
+        return "More than %d unread mails." % (n - 1), "%d'dan fazla okunmamış mail var." % (n - 1)
     return ("%d unread mail%s." % (n, "" if n == 1 else "s"), "%d okunmamış mail var." % n) if n else None
 
 
@@ -116,6 +117,17 @@ def _true(reply, known):
     return all(any(abs(x - y) < .051 or x == round(y) for y in have) for x in _numbers(reply))
 
 
+# 31 Dec, the first one he heard: "You have 9 unread mails. Shall I clear your inbox?" He cannot do that, and must not
+_NO_OFFER = re.compile(r"\b(?:clear|clean|delete|empty|archive|tidy|sort|answer|reply|respond|send|close|sell|buy|order|book|cancel|sil\w*|"
+                       r"temizle\w*|bo[şs]alt\w*|yan[ıi]tla\w*|cevapla\w*|g[öo]nder\w*|kapat\w*|sat\w*|al[ıa]y[ıi]m)\b", re.I)
+
+
+def _honest(said):
+    """Without a last question that offers what he cannot or may not do."""
+    parts = re.split(r"(?<=[.!?])\s+", said)
+    return " ".join(parts[:-1]) if len(parts) > 1 and parts[-1].endswith("?") and _NO_OFFER.search(parts[-1]) else said
+
+
 def _spoken(rows, turkish):
     """The facts in the code's own words."""
     if not rows:
@@ -135,7 +147,7 @@ def _cmd_update(text, m):
         try:
             said = llm.text_of(llm.call([ASK % ("Turkish" if turkish else "English", now, known)], models=llm.quick(config.FAST_MODELS),
                                         deadline_s=WORDS_WAIT, hedge_after=2.0))
-            said = " ".join(re.sub(r"[*#_]+", "", said).split())
+            said = _honest(" ".join(re.sub(r"[*#_]+", "", said).split()))
             if 20 < len(said) <= 640 and _true(said, known + " " + now) and brain.in_turkish(said) == turkish:
                 return said if re.search(r"\bsir\b", said, re.I) else said.rstrip(" .") + ", sir."
             log("update", "the model's words are not used:", said[:200])

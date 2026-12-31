@@ -11,6 +11,10 @@ TAU = 2 * math.pi
 _rng = np.random.default_rng(7)
 
 
+SEEDS = _rng.random((N, 4)).astype(np.float32)                   # what differs from point to point; the graphics card has them too
+KNOT, THREAD, NERVES = .2, .93, 96                              # "mind": points with SEEDS[:, 0] below KNOT are knots, up to THREAD threads
+
+
 def _r(n=N):
     return _rng.random(n)
 
@@ -40,10 +44,28 @@ def ball():
     return _xyz(q * s * np.cos(a), q * u, q * s * np.sin(a))
 
 
-def vortex():
-    r = .05 + 1.25 * _r() ** .62
-    h = np.floor(_r() * 3) / 3 * TAU + r * 3.4 + _bell() * (.75 - .3 * r)
-    return _xyz(r * np.cos(h), _bell() * .2 * (1.35 - r), r * np.sin(h))
+def _shell(n, r):
+    """n places spread evenly over a sphere, each a little out of line."""
+    i = np.arange(n) + .5
+    u, a = 1 - 2 * i / n, i * 2.39996
+    s = np.sqrt(1 - u * u)
+    return np.stack([s * np.cos(a), u, s * np.sin(a)], 1) * (r - .06 + .12 * _rng.random((n, 1))) + .07 * (_rng.random((n, 3)) - .5)
+
+
+def mind():
+    """A small net of nerves in the shape of the ball. Light runs along its threads while he thinks (holo.py)."""
+    knots = np.concatenate([_shell(34, .9), _shell(11, .46), np.zeros((1, 3))])
+    far = np.linalg.norm(knots[:, None] - knots[None], axis=2) + 9 * np.eye(len(knots))
+    near = {tuple(sorted((i, int(j)))) for i in range(len(knots)) for j in np.argsort(far[i])[:4]}
+    near = np.array(sorted(near, key=lambda ij: far[ij])[:NERVES])
+    a, b = knots[near[:, 0]], knots[near[:, 1]]
+    bend = (a + b) / 2 * 1.06 + .16 * (_rng.random(a.shape) - .5)
+    x, u, which = SEEDS[:, 0], SEEDS[:, 1:2], SEEDS[:, 2]
+    i, k = (which * len(near)).astype(int), (which * len(knots)).astype(int)
+    thread = (1 - u) ** 2 * a[i] + 2 * u * (1 - u) * bend[i] + u ** 2 * b[i] + .005 * _bell((N, 3))
+    knot = knots[k] + (.022 + .02 * (k % 5 == 0))[:, None] * _bell((N, 3)) * 1.6
+    out = np.where((x < KNOT)[:, None], knot, np.where((x < THREAD)[:, None], thread, ball()))
+    return (out * .8).astype(np.float32)
 
 
 CLOSES = np.array([-.62, -.46, -.55, -.34, -.16, -.27, -.04, .13, .02, .27, .44, .36, .66])
@@ -136,6 +158,19 @@ def moon(_=""):
     return _mix((.13, star), (1, crescent))
 
 
+def sun(_=""):
+    def disc(n):
+        u, a, r = 2 * _r(n) - 1, TAU * _r(n), .52 * _r(n) ** .4
+        s = np.sqrt(1 - u * u)
+        return _xyz(r * s * np.cos(a), r * u, r * s * np.sin(a))
+
+    def rays(n):
+        i, u = _rng.integers(0, 14, n), _r(n)
+        a, r, off = i / 14 * TAU, .68 + (.2 + .14 * (i % 2)) * u, .02 * (1.3 - u) * _bell(n) * 1.6
+        return _xyz(r * np.cos(a) - off * np.sin(a), r * np.sin(a) + off * np.cos(a), .03 * _bell(n))
+    return _mix((.4, rays), (1, disc))
+
+
 def city(_=""):
     def pin(n):
         y, a = _r(n), TAU * _r(n)
@@ -198,17 +233,19 @@ def globe(_=""):
 
 
 def _icon(paint, deep=.09):
-    def make(_=""):
-        x, y = _sampled(paint, 400, 400, N)
+    def make(kind=""):
+        x, y = _sampled((lambda p: paint(p, kind)) if paint is _cloud else paint, 400, 400, N)
         return _xyz((x - 200) / 165, (200 - y) / 165, deep * (2 * _r() - 1))
     return make
 
 
-def _cloud(p):
+def _cloud(p, kind):
+    if kind == "dry":                                             # without rain it hangs in the middle
+        p.translate(0, 38)
     for x, y, r in ((135, 185, 58), (205, 150, 78), (275, 185, 56)):
         p.drawEllipse(QPointF(x, y), r, r)
     p.drawRoundedRect(QRectF(80, 178, 250, 66), 33, 33)
-    for x, y in ((130, 275), (180, 300), (230, 275), (280, 300), (155, 330), (255, 335)):
+    for x, y in () if kind == "dry" else ((130, 275), (180, 300), (230, 275), (280, 300), (155, 330), (255, 335)):
         p.drawRoundedRect(QRectF(x, y, 9, 34), 4, 4)
 
 
@@ -236,5 +273,5 @@ def _note(p):
                                                         (174, 300))]))
 
 
-FIGURES = {"ball": ball, "vortex": vortex, "candles": candles, "book": book, "words": words, "moon": moon, "city": city, "cup": cup,
+FIGURES = {"ball": ball, "mind": mind, "candles": candles, "book": book, "words": words, "moon": moon, "sun": sun, "city": city, "cup": cup,
            "globe": globe, "cloud": _icon(_cloud), "mail": _icon(_letter, .05), "bell": _icon(_bell_icon, .12), "note": _icon(_note)}

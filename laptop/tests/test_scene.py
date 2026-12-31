@@ -26,11 +26,15 @@ DATA = {"bingx": {"positions": [{"symbol": "DOGE-USDT", "pnl": 3.21, "pnl_pct": 
     ("The chemistry exam is further away.", "book", "exam", "", "", "19"),
     ("What a beautiful exam week.", "book", "exam", "", "", ""),                                    # no word of which one: no number
     ("Kimya sınavına 19 gün var.", "book", "exam", "", "", "19"), ("Sıradaki sınavınız yakın.", "book", "exam", "", "", "5"),
-    ("It is 12 degrees and cloudy.", "cloud", None, "12°", "", ""),
-    ("Dışarısı -3 derece.", "cloud", None, "-3°", "", ""),
-    ("It may rain in the evening.", "cloud", None, "", "", ""),
-    ("There are three new mails.", "mail", None, "", "", ""),
-    ("You slept six hours.", "moon", None, "", "", ""),
+    ("You have studied 2.1 hours at the laptop today.", "book", "today", "2.1 h", "", ""),
+    ("Bugün 45 dakika ders çalıştınız.", "book", "today", "45 min", "", ""), ("You studied well.", "book", "today", "", "", ""),
+    ("It is 12 degrees and cloudy.", "cloud", "today", "12°", "", "dry"),
+    ("Dışarısı -3 derece.", "cloud", "today", "-3°", "", "dry"), ("Kar yağıyor, hava -2 derece.", "cloud", "today", "-2°", "", ""),
+    ("Kârda 2 işleminiz var.", "candles", "bingx", "-1.29 $", "bad", "down"),
+    ("Karınız iyi.", "candles", "bingx", "-1.29 $", "bad", "down"),
+    ("It may rain in the evening.", "cloud", "today", "", "", ""),
+    ("There are three new mails.", "mail", "today", "", "", ""),
+    ("You slept 6 hours.", "moon", "today", "6 h", "", ""), ("7,5 saat uyudunuz.", "moon", "today", "7.5 h", "", ""),
     ("Might I request five minutes?", "cup", None, "", "", ""),
     ("Shall I remind you tomorrow?", "bell", "tasks", "", "", ""),
     ("Now playing your playlist.", "note", None, "", "", ""),
@@ -44,6 +48,17 @@ def test_what_belongs_to_a_sentence(said, figure, card, number, tone, text):
 @pytest.mark.parametrize("said", ["Good evening, sir.", "Tamam, sir.", "Of course.", "I am at your service.", "Bunu yapamam.", ""])
 def test_a_sentence_without_a_figure(said):
     assert scene.about(said, DATA) is None
+
+
+@pytest.mark.parametrize("said, noon, night", [
+    ("Outside, it is 5 degrees with a clear sky.", "sun", "moon"), ("Hava açık, 3 derece.", "sun", "moon"),
+    ("Tomorrow the sky will be clear.", "sun", "sun"), ("It is sunny.", "sun", "sun"), ("A clear sky, but rain later.", "cloud", "cloud")])
+def test_a_clear_sky_is_no_cloud(monkeypatch, said, noon, night):
+    for hour, figure in ((12, noon), (22, night), (18, night)):
+        monkeypatch.setattr(scene.time, "localtime", lambda *a: type("T", (), {"tm_hour": hour, "tm_mon": 12})())
+        assert scene.about(said)["figure"] == figure
+    monkeypatch.setattr(scene.time, "localtime", lambda *a: type("T", (), {"tm_hour": 18, "tm_mon": 7})())
+    assert scene.about(said)["figure"] == noon                    # in July it is still day at six
 
 
 def test_without_numbers_from_the_server():
@@ -113,12 +128,12 @@ def test_a_spoken_answer(monkeypatch):
                     4: lambda st, now: s.note("Jarvis: Good evening, sir. Two trades are open. The exam is in 5 days.", now),
                     5: speak("Good evening, sir. Two trades are open.", 4.0), 9: speak("The exam is in 5 days.", 2.0), 11: quiet}, 16)
     assert at(seen, 1)[1:4] == ("ball", "", "listening")
-    assert at(seen, 2.2)[4] == "“How is my day?”" and at(seen, 3)[1] == "vortex" and at(seen, 3)[3] == "thinking"
+    assert at(seen, 2.2)[4] == "“How is my day?”" and at(seen, 3)[1] == "mind" and at(seen, 3)[3] == "thinking"
     assert at(seen, 5.5)[1:] == ("ball", "", "speaking", "Good evening, sir.")            # no figure for it: the ball, and no card
     assert at(seen, 7.6)[1:] == ("candles", "bingx", "speaking", "Two trades are open.")
     assert at(seen, 9.5)[1:] == ("book", "exam", "speaking", "The exam is in 5 days.")
     assert at(seen, 12)[1] == "book" and at(seen, 13)[1:3] == ("ball", "") and at(seen, 15) == (15.0, "ball", "", "idle", "")
-    assert [x for x in seen if x[1] == "vortex" and x[0] > 5] == []                       # nothing of "thinking" comes back while he speaks
+    assert [x for x in seen if x[1] == "mind" and x[0] > 5] == []                       # nothing of "thinking" comes back while he speaks
 
 
 def test_a_sentence_without_a_figure_stays_with_the_one_before():
@@ -150,7 +165,7 @@ def test_a_word_while_he_thinks():
     seen = play(s, {0: lambda st, now: st.update(ui="thinking"),
                     1: lambda st, now: st.update(caption=("The exam first, it is in 5 days.", now, 2.0)),
                     3: lambda st, now: st.update(caption=None)}, 5)
-    assert [at(seen, x)[1] for x in (.5, 2, 4)] == ["vortex", "book", "vortex"]
+    assert [at(seen, x)[1] for x in (.5, 2, 4)] == ["mind", "book", "mind"]
 
 
 def test_the_question_tells_what_a_short_answer_is_about():

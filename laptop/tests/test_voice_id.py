@@ -303,7 +303,7 @@ def test_the_menu_switches_it(m, monkeypatch, known, pick, off):
         def exec(self, pos):
             return pick
     monkeypatch.setattr(hud, "QMenu", Menu)
-    window = types.SimpleNamespace(ctl=types.SimpleNamespace(state={}, on_quit=lambda: quits.append(1)), mode="full")
+    window = types.SimpleNamespace(ctl=types.SimpleNamespace(state={}, on_quit=lambda: quits.append(1)), mode="full", trusted=lambda: None)
     hud.HUD.show_menu(window, None)
     assert any("Only my voice" in x for x in shown) is known and os.path.exists(m.voice_id.OFF) is off and len(quits) == (pick == "Quit")
 

@@ -18,7 +18,7 @@ def figures_and_light(out):
     import holo
     out["shapes"] = {}
     for name, make in figures.FIGURES.items():
-        a = make() if name in ("ball", "vortex") else make("19") if name in ("book", "words") else make("")
+        a = make() if name in ("ball", "mind") else make("19") if name in ("book", "words") else make("")
         out["shapes"][name] = [len(a), bool(np.isfinite(a).all()), float(np.abs(a).max()), a.shape[1], str(a.dtype)]
     up, down = figures.candles(), figures.candles("down")
     rise = lambda a: float(a[a[:, 0] > .8][:, 1].mean() - a[a[:, 0] < -.8][:, 1].mean())                      # noqa: E731
@@ -90,8 +90,12 @@ def window(out):
     now = time.time()
     data = {"bingx": {"equity": "1,128.40", "balance": "96.10", "positions": [
         {"symbol": "DOGE-USDT", "side": "SHORT", "leverage": 4, "pnl": 3.21, "pnl_pct": 6.4}]},
-        "exams": [{"name": "Algebra", "ts": now + 5 * 86400, "days": 5}], "tasks": [{"text": "Buy eggs"}],
-        "market": [{"symbol": "BTC", "price": "94,210", "change_pct": 1.2}], "talk": [], "alerts": []}
+        "curve": [[now - 90000, 900.0], [now - 50000, 1200.0], [now - 9000, 1100.0]], "lines": {"BTC": [0, 40, 99]},
+        "today": [["Studied", "2 h 05 min"], ["Outside", "5°, clear sky"]],
+        "exams": [{"name": "Algebra", "ts": now + 5 * 86400, "days": 5}, {"name": "Without a time", "days": 9}],
+        "tasks": [{"text": "Buy eggs"}], "talk": [{"t": now - 60, "via": "wa", "u": "hi", "a": "hello"}],
+        "market": [{"symbol": "C%d" % i if i else "BTC", "price": "94,210", "change_pct": None if i == 1 else 1.2} for i in range(24)],
+        "alerts": [[now - 7000, "an older one"], [now - 6000, "a newer one"]]}
     h.fetch_status = lambda: data
     app = QApplication(sys.argv)
 
@@ -112,12 +116,32 @@ def window(out):
     run(1.6)
     out["trial"] = [os.path.exists(h.TRIAL)]
     works = w.holo.ok
-    out["track"] = [len(w.card_bingx.track), w.card_bingx.track[0][1]]
-    w.card_bingx.set_data(data["bingx"])
-    w.card_bingx.set_data({"equity": "-"})
-    w.card_bingx.set_data(None)
-    out["track again"] = len(w.card_bingx.track)
-    w.card_bingx.set_data(data["bingx"])
+    m = w.card_bingx
+    out["track"] = [len(m.track), m.track[0][1], len(m.course), round(m.value, 2)]
+    m.set_data(data["bingx"])
+    m.set_data({"equity": "-"})
+    m.set_data(None)
+    out["track again"] = len(m.track)
+    m.set_data(dict(data["bingx"], equity=1200))
+    m.step(.5)
+    out["runs to it"] = round(m.value, 2)
+    for _ in range(20):
+        m.step(.5)
+    out["runs to it"] = [out["runs to it"], m.value]
+    m.set_data(data["bingx"], data["curve"])
+    out["old lines"] = [list(w.log.items), len(w.stage.words), [x.split("  ")[1] for x in w.notices.items]]
+    pic = {n: x.grab().toImage() for n, x in w.cards.items()}
+    red = lambda img, x0, y0, x1, y1: sum(img.pixelColor(x, y).red() > 200 for x in range(x0, x1) for y in range(y0, y1))      # noqa: E731
+    out["drawn"] = {"course": red(pic["bingx"], 20, 100, 200, 320), "its end": red(pic["bingx"], 380, 100, 440, 320),
+                    "price": red(pic["market"], 106, 42, 340, 86),
+                    "no price line": red(pic["market"], 106, 90, 340, 132), "bar": red(pic["exam"], 300, 66, 440, 74),
+                    "day": red(pic["today"], 300, 40, 460, 70)}
+    down = type("Down", (), {"y": lambda self: -120, "angleDelta": lambda self: self, "accept": lambda self: None})
+    w.card_market.wheelEvent(down())
+    out["wheel"] = [w.card_market.first, w.card_market.shown]
+    w.card_market.first = 99
+    w.card_market.grab()
+    out["wheel"].append(w.card_market.first)
     out["cards moved over"] = any(w.free.intersects(QRect(c.geometry())) for c in (*w.cards.values(), w.notices))
     m = w.middle()
     c, r = w.orb_center(), w.orb_radius()
@@ -137,6 +161,7 @@ def window(out):
     w.log.push("Jarvis: an old line about Bitcoin.", at="10:00")
     out["old line"] = w.stage.answer
     w.notices.push(h.URGENT + " DOGE is close to its stop.")
+    out["on top"] = w.notices.items[-1].split("  ")[1]
     run(.6)
     out["alert"] = [w.stage.mood, round(w.card_bingx.lit), w.card_bingx.amber > .5, w.card_market.amber]
     w.notices.push("New mail from somebody")
@@ -155,6 +180,13 @@ def window(out):
     open(h.TRIAL, "w").close()                                    # Jarvis went down while the graphics card was tried
     w.light_up(time.time())
     out["trial"] += [os.path.exists(h.TRIAL), w.holo.ok, w.trial]
+    ball, w.holo = w.holo, None
+    w.light_up(time.time())
+    h.QMenu = type("Menu", (), {"__init__": lambda self, *a: None, "setStyleSheet": lambda self, s: None, "addAction": lambda self, s: s,
+                                "exec": lambda self, pos: "Quit"})
+    ctl.on_quit = lambda: out["trial"].append(os.path.exists(h.TRIAL))
+    w.show_menu(None)                                             # he quits in the first seconds: nothing was wrong with the card
+    w.holo = ball
     run(.2)                                                       # without the graphics card: the old ball in the same place
     dot = w.grab().toImage().pixelColor(int(c.x()), int(c.y()))
     out["old ball"] = dot.red() > 60
@@ -186,6 +218,7 @@ def look(what, tmp_path_factory):
     env = dict(os.environ, HOME=home, USERPROFILE=home, QT_QPA_PLATFORM="offscreen")
     got = subprocess.run([sys.executable, os.path.abspath(__file__), what], env=env, capture_output=True, text=True, timeout=120)
     lines = [x for x in got.stdout.splitlines() if x.startswith("RESULT ")]
+    assert "Traceback" not in got.stderr, got.stderr[-3000:]      # what goes wrong while painting is only printed by Qt
     assert lines, got.stdout[-500:] + got.stderr[-3000:]
     out = json.loads(lines[-1][7:])
     if out is None:
@@ -204,7 +237,7 @@ def shown(tmp_path_factory):
 
 
 def test_every_figure_is_made_of_the_same_points(drawn):
-    assert len(drawn["shapes"]) == 13
+    assert len(drawn["shapes"]) == 14
     for name, (n, finite, far, wide, kind) in drawn["shapes"].items():
         assert finite and far < 1.7 and wide == 3 and kind == "float32" and 8000 < n <= 9000, name
         assert n == 9000 or name in ("moon", "city", "globe"), name                               # those are cut out by chance
@@ -235,7 +268,7 @@ def test_the_waves_leave_nothing_behind(drawn):
 
 
 def test_the_card_he_speaks_about_is_lit(shown):
-    assert shown["lit"] == {"bingx": [1, 0], "exam": [0, 1], "tasks": [0, 1], "market": [0, 1], "log": [0, 1]}
+    assert shown["lit"] == {"bingx": [1, 0], "exam": [0, 1], "tasks": [0, 1], "market": [0, 1], "today": [0, 1]}
     assert shown["words"] == SAID.split() and shown["inside"]
     assert shown["steps back"][0] > shown["steps back"][1]
     assert shown["over"] == ["ball", 0, [0.0] * 5]
@@ -246,13 +279,28 @@ def test_what_needs_him(shown):
     assert shown["old line"] is None                              # what was said while the window was closed starts no scene
 
 
+def test_what_is_in_the_boxes(shown):
+    drawn = shown["drawn"]
+    assert drawn["course"] > 200 and drawn["its end"] > 50 and drawn["price"] > 150 and drawn["no price line"] == 0, drawn
+    assert drawn["bar"] > 100 and drawn["day"] > 50, drawn
+    assert shown["wheel"] == [1, 7, 17]                           # one row down, seven fit, and it ends with the last one
+
+
+def test_there_is_no_list_of_what_was_said(shown):
+    """31 Dec: "what he says stands under the orb, the log is needless". Old lines start no scene, the old alerts keep their list."""
+    lines, words, alerts = shown["old lines"]
+    assert lines == ["You (WhatsApp): hi", "Jarvis: hello"] and words == 0 and alerts == ["an older one", "a newer one"]
+    assert shown["on top"].endswith("DOGE is close to its stop.")
+
+
 def test_a_graphics_driver_that_fails_takes_jarvis_down_only_once(shown):
-    assert shown["trial"] == [True, False, True, False, False, 0.0]
+    assert shown["trial"] == [True, False, True, False, False, 0.0, False]
 
 
 def test_the_window_is_laid_out(shown):
     assert shown["fits"] and not shown["cards moved over"]
-    assert shown["track"] == [1, 1128.4] and shown["track again"] == 1
+    assert shown["track"] == [1, 1128.4, 3, 1128.4] and shown["track again"] == 1
+    assert shown["runs to it"] == [1164.2, 1200.0]                # the big number runs to its new value
     assert shown["small"] == [200, "mini", False, True] and shown["full"] == [1536, "full", True] and shown["old ball"]
 
 

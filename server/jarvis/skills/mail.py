@@ -26,6 +26,7 @@ TOKEN_FILE = config.data_path("google_token.json")
 STATE = "google_mail_state.json"
 TZ = config.TZ
 MAIL_QUERY = "in:inbox is:unread category:primary newer_than:2d"
+MOST = 30                        # so far they are counted (unread)
 QUIET_UNTIL_HOUR = 7
 # his bank's transaction mails (not its newsletters): sent at once, even at night, so a withdrawal he did not make is
 # seen within a minute. UniCredit mails only cash withdrawals; card payments come as app notifications.
@@ -145,9 +146,9 @@ def _list(query, n):
     return out
 
 
-def unread(most=9):
-    """How many unread important mails there are: one question, and nothing of them is read."""
-    return len(_get("https://gmail.googleapis.com/gmail/v1/users/me/messages", {"q": MAIL_QUERY, "maxResults": most}).get("messages", []))
+def unread():
+    """How many unread important mails there are, MOST at most: one question, and nothing of them is read."""
+    return len(_get("https://gmail.googleapis.com/gmail/v1/users/me/messages", {"q": MAIL_QUERY, "maxResults": MOST}).get("messages", []))
 
 
 def _format(items):

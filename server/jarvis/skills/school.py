@@ -189,4 +189,6 @@ def _status_tasks():
 
 
 STATUS = {"exams": _status_exams, "tasks": _status_tasks}
+_DATES = re.compile(r"\b(?:exams?|mid-?terms?|finals?|deadlines?|appointments?|s[ıi]nav\w*|vize\w*|randevu\w*)\b", re.I)
+AHEAD = [(lambda text: bool(_DATES.search(text)), upcoming_dates)]        # 31 Dec: "when is my next exam?" took six seconds
 CLAIMS = [claim(r"exams?|deadlines?|appointments?|dates?", {"add_date", "remove_date", "upcoming_dates"})]

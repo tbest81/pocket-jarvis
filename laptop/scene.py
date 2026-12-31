@@ -8,18 +8,19 @@ import time
 NAMES = {"bitcoin": "BTC", "ethereum": "ETH", "ether": "ETH", "solana": "SOL", "dogecoin": "DOGE", "ripple": "XRP"}
 # (topic, what it is recognised by, figure, card); the first that fits counts
 TOPICS = [(t, re.compile(rx, re.I), figure, card) for t, rx, figure, card in (
-    ("exam", r"\b(?:exams?|midterms?|chapters?|studied|studying|revision|s[ıi]nav\w*|vize\w*|[çc]al[ıi][şs]t[ıi]\w*)\b", "book", "exam"),
+    ("exam", r"\b(?:exams?|mid-?terms?|chapters?|revision|s[ıi]nav\w*|vize\w*)\b", "book", "exam"),
+    ("study", r"\b(?:studied|studying|[çc]al[ıi][şs]t[ıi]\w*|ders\w*)\b", "book", "today"),
     ("trade", r"\b(?:trades?|positions?|pnl|equity|unreali[sz]ed|shorts?|longs?|leverage|margin|liquidat\w*|take[- ]profit|stop[- ]loss|"
-              r"(?:its|the|your) stop|balance|bingx|i[şs]lem\w*|pozisyon\w*|k[âa]r(?:da|dan|[ıi]n)?|zarar\w*|kald[ıi]ra[çc]\w*|"
+              r"(?:its|the|your) stop|balance|bingx|i[şs]lem\w*|pozisyon\w*|kâr|k[âa]r(?:da|dan|[ıi]n[ıi]z)|zarar\w*|kald[ıi]ra[çc]\w*|"
               r"teminat\w*|bakiye\w*)\b", "candles", "bingx"),
     ("market", r"\b(?:bitcoin|btc|ethereum|eth|solana|sol|dogecoin|doge|xrp|market|dominance|altcoins?|coins?|crypto|nasdaq|s&p|stocks?|"
                r"piyasa\w*|borsa\w*|hisse\w*|kripto\w*)\b", "candles", "market"),
-    ("weather", r"\b(?:weather|rain\w*|snow\w*|sunny|cloud\w*|forecast|umbrella|degrees|celsius|hava|ya[ğg]mur\w*|bulut\w*|g[üu]ne[şs]li|"
-                r"[şs]emsiye|derece\w*)\b|°", "cloud", None),
-    ("mail", r"\b(?:e-?mails?|mails?|inbox|gmail|posta\w*|mailin?\w*)\b", "mail", None),
-    ("sleep", r"\b(?:slept|sleep\w*|asleep|uyku\w*|uyudu\w*|uyu\w*)\b", "moon", None),
+    ("weather", r"\b(?:weather|rain\w*|snow\w*|sunny|cloud\w*|forecast|umbrella|degrees|celsius|sky|hava|ya[ğg]mur\w*|bulut\w*|"
+                r"g[üu]ne[şs]li|[şs]emsiye|derece\w*)\b|°", "cloud", "today"),
+    ("mail", r"\b(?:e-?mails?|mails?|inbox|gmail|posta\w*|mailin?\w*)\b", "mail", "today"),
+    ("sleep", r"\b(?:slept|sleep\w*|asleep|uyku\w*|uyudu\w*|uyu\w*)\b", "moon", "today"),
     ("break", r"\b(?:coffee|a break|five minutes|kahve\w*|mola\w*)\b", "cup", None),
-    ("place", r"\b(?:home since|on your way|arrived|supermarket|directions|map|evdesin\w*|haritada?|yoldas[ıi]n)\b", "city", None),
+    ("place", r"\b(?:home since|on your way|arrived|supermarket|directions|map|evdesin\w*|haritada?|yoldas[ıi]n)\b", "city", "today"),
     ("task", r"\b(?:remind\w*|reminders?|tasks?|to-?dos?|appointments?|deadlines?|alarms?|timers?|hat[ıi]rlat\w*|g[öo]rev\w*|randevu\w*)\b",
      "bell", "tasks"),
     ("music", r"\b(?:playing|songs?|music|playlist|spotify|track|[şs]ark[ıi]\w*|m[üu]zi\w*)\b", "note", None),
@@ -27,6 +28,10 @@ TOPICS = [(t, re.compile(rx, re.I), figure, card) for t, rx, figure, card in (
 CLOCK = re.compile(r"\b(?:it is|it's|the time is|saat)\s+(?:now |[şs]u an )?(\d{1,2})[:.](\d{2})\b", re.I)
 DAYS = re.compile(r"\b(\d{1,3})\s*(?:days?|g[üu]n)\b", re.I)
 NEXT = re.compile(r"\b(?:next|first|s[ıi]radaki|ilk)\b", re.I)
+LONG = re.compile(r"\b(\d+(?:[.,]\d+)?)\s*(?:(h)ours?|(h)\b|(m)in\w*|saat|dakika|dk)", re.I)
+WET = re.compile(r"\b(?:rain|drizzl|shower|snow|hail|storm|thunder|ya[ğg]mur|kar(?:l[ıi])?\b|sa[ğg]anak|umbrella|[şs]emsiye)", re.I)
+BRIGHT = re.compile(r"\b(?:sunny|sunshine|g[üu]ne[şs]li|(clear|a[çc][ıi]k))\b", re.I)
+LATER = re.compile(r"\b(?:tomorrow|yar[ıi]n)\b", re.I)
 HEAT = re.compile(r"(-?\d{1,2})(?:[.,]\d)?\s*(?:°|degrees|derece)", re.I)
 MARKED = re.compile(r"\d|%|^\W*(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|"
                     r"seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|hundred|profit|loss|stop|exam|tomorrow|tonight|iki|üç|dört|beş|altı|yedi|"
@@ -97,8 +102,15 @@ def about(text, data=None):
                                                 if w.lower() not in ("exam", "sınav", "final"))),
                        exams[0] if exams and (len(exams) == 1 or NEXT.search(text)) else {})
             got["text"] = said.group(1) if said else str(one["days"]) if str(one.get("days", "")).isdigit() else ""
-        elif topic == "weather" and HEAT.search(text):
-            got["number"] = HEAT.search(text).group(1) + "°"
+        elif topic in ("study", "sleep") and LONG.search(text):
+            m = LONG.search(text)
+            got["number"] = "%s %s" % (m.group(1).replace(",", "."), "min" if re.search(r"min|da?k", m.group(0), re.I) else "h")
+        elif topic == "weather":
+            got["number"] = HEAT.search(text).group(1) + "°" if HEAT.search(text) else ""
+            sky, now = BRIGHT.search(text), time.localtime()
+            if not WET.search(text):
+                night = not 7 <= now.tm_hour < (17 if now.tm_mon in (11, 12, 1, 2) else 20) and not LATER.search(text)
+                got["figure"], got["text"] = ("moon" if sky.group(1) and night else "sun", "") if sky else ("cloud", "dry")
         return got
     return None
 
@@ -177,7 +189,7 @@ class Stage:
             got = self.fixed or about(text, data) or (about(self.asked, data) if self.fresh else None)
             if got:                                               # a sentence without a figure of its own stays with the one before
                 self.figure, self.text, self.card, self.number, self.tone = (got.get(k) or "" for k in KEYS)
-            elif self.figure == "vortex":
+            elif self.figure == "mind":
                 self._clear()
             self.fresh = False
             self.words, self.since, self.end = lay_out(text, began, self.quick or until - began), began, until
@@ -185,7 +197,7 @@ class Stage:
             self._clear()
         elif ui == "thinking" and not self.lines and now > self.end:
             self._clear()
-            self.figure = "vortex"
+            self.figure = "mind"
         elif not self.lines and not caption and now > self.end + HOLD and ui != "thinking":
             if self.words and not self.gone:
                 self.gone = now                                   # the words fade, the light becomes the ball again

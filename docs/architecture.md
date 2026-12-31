@@ -42,11 +42,17 @@ A skill is a plain module that may define:
 Mail sending is a command, not a tool: `draft_mail` only stores a draft; "send"/"gönder" from him sends it.
 
 Skills: reminders, school, activity, weather, market, bingx, news, web, mail, pc, screen, browser, voice, scribe, docs, quiz, trader_words, copytrade,
-autotrade, telegram_watch, usage, health, briefing, update.
+autotrade, telegram_watch, usage, health, briefing, window, update.
 
 **"Give me an update".** `update` collects the facts by code (open trades, the next exam and the hours studied, tasks, weather, the
 number of unread mails), all at once and for 3 seconds at most, and a quick model puts them into at most six sentences, one for each
-thing. If one of its numbers is in no fact, or it is slow, the code's own sentences are said instead.
+thing. If one of its numbers is in no fact, or it is slow, the code's own sentences are said instead. A last question that offers what
+he cannot or may not do ("shall I clear your inbox?") is left out.
+
+**What the boxes of the window show.** `window` adds three fields to `/status`: `today` (hours studied and at the laptop, questions to
+Jarvis, weather, unread mails), `curve` (his balance over the last week: written down every ten minutes, and before that worked out
+backwards from what BingX has booked; money he moves in or out is no step in it) and `lines` (the last day of every price, 24 numbers
+from 0 to 99). They are read every 10 to 30 minutes in a thread of its own.
 
 **Speed.** A question that needs his BingX account for sure (`AHEAD` of a skill) has it read before the model is asked, from what the
 watcher read last; until then the model asked for it itself and an answer took two rounds. For what he waits for, answers and
@@ -279,7 +285,8 @@ ids, so that nothing is done twice after a restart.
 | `notices.py` | WhatsApp alerts (pushed by the server to `/notify`) slide in at the top in Jarvis's own bubble with a chime, also when the HUD is hidden, and stay in a small scrolling Notifications box under the JARVIS title |
 | `jarvis_hud.py` | the full-screen HUD fed by `GET /status`: the cards, the figure and the words in the middle; or the small orb |
 | `scene.py` | what is shown while he speaks, sentence by sentence: the figure, the card that lights up, the number, the words |
-| `figures.py` | the thirteen things the points of light can form |
+| `cards.py`, `charts.py` | the boxes: his day, exams, tasks, notifications; the two with lines, BingX and Market |
+| `figures.py` | the fourteen things the points of light can form |
 | `holo.py` | the points themselves, drawn by the graphics card into a picture that the HUD lays over its own |
 | `backdrop.py` | the ground with its slow waves |
 | `local_commands.py` | Spotify, YouTube, apps, volume, "wake up" — English and Turkish; `music_on()` tells the main loop that a song can be heard: then there is no window in which he can go on without "hey jarvis", or the song would be taken for him |
@@ -294,8 +301,11 @@ ids, so that nothing is done twice after a restart.
 **The scene in the window.** Nobody plans it: `audio.say()` tells which sentence is being said, since when and for how long
 (`STATE["caption"]`), and `scene.about()` looks at each sentence by itself. The numbers in it come from `/status`, not from the
 sentence, and when it is not clear which exam is meant there is none. An answer that is not spoken is shown after a moment. An urgent
-alert turns the middle amber until he speaks. Only what moves is painted for each frame; if that takes more than 12 ms on his laptop,
-fewer frames are drawn, and `voice.log` says how many ("screen: ..."). Without a graphics card the old orb is drawn.
+alert turns the middle amber until he speaks. While he waits for an answer the ball draws together into a small net of nerves with
+light running along its threads. What was said has no box of its own any more, it stands under the figure. Only what moves is painted
+for each frame; if that takes more than 12 ms on his laptop, fewer frames are drawn, and `voice.log` says how many ("screen: ...").
+When nothing happens, or he works in another window, it is slower too. Without a graphics card, or once after a start that did not
+survive it (`figure_trial`), the old orb is drawn.
 
 Values that change while the app runs (the microphone stream, the wake-word model, the tunnel) live in one module
 and are always reached through it (`audio.stream`, `server_link.tunnel`); a test checks that.

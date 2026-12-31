@@ -13,19 +13,19 @@ try:
 except ImportError:                                               # an installation without this part: Holo.ok is False then
     QOpenGLBuffer = None
 
-from figures import FIGURES, N, TAU, _rng, ball, vortex
+from figures import FIGURES, KNOT, N, NERVES, SEEDS, TAU, THREAD, _rng, ball
 
 REACH = 1.8                     # half the width of the picture, in radii of the ball: on their way the points fly far out
 MOVE = 1.7                      # seconds from one figure to the next
 # how far each leans to him, and how fast it turns; those with a front only sway (0)
-POSE = {"ball": (.12, .22), "vortex": (.62, 1.15), "globe": (.3, .45), "city": (.5, 0), "cup": (.3, 0), "book": (.2, 0)}
+POSE = {"ball": (.12, .22), "mind": (.16, .3), "globe": (.3, .45), "city": (.5, 0), "cup": (.3, 0), "book": (.2, 0)}
 
 _POINTS = """attribute vec3 a; attribute vec3 b; attribute vec4 s;
-uniform float t, k, live, beat, turn, tilt, px, reach; varying float v, h;
+uniform float t, k, live, beat, turn, tilt, px, reach, fly, mind; varying float v, h, spark;
 void main() {
  float e = clamp((k - s.x * .38) / .62, 0., 1.); e = e * e * e * (e * (e * 6. - 15.) + 10.);
  vec3 p = mix(a, b, e);
- float w = sin(3.14159 * e), g = w * (.9 + s.y * 1.7), c = cos(g), q = sin(g);
+ float w = sin(3.14159 * e) * fly, g = w * (.9 + s.y * 1.7), c = cos(g), q = sin(g);
  p = vec3(c * p.x + q * p.z, p.y, c * p.z - q * p.x) * (1. + w * .22 * s.z);
  p += w * .16 * vec3(sin(s.y * 40. + t * 1.3), sin(s.z * 40. + t * 1.1), sin(s.w * 40. - t));
  float r = length(p) + .0001, n = sin(p.x * 3.1 + t * 1.2) * sin(p.y * 2.7 - t) * sin(p.z * 3.3 + t * .8);
@@ -33,16 +33,20 @@ void main() {
  p += .011 * vec3(sin(t * 1.7 + s.x * 60.), cos(t * 1.3 + s.y * 60.), sin(t * 1.9 + s.z * 60.));
  c = cos(turn); q = sin(turn); p = vec3(c * p.x + q * p.z, p.y, c * p.z - q * p.x);
  c = cos(tilt); q = sin(tilt); p = vec3(p.x, c * p.y - q * p.z, c * p.z + q * p.y);
+ // a thought: light that runs along a thread now and then, and a knot that lights up
+ float own = fract(floor(s.z * NERVES) * .618), run = fract(t / 4.2 + own) * 3.8 - s.y;
+ spark = mind * (s.x < KNOT ? .75 * exp(-5. * fract(t / 3.4 + own)) : s.x < THREAD ? step(0., run) * exp(-7. * run) : 0.);
  float z = 3.4 / (3.4 - p.z);
- gl_Position = vec4(p.xy * z / reach, 0., 1.); gl_PointSize = px * (.75 + 1.5 * s.w * s.w + .9 * w) * z;
+ gl_Position = vec4(p.xy * z / reach, 0., 1.); gl_PointSize = px * (.75 + 1.5 * s.w * s.w * (1. - .6 * mind) + .9 * w + .9 * spark) * z;
  h = .5 + .5 * sin(p.x * 1.9 + t * .7 + sin(p.y * 2.3 - t * .5) * 1.6);
- v = (.34 + .42 * smoothstep(-1., 1., p.z)) * (.72 + .28 * sin(t * (1. + 2. * s.y) + s.z * 50.)) * (1. + .5 * beat);
+ v = (.34 + .42 * smoothstep(-1., 1., p.z)) * (1. - mind * (s.x < KNOT ? .45 : .1))
+  * (.72 + .28 * sin(t * (1. + 2. * s.y) + s.z * 50.)) * (1. + .5 * beat);
 }"""
-_LIGHT = """uniform vec3 c0, c1, c2; uniform float lum; varying float v, h;
+_LIGHT = """uniform vec3 c0, c1, c2; uniform float lum; varying float v, h, spark;
 void main() {
  vec2 d = gl_PointCoord - .5; float a = exp(-dot(d, d) * 15.) - .024; if (a <= 0.) discard;
  vec3 c = mix(mix(c1 * 2.1, c0, smoothstep(.05, .6, h)), c2, smoothstep(.62, 1., h));
- gl_FragColor = vec4(c * a * v * lum, 0.);
+ gl_FragColor = vec4((c * v * lum + (c2 + .25) * spark * .8) * a, 0.);
 }"""
 _WHOLE = """attribute vec2 a; varying vec2 q; uniform float reach; void main() { q = a * reach; gl_Position = vec4(a, 0., 1.); }"""
 # the soft body of the ball: colours that wander inside it. No rim, no ring and nothing around it, he wanted none of that.
@@ -60,8 +64,8 @@ class Holo:
 
     def __init__(self, graphics=True):
         self.ok, self.name, self.k, self.turn, self.tilt, self.live, self.beat, self.body = False, "ball", 0.0, 0.0, .9, .5, 0.0, 0.0
-        self.seeds = _rng.random((N, 4)).astype(np.float32)
-        self.a, self.b = (vortex() * 1.5).astype(np.float32), ball()          # when Jarvis is opened, the light gathers into the ball
+        self.seeds, self.fly, self.mind = SEEDS, 1.0, 0.0
+        self.a, self.b = ball() * 2.3, ball()                     # when Jarvis is opened, the light gathers into the ball
         self.fbo, self.known = None, {}
         try:
             if not graphics:
@@ -94,6 +98,8 @@ class Holo:
     def _program(self, vertex, light):
         p = QOpenGLShaderProgram()
         small = self.ctx.isOpenGLES()                             # the two kinds of OpenGL want another first line
+        for name, v in (("NERVES", NERVES), ("KNOT", KNOT), ("THREAD", THREAD)):
+            vertex = vertex.replace(name, "%.2f" % v)
         vertex, light = ((("precision highp float;\n" if small else "#version 120\n") + x) for x in (vertex, light))
         if not (p.addShaderFromSourceCode(QOpenGLShader.Vertex, vertex) and p.addShaderFromSourceCode(QOpenGLShader.Fragment, light)
                 and p.link()):
@@ -112,13 +118,14 @@ class Holo:
         name = name if name in FIGURES else "ball"
         if (name, text) == getattr(self, "now", ("ball", "")):
             return
+        self.fly = .25 if {self.name, name} == {"ball", "mind"} else 1.0         # he begins to think: a small, quiet change
         self.now, self.name = (name, text), name
         e = np.clip((self.k - self.seeds[:, :1] * .38) / .62, 0, 1)
         self.a = (self.a + (self.b - self.a) * (e ** 3 * (e * (e * 6 - 15) + 10))).astype(np.float32)
         if self.now not in self.known:
             if len(self.known) > 24:
                 self.known.clear()
-            made = FIGURES[name]() if name in ("ball", "vortex") else FIGURES[name](text)
+            made = FIGURES[name]() if name in ("ball", "mind") else FIGURES[name](text)
             # (one that is cut out by chance may be a few points short)
             self.known[self.now] = made if len(made) == N else made[_rng.integers(0, len(made), N)]
         self.b, self.k = self.known[self.now], 0.0
@@ -130,10 +137,11 @@ class Holo:
 
     def step(self, dt, live, talk):
         """Everything that moves, dt seconds further. live: how restless the ball is, talk: how loud it is (0..1)."""
-        ease, round_ = 1 - math.exp(-dt * 4), self.name in ("ball", "vortex", "globe")
+        ease, round_ = 1 - math.exp(-dt * 4), self.name in ("ball", "mind", "globe")
         self.beat += (talk - self.beat) * (1 - math.exp(-dt * 11))
-        self.live += ((live if self.name in ("ball", "vortex") else .07) - self.live) * ease
-        self.body += ((self.name == "ball") - self.body) * (1 - math.exp(-dt * 3.2))
+        self.live += ((live if self.name == "ball" else .07) - self.live) * ease
+        self.mind += ((self.name == "mind") - self.mind) * (1 - math.exp(-dt * 2.6))
+        self.body += ({"ball": 1.0, "mind": .2}.get(self.name, 0.0) - self.body) * (1 - math.exp(-dt * 3.2))
         tilt, speed = POSE.get(self.name, (.1, 0))
         self.tilt += (tilt - self.tilt) * ease * .7
         if round_:
@@ -171,9 +179,9 @@ class Holo:
                 p.enableAttributeArray(name)
                 p.setAttributeBuffer(name, 0x1406, 0, n)
             for name, v in (("t", t % 3600), ("k", self.k), ("live", self.live), ("beat", self.beat), ("turn", self.turn % TAU),
-                            ("tilt", self.tilt),
+                            ("tilt", self.tilt), ("fly", self.fly), ("mind", self.mind),
                             ("px", max(2.4, radius * .021) * scale), ("reach", REACH),
-                            ("lum", {"ball": .62, "vortex": .8}.get(self.name, .66))):
+                            ("lum", {"ball": .62, "mind": .8}.get(self.name, .66))):
                 p.setUniformValue1f(name, float(v))
             for i in range(3):
                 p.setUniformValue("c%d" % i, c[i])

@@ -42,6 +42,12 @@ def get_weather(city: str = "") -> str:
         return "WEATHER FAILED: " + str(e)[:120]
 
 
+def brief():
+    """(degrees now, what it looks like, chance of rain today in percent) at his home, or None."""
+    m = re.search(r"now: ([^,]+), (-?[\d.]+) C.*?Today: .*?rain chance (\d+)%", get_weather())
+    return (round(float(m.group(2))), m.group(1), int(m.group(3))) if m else None
+
+
 _WEATHER = re.compile(r"\b(?:weather|forecast|(?:will it|is it going to) rain|how (?:cold|warm|hot) is it|hava (?:durumu|nas[ıi]l|ka[çc]|"
                       r"so[ğg]uk|s[ıi]cak)|ya[ğg]mur ya[ğg]\w*|ka[çc] derece)\b", re.I)
 _PLACE = re.compile(r"\b(?:in|at|for|near) (?!the\b|my\b|a\b|here\b|today\b|tomorrow\b)(\w+)|"
