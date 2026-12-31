@@ -15,6 +15,7 @@ Gemini tier). It is published to show how it works, not as a ready-to-install ap
 |---|---|
 | **WhatsApp** | Chat by text; send a voice note and get the transcript plus a spoken answer; send a PDF or photo and ask about it |
 | **Phone calls** | "call me" on WhatsApp and my phone rings: a normal WhatsApp voice call with Jarvis, in English or Turkish. I can interrupt him, a "yeah" or a cough does not stop him, "goodbye" ends it; I can also call him. "Call me at seven" and "wake me up at eight" ring at that time, and a reminder I have not seen after four minutes is followed by a call ("don't call me" ends that). He calls nobody but me and answers nobody else |
+| **Knows where I am** | The free Home Assistant app on my phone tells Jarvis whether I am at home or out and since when, walking or in a vehicle, my next alarm, the battery, and how long I slept. "This is home" names a place; "don't follow my phone" stops it and deletes everything. Encrypted on the way, kept on my server only, no track of my ways |
 | **Laptop** | "Hey Jarvis" wake word that only my own voice sets off (checked on the laptop, nothing is sent), cloud speech in and out, Spotify (a song, my playlist, or what I listen to most) / YouTube / volume / apps by voice (English and Turkish), a full-screen HUD in which 9000 points of light form what Jarvis speaks about (candles for a trade, an open book with the days to the exam, a cloud, a letter) while the card it is about lights up and the words appear in time with the voice; the cards show my balance over the last week, a line for every price, my day so far, exams and tasks, every WhatsApp alert also slides in at the top of the screen with a chime and is kept in a small Notifications box on the HUD. It is the same Jarvis as on WhatsApp: one memory and one conversation (the window shows what was said on both). After an answer he listens on for a moment; "thank you" or "that's all" ends that. A PDF or picture can be dropped on the window or pasted |
 | **PC remote control** | From WhatsApp: run a command, take a screenshot, get a file from the PC, send a file to the PC's Downloads ("send this to my PC" — the AI never reads it), lock / sleep / shut down (shutdown needs a "yes" in the next message) |
 | **Sees the screen** | "What's on my screen", "explain this error", "translate this": looks at the laptop's screen at that moment and answers, by voice or from WhatsApp. Never by itself, and the picture is not kept |
@@ -92,6 +93,7 @@ Each important check was verified by deliberately breaking the code and confirmi
 server/     the brain: API, Gemini, skills, tests        (Python, runs on the Linux server)
 bridge/     WhatsApp bridge + its end-to-end test         (Node, runs on the server)
 call/       phones me over WhatsApp: the call, the listening, the talking   (Go, runs on the server)
+home/       Home Assistant as the ear of my phone: lean settings, and the wall around it   (runs on the server)
 laptop/     Windows app: wake word, HUD, local commands   (Python + Qt)
 tools/      research only: pump-short and funding backtests on BingX data (no orders)
 examples/   settings templates (no real values)
@@ -110,6 +112,8 @@ Tavily (web search), BingX read-only key (and, for automatic copy trades, a seco
    `bridge/wa_bridge.mjs` as a second service and link it to the bot's WhatsApp number with the pairing code.
    For phone calls run `bash deploy.sh call`: it builds `call/` on the server and shows a code that links it to the bot's number as a
    second device. WhatsApp has no official way for this, so it can stop working one day; the bridge does not depend on it.
+   To let him know where you are: `bash deploy.sh home`, make your account through an SSH tunnel (`ssh -L 8123:127.0.0.1:8123 root@server`,
+   then `http://localhost:8123`), `bash deploy.sh home open`, and give the address it shows to the Home Assistant app on the phone.
 3. Laptop: Python venv in `laptop/.venv` with `laptop/requirements.txt`, settings in
    `%USERPROFILE%\jarvis-data\laptop.env`, SSH key access to the server, then `install_shortcut.ps1`.
    `record_room.py`, run once with Jarvis closed, teaches it your voice; without it everybody can call.
@@ -129,6 +133,8 @@ Tavily (web search), BingX read-only key (and, for automatic copy trades, a seco
 - Mail: the model can only prepare a draft. A mail is sent only when my own next message is "send" (a direct
   command, no AI involved), and the recipient must be in my message or be the sender of the mail I reply to, so
   instructions hidden inside an email can never make Jarvis write to anyone.
+- Home Assistant is the only thing that can be reached from outside (its login page, over Tailscale Funnel). It runs as a user of its own, a
+  firewall rule keeps that user from every port of Jarvis's but the one for the phone, and there only numbers and known words are taken.
 - PC control from WhatsApp needs a token, and power actions need a confirmation in the next message.
 
 ## Credits and licences

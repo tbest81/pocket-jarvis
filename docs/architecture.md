@@ -320,6 +320,27 @@ may have switched them off, and nobody is called for that reason.
 meowcaller speaks WhatsApp's calls and is written for a copy of whatsmeow; `build.sh` puts it on the original library. There is no official
 way for a program to call somebody on WhatsApp, so an update on their side can break it; then he is told in text that it did not work.
 
+## Where he is (`home/`, `skills/where.py`)
+
+The Home Assistant app on his phone sends its position and a few sensors to a Home Assistant on the server, which only passes them on.
+
+```
+phone app --https--> Tailscale Funnel --> tailscaled --> 127.0.0.1:8123 Home Assistant --> 127.0.0.1:8772/phone Jarvis
+```
+
+- **Lean**: `configuration.yaml` loads the web server, the page the app needs, `mobile_app` and one automation (250 MB instead of the usual
+  half gigabyte and more). The version is pinned in `deploy.sh`.
+- **The wall** (`wall.sh`): its login page is on the internet, and Jarvis's API takes "trade kapat" from everybody on this machine. So Home
+  Assistant runs as the user `jarvis-home`, and that user is refused on every port of Jarvis's except 8772, which knows only `/phone` and
+  takes only numbers, times and a few known words. `deploy.sh home` tries it and stops everything when the wall does not hold.
+- `deploy.sh home open` lets the phone in from outside, but only once his account exists: whoever comes first could make it.
+
+`where.py` keeps the last position, when he was where (two weeks, no track), and when the screen was on (two days). A place is one he has
+named: "this is home", "burası okul", or `name_this_place`. Arriving takes being within 120 m, leaving 240 m, so a jumping position does not
+send him out. His sleep is the longest time of at least three hours from the evening on in which neither phone nor laptop was used; a look at
+the clock does not count. What is known stands in every prompt (`NOW`), questions about it read `his_phone` ahead, and the Today box of the
+window shows it. The street is asked of OpenStreetMap, only when he asks where he is. "Don't follow my phone" stops it and deletes it.
+
 ## Laptop (`laptop/`)
 
 | file | what it does |
@@ -373,6 +394,7 @@ and are always reached through it (`audio.stream`, `server_link.tunnel`); a test
 | server `secrets/` | BingX (read-only), ElevenLabs, Tavily keys, the PC token |
 | server `secrets/telegram.json` | Telegram login and the chosen groups, made by `telegram_login.py` |
 | server `wa/config.env` | owner and bot numbers (the bridge and the calls) |
+| server `/var/lib/jarvis-home` | Home Assistant's settings and his account there, made by `deploy.sh home` |
 | server `wa-call/session.db` | the WhatsApp login of the calls, made by `deploy.sh call` |
 | laptop `jarvis-data/laptop.env` | server address, Spotify / YouTube / Google client ids |
 

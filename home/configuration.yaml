@@ -1,0 +1,41 @@
+# Home Assistant, only as the ear of his phone. No default_config: that would load dozens of things nobody uses here (250 MB like this).
+# The phone app sends where it is and what it notices, and the automation hands every change to Jarvis (server/jarvis/skills/where.py).
+homeassistant:
+  name: Home
+  unit_system: metric
+http:                       # read at the first start only; from then on it lives in Home Assistant's own settings
+  server_host: 127.0.0.1    # the way in from outside is Tailscale's, encrypted (deploy.sh home open)
+  server_port: 8123
+  use_x_forwarded_for: true
+  trusted_proxies: [127.0.0.1]
+  ip_ban_enabled: true
+  login_attempts_threshold: 5
+frontend:
+config:
+mobile_app:
+rest_command:
+  jarvis:
+    url: http://127.0.0.1:8772/phone
+    method: post
+    content_type: application/json
+    timeout: 10
+    payload: "{{ body | to_json }}"
+automation:
+  - id: jarvis_phone
+    alias: The phone tells Jarvis
+    mode: queued
+    max: 50
+    triggers:
+      - trigger: event
+        event_type: state_changed
+    conditions: >-
+      {{ trigger.event.data.new_state is not none
+         and trigger.event.data.entity_id.split('.')[0] in ('device_tracker', 'sensor', 'binary_sensor')
+         and not trigger.event.data.entity_id.startswith('sensor.backup_') }}
+    actions:
+      - action: rest_command.jarvis
+        continue_on_error: true
+        data:
+          body: >-
+            {{ {'entity': trigger.event.data.entity_id, 'state': trigger.event.data.new_state.state,
+                'attributes': trigger.event.data.new_state.attributes, 'changed': trigger.event.data.new_state.last_updated.timestamp()} }}

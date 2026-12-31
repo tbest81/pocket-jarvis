@@ -5,6 +5,8 @@
 #   bash deploy.sh bridge     put the new WhatsApp bridge in place and restart it (old one kept)
 #   bash deploy.sh call       build the program that phones over WhatsApp, link it once and start it (the bridge is not touched)
 #   bash deploy.sh call qr    the same, linked by scanning a picture: for a WhatsApp Business number that takes no typed code
+#   bash deploy.sh home       Home Assistant, the ear of his phone (place, movement, sleep), as a user of its own that reaches only one door
+#   bash deploy.sh home open  let the phone in from outside: encrypted, through Tailscale Funnel, once his account exists
 #   bash deploy.sh rollback   go back to the version before this one in seconds (again: forward again)
 #   bash deploy.sh rollback-v1  go back to the very first bot and bridge (it knows nothing of the copied trades)
 #   bash deploy.sh status     which version is running, and its last log lines
@@ -48,7 +50,7 @@ case "$1" in
 install)
   echo "--- the new code is tested first, about a minute. It is over when the last line says yes / yes: do not start it twice"
   # the new code is tested in app.new first; only if every test passes does it replace the current app
-  rm -rf "$APP.new" && cp -r "$SRC" "$APP.new" && cp -r "$SRC/../bridge" "$APP.new/bridge" && cp -r "$SRC/../call" "$APP.new/call"
+  rm -rf "$APP.new" && cp -r "$SRC" "$APP.new" && cp -r "$SRC/../bridge" "$APP.new/bridge" && cp -r "$SRC/../call" "$APP.new/call" && cp -r "$SRC/../home" "$APP.new/home"
   find "$APP.new" -name __pycache__ -prune -exec rm -rf {} +
   chown -R jarvis:jarvis "$APP.new"
   $PY -m pip install -q pytest >/dev/null 2>&1 || true
@@ -98,6 +100,41 @@ call)
   journalctl -u jarvis-call -n 5 --no-pager -o cat
   echo "--- starts again by itself after a crash / a reboot: the phone $(again jarvis-call)"
   ;;
+home)
+  H=/opt/jarvis-home; D=/var/lib/jarvis-home; HA=2026.12.4          # the version that was tried; a newer one is chosen by hand
+  ask() { curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:8123$1" || true; }
+  if [ "$2" = open ]; then
+    [ "$(ask /manifest.json)" = 200 ] || { echo "Home Assistant is not running: bash deploy.sh home"; exit 1; }
+    if curl -s -m 5 http://127.0.0.1:8123/api/onboarding | tr -d ' ' | grep -q '"step":"user","done":false'; then
+      echo "There is no account yet, and whoever comes first would make it. Make yours first, then open the door."; exit 1
+    fi
+    tailscale funnel --bg 8123
+    echo "--- the address for the app on the phone:"
+    tailscale funnel status | grep -o 'https://[^ ]*' | head -1
+    exit 0
+  fi
+  python3 -c 'import sys; sys.exit(sys.version_info < (3, 14, 2))' || { echo "Home Assistant $HA needs Python 3.14.2 or newer. Nothing was changed."; exit 1; }
+  echo "--- installing Home Assistant $HA, a few minutes the first time"
+  python3 -c 'import ensurepip, venv' 2>/dev/null || { apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv >/dev/null; }
+  id jarvis-home >/dev/null 2>&1 || useradd -r -d "$D" -s /usr/sbin/nologin jarvis-home
+  install -d -m 750 -o jarvis-home -g jarvis-home "$D" && install -d -m 755 "$H"
+  [ -x "$H/venv/bin/pip" ] || python3 -m venv "$H/venv"
+  "$H/venv/bin/pip" install -q --no-cache-dir --disable-pip-version-check "homeassistant==$HA"
+  chown -R jarvis-home:jarvis-home "$H/venv"
+  install -m 755 "$SRC/../home/wall.sh" "$H/wall.sh"
+  install -m 640 -o jarvis-home -g jarvis-home "$SRC/../home/configuration.yaml" "$D/configuration.yaml"
+  cp "$SRC/../home/jarvis-home.service" /etc/systemd/system/jarvis-home.service
+  systemctl daemon-reload && systemctl enable -q jarvis-home && systemctl restart jarvis-home
+  echo "--- starting it, up to three minutes the first time"
+  for i in $(seq 60); do [ "$(ask /api/mobile_app/registrations)" = 405 ] && break; sleep 3; done
+  [ "$(ask /api/mobile_app/registrations)" = 405 ] || { journalctl -u jarvis-home -n 30 --no-pager -o cat; echo "It did not start."; exit 1; }
+  # the wall: from its user Jarvis must be out of reach, and the one door open
+  if setpriv --reuid=jarvis-home --regid=jarvis-home --clear-groups curl -s -m 3 -o /dev/null http://127.0.0.1:8765/status; then
+    systemctl stop jarvis-home; echo "The wall does not hold, so it was stopped. Nothing is open."; exit 1
+  fi
+  echo "--- it runs ($(ps -o rss= -C hass | awk '{s+=$1} END {print int(s/1024)}') MB), and it cannot reach Jarvis: the wall holds"
+  echo "--- starts again by itself after a crash / a reboot: Home Assistant $(again jarvis-home)"
+  ;;
 rollback)
   [ -d "$APP.prev" ] || { echo "nothing to roll back"; exit 1; }
   mv "$APP" "$APP.swap" && mv "$APP.prev" "$APP" && mv "$APP.swap" "$APP.prev"
@@ -116,5 +153,5 @@ status)
   grep ExecStart "$UNIT"
   journalctl -u jarvis -n 15 --no-pager -o cat
   ;;
-*) echo "usage: bash deploy.sh install|switch|bridge|call|rollback|rollback-v1|status"; exit 1 ;;
+*) echo "usage: bash deploy.sh install|switch|bridge|call|home|rollback|rollback-v1|status"; exit 1 ;;
 esac

@@ -213,7 +213,7 @@ def test_what_the_skills_want_read_ahead_is_collected_and_logged(capsys):
     registry.load()
     registry.load()
     names = [tool.__name__ for _, tool in registry.AHEAD]
-    assert names == ["list_tasks", "upcoming_dates", "get_weather", "bingx_trade_status", "look_at_screen"]
+    assert names == ["list_tasks", "upcoming_dates", "his_phone", "get_weather", "bingx_trade_status", "look_at_screen"]
     assert registry.ahead("günaydın") == []
-    registry.AHEAD[3][1]()
+    registry.AHEAD[4][1]()
     assert "[tool] bingx_trade_status" in capsys.readouterr().out

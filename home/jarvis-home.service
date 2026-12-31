@@ -1,0 +1,26 @@
+[Unit]
+Description=Home Assistant, the ear of his phone for Jarvis
+After=network-online.target ufw.service jarvis.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=jarvis-home
+Environment=HOME=/var/lib/jarvis-home
+ExecStartPre=+/bin/bash /opt/jarvis-home/wall.sh
+ExecStart=/opt/jarvis-home/venv/bin/hass -c /var/lib/jarvis-home
+Restart=always
+RestartSec=20
+# Home Assistant starts itself anew with this code when it is told to
+RestartForceExitStatus=100
+SuccessExitStatus=100
+MemoryMax=900M
+OOMScoreAdjust=500
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/jarvis-home /opt/jarvis-home/venv
+
+[Install]
+WantedBy=multi-user.target
