@@ -119,7 +119,10 @@ home)
   id jarvis-home >/dev/null 2>&1 || useradd -r -d "$D" -s /usr/sbin/nologin jarvis-home
   install -d -m 750 -o jarvis-home -g jarvis-home "$D" && install -d -m 755 "$H"
   [ -x "$H/venv/bin/pip" ] || python3 -m venv "$H/venv"
-  "$H/venv/bin/pip" install -q --no-cache-dir --disable-pip-version-check "homeassistant==$HA"
+  # two parts it asks for are only there as C++ and are built here, not inside the service with its small memory (31 Dec: Python.h was missing)
+  [ -f "$(python3 -c 'import sysconfig; print(sysconfig.get_path("include"))')/Python.h" ] && command -v g++ >/dev/null || {
+    apt-get update -qq || true; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-dev g++ >/dev/null; }
+  "$H/venv/bin/pip" install -q --no-cache-dir --disable-pip-version-check "homeassistant==$HA" pymicro-vad==1.0.1 pyspeex-noise==1.0.2
   chown -R jarvis-home:jarvis-home "$H/venv"
   install -m 755 "$SRC/../home/wall.sh" "$H/wall.sh"
   install -m 640 -o jarvis-home -g jarvis-home "$SRC/../home/configuration.yaml" "$D/configuration.yaml"
@@ -127,7 +130,8 @@ home)
   systemctl daemon-reload && systemctl enable -q jarvis-home && systemctl restart jarvis-home
   echo "--- starting it, up to three minutes the first time"
   for i in $(seq 60); do [ "$(ask /api/mobile_app/registrations)" = 405 ] && break; sleep 3; done
-  [ "$(ask /api/mobile_app/registrations)" = 405 ] || { journalctl -u jarvis-home -n 30 --no-pager -o cat; echo "It did not start."; exit 1; }
+  [ "$(ask /api/mobile_app/registrations)" = 405 ] || {
+    journalctl -u jarvis-home -n 30 --no-pager -o cat; systemctl stop jarvis-home; echo "It did not start, so it was stopped. Do not go on."; exit 1; }
   # the wall: from its user Jarvis must be out of reach, and the one door open
   if setpriv --reuid=jarvis-home --regid=jarvis-home --clear-groups curl -s -m 3 -o /dev/null http://127.0.0.1:8765/status; then
     systemctl stop jarvis-home; echo "The wall does not hold, so it was stopped. Nothing is open."; exit 1
