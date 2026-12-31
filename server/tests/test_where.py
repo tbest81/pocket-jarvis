@@ -228,12 +228,15 @@ def test_the_wall_around_home_assistant():
     def read(*p):
         with open(os.path.join(*p), encoding="utf-8") as f:
             return f.read()
-    unit, conf = read(HOME, "jarvis-home.service"), read(HOME, "configuration.yaml")
+    unit, conf, http = read(HOME, "jarvis-home.service"), read(HOME, "configuration.yaml"), json.loads(read(HOME, "http.json"))["data"]
     closed = set(re.search(r"for p in ([\d ]+);", read(HOME, "wall.sh")).group(1).split())
     jarvis = os.path.join(HERE, "..", "jarvis")
     files = ("config.py", "notify.py", "skills/phone.py", "skills/pc.py")
     used = {m for f in files for m in re.findall(r"127\.0\.0\.1:(\d{4})", read(jarvis, f))}
     assert re.search(r"API_PORT.*?(\d{4})", read(jarvis, "config.py")).group(1) in closed
     assert used and used <= closed and str(where.PORT) not in closed
-    assert "http://127.0.0.1:%d/phone" % where.PORT in conf and "server_host: 127.0.0.1" in conf and "ip_ban_enabled: true" in conf
+    assert "http://127.0.0.1:%d/phone" % where.PORT in conf and not re.search(r"(?m)^http:", conf)
+    assert http["pending"] is None and http["yaml_migration_done"] is True          # what is only pending is given up after five minutes
+    assert http["stable"]["server_host"] == ["127.0.0.1"] and http["stable"]["trusted_proxies"] == ["127.0.0.1/32"]
+    assert http["stable"]["ip_ban_enabled"] and http["stable"]["login_attempts_threshold"] == 5 and http["stable"]["use_x_forwarded_for"]
     assert "ExecStartPre=+/bin/bash /opt/jarvis-home/wall.sh" in unit and "ProtectHome=yes" in unit and "User=jarvis-home" in unit

@@ -1,15 +1,10 @@
 # Home Assistant, only as the ear of his phone. No default_config: that would load dozens of things nobody uses here (250 MB like this).
 # The phone app sends where it is and what it notices, and the automation hands every change to Jarvis (server/jarvis/skills/where.py).
+# How it can be reached stands in http.json: a "http:" in this file is only tried for five minutes and then given up (31 Dec: the phone got
+# a 400, and the page with his account lost its connection).
 homeassistant:
   name: Home
   unit_system: metric
-http:                       # read at the first start only; from then on it lives in Home Assistant's own settings
-  server_host: 127.0.0.1    # the way in from outside is Tailscale's, encrypted (deploy.sh home open)
-  server_port: 8123
-  use_x_forwarded_for: true
-  trusted_proxies: [127.0.0.1]
-  ip_ban_enabled: true
-  login_attempts_threshold: 5
 frontend:
 config:
 mobile_app:

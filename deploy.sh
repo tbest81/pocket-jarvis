@@ -102,9 +102,10 @@ call)
   ;;
 home)
   H=/opt/jarvis-home; D=/var/lib/jarvis-home; HA=2026.12.4          # the version that was tried; a newer one is chosen by hand
-  ask() { curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:8123$1" || true; }
+  ask() { curl -s -m 5 -o /dev/null -w '%{http_code}' "${@:2}" "http://127.0.0.1:8123$1" || true; }
+  outside() { ask /manifest.json -H 'X-Forwarded-For: 203.0.113.9' -H 'X-Forwarded-Proto: https'; }      # as Tailscale hands it over
   if [ "$2" = open ]; then
-    [ "$(ask /manifest.json)" = 200 ] || { echo "Home Assistant is not running: bash deploy.sh home"; exit 1; }
+    [ "$(outside)" = 200 ] || { echo "Home Assistant is not running, or does not let anybody in: bash deploy.sh home"; exit 1; }
     if curl -s -m 5 http://127.0.0.1:8123/api/onboarding | tr -d ' ' | grep -q '"step":"user","done":false'; then
       echo "There is no account yet, and whoever comes first would make it. Make yours first, then open the door."; exit 1
     fi
@@ -126,12 +127,18 @@ home)
   chown -R jarvis-home:jarvis-home "$H/venv"
   install -m 755 "$SRC/../home/wall.sh" "$H/wall.sh"
   install -m 640 -o jarvis-home -g jarvis-home "$SRC/../home/configuration.yaml" "$D/configuration.yaml"
+  systemctl stop jarvis-home 2>/dev/null || true                  # it would write its own over this one
+  install -d -m 700 -o jarvis-home -g jarvis-home "$D/.storage"
+  install -m 600 -o jarvis-home -g jarvis-home "$SRC/../home/http.json" "$D/.storage/http"
   cp "$SRC/../home/jarvis-home.service" /etc/systemd/system/jarvis-home.service
   systemctl daemon-reload && systemctl enable -q jarvis-home && systemctl restart jarvis-home
   echo "--- starting it, up to three minutes the first time"
   for i in $(seq 60); do [ "$(ask /api/mobile_app/registrations)" = 405 ] && break; sleep 3; done
   [ "$(ask /api/mobile_app/registrations)" = 405 ] || {
     journalctl -u jarvis-home -n 30 --no-pager -o cat; systemctl stop jarvis-home; echo "It did not start, so it was stopped. Do not go on."; exit 1; }
+  if [ "$(outside)" != 200 ] || ss -ltnH 'sport = :8123' | awk '{print $4}' | grep -qv '^127.0.0.1:'; then
+    systemctl stop jarvis-home; echo "It does not take what comes over Tailscale, or listens to the whole network, so it was stopped."; exit 1
+  fi
   # the wall: from its user Jarvis must be out of reach, and the one door open
   if setpriv --reuid=jarvis-home --regid=jarvis-home --clear-groups curl -s -m 3 -o /dev/null http://127.0.0.1:8765/status; then
     systemctl stop jarvis-home; echo "The wall does not hold, so it was stopped. Nothing is open."; exit 1

@@ -330,6 +330,8 @@ phone app --https--> Tailscale Funnel --> tailscaled --> 127.0.0.1:8123 Home Ass
 
 - **Lean**: `configuration.yaml` loads the web server, the page the app needs, `mobile_app` and one automation (250 MB instead of the usual
   half gigabyte and more). The version is pinned in `deploy.sh`.
+- **How it is reached** (`http.json`): only from this machine, trusting only the proxy on it, and an address is shut out after five wrong
+  passwords. It is written into Home Assistant's own store before the start, because what stands in the YAML is only tried for five minutes.
 - **The wall** (`wall.sh`): its login page is on the internet, and Jarvis's API takes "trade kapat" from everybody on this machine. So Home
   Assistant runs as the user `jarvis-home`, and that user is refused on every port of Jarvis's except 8772, which knows only `/phone` and
   takes only numbers, times and a few known words. `deploy.sh home` tries it and stops everything when the wall does not hold.
