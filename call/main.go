@@ -12,7 +12,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -32,7 +31,6 @@ import (
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
-	"google.golang.org/protobuf/proto"
 )
 
 const unlinked = 3 // the exit code for "not linked": the service does not start again by itself then
@@ -69,13 +67,13 @@ func numbers(path string) (owner, bot string, err error) {
 	return owner, bot, nil
 }
 
-func open(ctx context.Context) (*whatsmeow.Client, error) {
+func open(ctx context.Context, words waLog.Logger) (*whatsmeow.Client, error) {
 	dir := env("JARVIS_CALL_DIR", "/home/jarvis/wa-call")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	syscall.Umask(0o077) // the login lies in there
-	store.DeviceProps.Os = proto.String("Jarvis call")
+	introduce()
 	db, err := sqlstore.New(ctx, "sqlite3", "file:"+filepath.Join(dir, "session.db")+
 		"?_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)&_pragma=journal_mode(wal)", waLog.Stdout("store", "WARN", false))
 	if err != nil {
@@ -85,7 +83,7 @@ func open(ctx context.Context) (*whatsmeow.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	wa := whatsmeow.NewClient(device, waLog.Stdout("whatsapp", "WARN", false))
+	wa := whatsmeow.NewClient(device, words)
 	wa.ManualHistorySyncDownload = true // old chats are none of its business
 	return wa, nil
 }
@@ -99,62 +97,6 @@ func today(ctx context.Context) {
 	} else {
 		log.Println("today's WhatsApp version is not known, going on with", store.GetWAVersion(), err)
 	}
-}
-
-func link(ctx context.Context, bot string) error {
-	wa, err := open(ctx)
-	if err != nil {
-		return err
-	}
-	if wa.Store.ID != nil {
-		fmt.Println("already linked")
-		return nil
-	}
-	today(ctx)
-	online := make(chan struct{}, 8)
-	wa.AddEventHandler(func(e any) {
-		if _, ok := e.(*events.Connected); ok {
-			online <- struct{}{}
-		}
-	})
-	for range 3 {
-		codes, err := wa.GetQRChannel(ctx)
-		if err != nil {
-			return err
-		}
-		if err = wa.Connect(); err != nil {
-			return err
-		}
-		shown := false
-		for item := range codes {
-			switch {
-			case item.Event == whatsmeow.QRChannelEventCode && !shown:
-				shown = true
-				code, err := wa.PairPhone(ctx, bot, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
-				if err != nil {
-					wa.Disconnect()
-					return fmt.Errorf("WhatsApp gave no code: %w", err)
-				}
-				fmt.Printf("\n    CODE:  %s\n\n    On the phone with Jarvis's number: WhatsApp > Linked devices > Link a device > Link with phone number instead.\n"+
-					"    It is good for two minutes; then a new one comes.\n\n", code)
-			case item.Event == "success":
-				fmt.Println("linked, one moment")
-				select {
-				case <-online: // it logs in again by itself after the linking
-				case <-time.After(60 * time.Second):
-					return errors.New("linked, but WhatsApp did not let it in")
-				}
-				time.Sleep(8 * time.Second) // the keys go up to WhatsApp now
-				wa.Disconnect()
-				fmt.Println("ready")
-				return nil
-			case item.Event == "error":
-				return item.Error
-			}
-		}
-		wa.Disconnect()
-	}
-	return errors.New("no code was typed")
 }
 
 type server struct {
@@ -193,7 +135,7 @@ func (s server) handler() http.Handler {
 }
 
 func serve(ctx context.Context, owner string) (int, error) {
-	wa, err := open(ctx)
+	wa, err := open(ctx, waLog.Stdout("whatsapp", "WARN", false))
 	if err != nil {
 		return 1, err
 	}
