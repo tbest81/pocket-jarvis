@@ -4,7 +4,8 @@
 // trade alerts (bridge/wa_bridge.mjs) is another program with a login of its own: nothing that happens here can stop it.
 //
 //	jarvis-call link    link this program once: prints a code that is typed on the phone with Jarvis's number ("link qr": one to scan)
-//	jarvis-call serve   the service: POST 127.0.0.1:8771/call {"say": "..."} rings, GET /state tells whether it can
+//	jarvis-call serve   the service: POST 127.0.0.1:8771/call {"say": "..."} rings, GET /state tells whether it can,
+//	                    and when he last had the chat in front of him
 package main
 
 import (
@@ -29,6 +30,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
 )
@@ -67,8 +69,10 @@ func numbers(path string) (owner, bot string, err error) {
 	return owner, bot, nil
 }
 
+func folder() string { return env("JARVIS_CALL_DIR", "/home/jarvis/wa-call") }
+
 func open(ctx context.Context, words waLog.Logger) (*whatsmeow.Client, error) {
-	dir := env("JARVIS_CALL_DIR", "/home/jarvis/wa-call")
+	dir := folder()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -112,7 +116,7 @@ func (s server) handler() http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /state", func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, 200, map[string]bool{"connected": s.up(), "calling": s.phone.Busy()})
+		reply(w, 200, map[string]any{"connected": s.up(), "calling": s.phone.Busy(), "read": s.phone.LastLook()})
 	})
 	mux.HandleFunc("POST /call", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Say string }
@@ -147,8 +151,17 @@ func serve(ctx context.Context, owner string) (int, error) {
 	console := zerolog.New(zerolog.ConsoleWriter{Out: os.Stdout, NoColor: true, PartsExclude: []string{"time"}}).Level(zerolog.InfoLevel)
 	brain := Brain{URL: env("JARVIS_URL", "http://127.0.0.1:8765"), HTTP: &http.Client{}}
 	phone := NewPhone(wa, brain, owner, meowcaller.WithLogger(console))
+	phone.Remember(filepath.Join(folder(), "read.txt"))
 	wa.AddEventHandler(func(e any) {
 		switch e := e.(type) {
+		case *events.Receipt:
+			if (e.Type == types.ReceiptTypeRead || e.Type == types.ReceiptTypePlayed) && !e.IsGroup && phone.his(e.Sender) {
+				phone.Looked(e.Timestamp)
+			}
+		case *events.Message:
+			if !e.Info.IsFromMe && !e.Info.IsGroup && phone.his(e.Info.Sender) {
+				phone.Looked(e.Info.Timestamp)
+			}
 		case *events.Connected:
 			log.Println("connected to WhatsApp")
 			go phone.Learn(ctx)

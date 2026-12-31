@@ -66,9 +66,8 @@ ACCENT = re.compile(r"^(\W*(?:(?:h?ey|hi|ok|okay)\W+)?)(?:[jcgçh]h?[aeı]r?v[ie
 
 
 # ---------------------------------------------------------------- transcription
-def _written(part, asked, seconds):
-    return llm.text_of(llm.call([part, asked], models=config.FAST_MODELS + config.STRONG_MODELS, deadline_s=seconds,
-                                hedge_after=config.CHAT_HEDGE))
+def _written(part, asked, seconds, hedge=config.CHAT_HEDGE):
+    return llm.text_of(llm.call([part, asked], models=config.FAST_MODELS + config.STRONG_MODELS, deadline_s=seconds, hedge_after=hedge))
 
 
 def by_gemini(audio, mime, wake):
@@ -91,9 +90,9 @@ SECOND_PROMPT = (
     "He is on the phone and says one short thing, in English or Turkish, with a Turkish accent.%s Write down exactly what he says in this "
     "recording, in the language he says it in. What was said before only helps you to tell apart words that sound alike: never write what "
     "he does not say. If it cannot be made out, output exactly <none>. Output only his words.")
-SHORT = 3.4                    # seconds of sound (silence at its end included) up to which the second one listens from the start
-SURE = 0.8                     # and below this the first one is not believed alone
-PATIENT = 1.7                  # seconds after the start at which the second one is no longer waited for
+# Measured in the second call (31 Dec): what was right it was 94 to 100 % sure of, the one mistake ("Pickier.") 27 %.
+SURE = 0.9                     # below this the first one is not believed alone; when it does not say, a short sentence is not
+PATIENT = 2.2                  # seconds that the second one is waited for
 _PLAIN = re.compile(r"^\W*(?:(?:hey|ok|okay|yes|yeah|yep|no|nope|stop|wait|thanks|thank you|good ?bye|bye|see you|good ?night|"
                     r"evet|hay[ıi]r|tamam|dur|bekle|te[şs]ekk[üu]r\w*|sa[ğg] ?ol|g[öo]r[üu][şs][üu]r[üu]z|iyi geceler|"
                     r"jarvis|sir|kanka|please)\W*)+$", re.I)
@@ -107,7 +106,8 @@ def _before_that():
 
 
 def _second(audio, mime):
-    text = _written(llm.types.Part.from_bytes(data=audio, mime_type=mime), SECOND_PROMPT % _before_that(), 6)
+    # the first model let him wait 1.5 s both times before the next one was asked: here they start almost together
+    text = _written(llm.types.Part.from_bytes(data=audio, mime_type=mime), SECOND_PROMPT % _before_that(), 6, hedge=0.3)
     return "" if NONSPEECH.match(text) else ACCENT.sub(r"\1Jarvis", text).strip()
 
 
@@ -116,17 +116,15 @@ def _bare(text):
 
 
 def on_the_phone(audio, mime):
-    """What he said on the phone: Scribe, and for what is short or unsure a second listener that knows what was said before."""
-    t0 = time.monotonic()
-    second = _ears.submit(_second, audio, mime) if len(audio) < SHORT * 32000 else None
+    """What he said on the phone: Scribe, and where it is not sure a second listener that knows what was said before."""
     text, sure = scribe.heard(audio, mime, music=False)
-    doubt = bool(text) and not _PLAIN.match(text) and (len(_bare(text)) <= 3 or sure is not None and sure < SURE)
+    doubt = bool(text) and not _PLAIN.match(text) and (len(_bare(text)) <= 3 if sure is None else sure < SURE)
     other = ""
     if doubt:
         try:
-            other = (second or _ears.submit(_second, audio, mime)).result(max(0.1, PATIENT - (time.monotonic() - t0)))
+            other = _ears.submit(_second, audio, mime).result(PATIENT)
         except Exception as e:
-            log("voice", "the second listener:", repr(e)[:100] or "too slow")
+            log("voice", "on the phone, no second listener:", repr(e)[:100])
     log("voice", "on the phone, %s sure: %r%s" % ("?" if sure is None else "%d %%" % round(100 * sure), text[:60],
                                                   ", the other: %r" % other[:60] if doubt else ""))
     if not other or _bare(other) == _bare(text):

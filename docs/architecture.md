@@ -292,13 +292,23 @@ How it behaves:
   itself was what he waited for). What he says in the meantime wins, except "okay".
 - A sentence is over after 0.78 seconds of silence (1.02 when it is a long one). After 0.42 it is written down already, so its text is there
   when it turns out to be over; if he goes on, that text is thrown away.
-- Short sentences are misheard most (31 Dec: "Yani, nasıl?" and "Not my Jarvis." for things he had not said). So a short one, and one Scribe
-  is not sure of, is heard by Gemini too, which is told what was said just before; its reading counts and the model is told both. It can
-  answer no question about money and bring in no trade command: then Scribe's words stay (`voice.on_the_phone`).
+- Short sentences are misheard most (31 Dec: "Yani, nasıl?" and "Not my Jarvis." for things he had not said). Scribe says how sure it is: in
+  the next call 94 to 100 % where it was right and 27 % where it was not. Below 90 % Gemini hears it too, which is told what was said just
+  before; its reading counts and the model is told both. It can answer no question about money and bring in no trade command: then Scribe's
+  words stay (`voice.on_the_phone`).
 - 25 seconds of silence: "Are you still there, sir?"; as long again, and Jarvis says goodbye and hangs up. "Goodbye" ends it at once.
 - When WhatsApp unlinks it, the service stays down (exit code 3) instead of trying again and again; `deploy.sh call` links it anew.
 
-`skills/phone.py` has the command ("call me", "beni ara") and `ring(say)` for everything that wants to phone him.
+`skills/phone.py` has the command ("call me", "beni ara") and `ring(say)` for everything that wants to phone him. Two things do:
+
+- A reminder he asked to be called for ("call me at seven": `set_reminder(call=True)`) rings at its time, up to three times, three minutes
+  apart, until he answers or reads it.
+- Any other reminder that he has not seen after four minutes is followed by a call, once more six minutes later, then never. Not between
+  midnight and 7, and not after "don't call me" / "beni arama" (`phone_off.txt`; "you can call me" allows it again).
+
+Seen means: he has read or written in the chat (`read` in `GET /state`: the calling program is a linked device too, so WhatsApp tells it
+about the blue ticks; only the time is kept), has said something to Jarvis, or sits at the laptop. When there has never been a blue tick, he
+may have switched them off, and nobody is called for that reason.
 
 meowcaller speaks WhatsApp's calls and is written for a copy of whatsmeow; `build.sh` puts it on the original library. There is no official
 way for a program to call somebody on WhatsApp, so an update on their side can break it; then he is told in text that it did not work.

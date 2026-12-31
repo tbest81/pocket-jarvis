@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"log"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,7 +30,32 @@ type Phone struct {
 	mu    sync.Mutex
 	lid   types.JID // the name WhatsApp gives his number inside
 	busy  bool
+	read  int64  // when he last had the chat with Jarvis in front of him, in seconds since 1970; 0: never seen
+	note  string // the file that remembers it
 }
+
+// Looked: he has read or written something in the chat. That tells whether he can have seen a message of Jarvis's; which message
+// it was, or what is in it, is not kept.
+func (p *Phone) Looked(when time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if t := when.Unix(); t > p.read {
+		p.read = t
+		if p.note != "" {
+			_ = os.WriteFile(p.note, []byte(strconv.FormatInt(t, 10)), 0o600)
+		}
+	}
+}
+
+func (p *Phone) Remember(file string) {
+	raw, _ := os.ReadFile(file)
+	t, _ := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+	p.mu.Lock()
+	p.note, p.read = file, t
+	p.mu.Unlock()
+}
+
+func (p *Phone) LastLook() int64 { p.mu.Lock(); defer p.mu.Unlock(); return p.read }
 
 type liveLine struct{ call *meowcaller.Call }
 

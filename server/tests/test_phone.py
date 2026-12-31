@@ -1,6 +1,7 @@
 """Phone calls: "call me" rings, what he says on the phone goes the same way as every spoken message, and nothing he says there
 moves money without his "yes". (The call itself is tested where it is written: call/*_test.go.)"""
 import base64
+import datetime
 import http.server
 import json
 import os
@@ -8,13 +9,14 @@ import re
 import sys
 import threading
 import time
+import types
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from jarvis import brain, llm, registry, spoken  # noqa: E402
-from jarvis.skills import phone, voice  # noqa: E402
+from jarvis import brain, config, llm, registry, spoken, storage  # noqa: E402
+from jarvis.skills import phone, reminders, voice  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CALL = next((p for p in (os.path.join(HERE, "..", "call"), os.path.join(HERE, "..", "..", "call")) if os.path.isdir(p)), None)
@@ -78,8 +80,8 @@ def test_call_me(line, text):
 
 
 @pytest.mark.parametrize("text", ["call me at five", "call me sir", "call me when the trade closes", "who called me", "beni aradı mı",
-                                  "can you call my mother", "beni arama", "call me crazy but I like it", "beni neden aradın",
-                                  "search for a call centre"])
+                                  "can you call my mother", "beni arama", "don't call me", "call me crazy but I like it",
+                                  "beni neden aradın", "search for a call centre"])
 def test_what_is_no_wish_for_a_call(text):
     assert not phone.CALL_ME.match(text)
 
@@ -165,7 +167,8 @@ def ears(monkeypatch):
     monkeypatch.setattr(voice.scribe, "chosen", lambda: "scribe")
     monkeypatch.setattr(voice.scribe, "heard", lambda audio, mime, music=True: e.first if not music else pytest.fail("with the artists"))
 
-    def second(part, asked, seconds):
+    def second(part, asked, seconds, hedge=9):
+        assert hedge < 1
         e.prompts.append(asked)
         if isinstance(e.second, float):
             time.sleep(e.second)
@@ -191,16 +194,16 @@ def test_a_short_sentence_is_heard_twice(ears, monkeypatch):
     ears.first, ears.second = ("Yani, nasıl?", .7), "Yarın nasıl?"
     assert _hear() == "Yarın nasıl?" and spoken.other_reading("Yarın nasıl?") == "Yani, nasıl?"
     assert "Yarın hava nasıl?" in ears.prompts[0] and "1 ile 7 derece" in ears.prompts[0]
-    ears.first, ears.second = ("Not my Jarvis.", .9), "Tamam, Jarvis."
+    ears.first, ears.second = ("Not my Jarvis.", None), "Tamam, Jarvis."
     assert _hear() == "Tamam, Jarvis." and spoken.other_reading("Tamam, Jarvis.") == "Not my Jarvis."
-    ears.first, ears.second = ("Rain tomorrow?", .9), "rain tomorrow"
+    ears.first, ears.second = ("Rain tomorrow?", .7), "rain tomorrow"
     spoken._twice.clear()
     assert _hear() == "Rain tomorrow?" and spoken.other_reading("Rain tomorrow?") is None               # they agree
 
 
 def test_when_the_second_is_not_believed(ears):
     for second in ("", "<none>", RuntimeError("busy"), .6):
-        ears.first, ears.second = ("Lights on.", .9), second
+        ears.first, ears.second = ("Lights on.", .8), second
         assert _hear() == "Lights on." and spoken.other_reading("Lights on.") is None, second
     ears.first, ears.second = ("", None), "Hello"
     assert _hear() == ""                                                                    # nothing was said
@@ -208,8 +211,9 @@ def test_when_the_second_is_not_believed(ears):
         ears.first, ears.second = (plain, .5), "something else"
         assert _hear() == plain
     ears.prompts.clear()
-    ears.first, ears.second = ("Can you tell me all my exams, please?", .95), "no"
-    assert _hear(5) == "Can you tell me all my exams, please?" and not ears.prompts          # long and sure: no second one is asked
+    for right in ("Can you tell me all my exams, please?", "Peki öbür gün?"):                 # 31 Dec: for this one he waited a second
+        ears.first, ears.second = (right, .94), "no"
+        assert _hear() == right and not ears.prompts                                         # sure: no second one is asked
     ears.first, ears.second = ("Can you tell me all my eggs, please?", .6), "Can you tell me all my exams, please?"
     assert _hear(5) == "Can you tell me all my exams, please?"
 
@@ -252,3 +256,136 @@ def test_how_sure_it_is(monkeypatch):
     words = [{"type": "word", "logprob": 0.0}, {"type": "spacing", "logprob": -9}, {"type": "word", "logprob": -0.2}]
     assert s._sure({"words": words}) == pytest.approx(.905, abs=.01)
     assert set(s._names()) - set(s._names(music=False)) == set(s.ARTISTS) and "trade durum" in s._names(music=False)
+
+
+# ---------------------------------------------------------------- a reminder he has not seen
+@pytest.fixture
+def day(line, monkeypatch):
+    """A clock, a WhatsApp and a laptop: .at() goes to that many minutes after the reminder; .rings is what was said on the phone."""
+    from jarvis.skills import activity
+
+    class Day:
+        start = datetime.datetime(2027, 1, 5, 15, 0, tzinfo=config.TZ).timestamp()
+        now, answers, rings, sent = start, [], [], []
+
+        def at(self, minutes):
+            self.now = self.start + 60 * minutes
+            reminders._tick(types.SimpleNamespace(notify=self.sent.append))
+            reminders._follow(self.now)
+            assert _soon(lambda: not reminders._ringing.locked())
+            return len(self.rings)
+
+        def item(self, **more):
+            storage.save(reminders.REM, [{"id": 1, "when": datetime.datetime.fromtimestamp(self.start, config.TZ).isoformat(),
+                                          "text": "buy milk", "sent": False, **more}])
+    d = Day()
+    d.answers, d.rings, d.sent = [], [], []
+    monkeypatch.setattr(reminders.time, "time", lambda: d.now)
+    monkeypatch.setattr(reminders, "_now", lambda: datetime.datetime.fromtimestamp(d.now, config.TZ))
+    monkeypatch.setattr(phone, "ring", lambda say: d.rings.append(say) or (d.answers.pop(0) if d.answers else (False, "he did not answer")))
+    monkeypatch.setattr(brain, "talk", lambda n=10: [])
+    monkeypatch.setattr(brain, "note", lambda *a: None)
+    monkeypatch.setattr(activity, "_load", lambda: {"days": {}})
+    line.state = {"connected": True, "calling": False, "read": d.start - 3600}
+    storage.write_text(phone.OFF, "")
+    yield d
+    storage.save(reminders.REM, [])
+    storage.write_text(phone.OFF, "")
+
+
+def test_a_reminder_he_has_not_seen_rings(day):
+    day.item()
+    assert [day.at(m) for m in (0, 1, 3.9)] == [0, 0, 0] and day.sent == ["Reminder, sir: buy milk"]
+    assert day.at(4.1) == 1 and day.rings == ["Sir, you have not seen my message, so I am calling: buy milk."]
+    assert [day.at(m) for m in (5, 9.9, 10.2, 11, 30, 50)] == [1, 1, 2, 2, 2, 2]                # once more after six minutes, then never
+    day.item()
+    day.rings.clear()
+    day.answers = [(True, "")]
+    assert [day.at(m) for m in (0, 4.1, 12, 30)] == [0, 1, 1, 1]                                 # he answered: told is told
+
+
+def test_what_counts_as_seen(day, line, monkeypatch):
+    from jarvis.skills import activity
+    day.item()
+    day.at(0)
+    line.state["read"] = day.start + 100                                                       # the blue ticks
+    assert day.at(4.1) == 0
+    line.state["read"] = day.start - 9
+    assert day.at(6) == 0                                                                      # and it stays seen
+    day.item()
+    day.at(0)
+    monkeypatch.setattr(brain, "talk", lambda n=10: [{"t": day.start + 60, "via": "wa"}])      # he wrote something
+    assert day.at(4.1) == 0
+    monkeypatch.setattr(brain, "talk", lambda n=10: [{"t": day.start + 60, "via": "call"}])    # that was the call about another one
+    day.item()
+    assert [day.at(0), day.at(4.1)] == [0, 1]
+    day.rings.clear()
+    monkeypatch.setattr(brain, "talk", lambda n=10: [{"t": day.start - 60, "via": "wa"}])
+    day.item()
+    day.at(0)
+    monkeypatch.setattr(activity, "_load", lambda: {"days": {activity._day(day.start): [[day.start - 900, day.start + 200, "web", "x"]]}})
+    assert day.at(4.1) == 0                                                                    # he sits at the laptop
+    monkeypatch.setattr(activity, "_load", lambda: {"days": {activity._day(day.start): [[day.start - 900, day.start - 300, "web", "x"]]}})
+    for state in ({"connected": True, "read": 0}, {"connected": True}):                        # never a blue tick: nobody can tell
+        line.state = state
+        day.item()
+        assert [day.at(0), day.at(4.1)] == [0, 0]
+    line.state = {"connected": True, "read": day.start - 9}
+    day.item()
+    assert [day.at(0), day.at(4.1)] == [0, 1]
+
+
+def test_when_he_wants_no_calls(day):
+    assert "ararım" in brain.ask("beni arayabilirsin", store=False)
+    for text in ("don't call me", "beni arama", "Jarvis, beni bir daha arama", "stop calling me please"):
+        storage.write_text(phone.OFF, "")
+        brain.ask(text, store=False)
+        assert storage.read_text(phone.OFF).strip() == "off", text
+    day.item()
+    assert [day.at(0), day.at(5)] == [0, 0]
+    day.item(call=True)
+    assert day.at(0) == 1                                                                      # this one he asked for
+    assert "call when you have not seen" in brain.ask("you can call me again", store=False) and not storage.read_text(phone.OFF).strip()
+
+
+def test_the_night_is_quiet(day, line):
+    day.start = datetime.datetime(2027, 1, 5, 2, 30, tzinfo=config.TZ).timestamp()
+    line.state["read"] = day.start - 9
+    day.item()
+    assert [day.at(m) for m in (0, 5, 40)] == [0, 0, 0]
+    day.item(call=True)
+    assert [day.at(m) for m in (0, 3.1, 6.3)] == [1, 2, 3]
+
+
+def test_what_is_long_past_does_not_ring(day):
+    day.item()
+    day.at(0)
+    assert day.at(50) == 0                                             # the server was off for a while
+
+
+def test_wake_me_up(day, line):
+    day.item(call=True, text="uyanma vakti, kimya çalışacaksın")
+    assert day.at(0) == 1 and day.rings == ["Efendim, bu saatte aramamı istemiştiniz: uyanma vakti, kimya çalışacaksın."]
+    assert [day.at(m) for m in (2, 3.1, 5, 6.3, 10, 20)] == [1, 2, 2, 3, 3, 3]                   # three times, every three minutes
+    day.item(call=True)
+    day.rings.clear()
+    assert day.at(0) == 1
+    line.state["read"] = day.start + 90                                                        # he is awake: he has read it
+    assert [day.at(m) for m in (3.1, 9)] == [1, 1]
+    day.item(call=True)
+    day.rings.clear()
+    day.answers = [(False, "there is a call already"), (True, "")]
+    assert [day.at(m) for m in (0, .3, 9)] == [1, 2, 2]                                          # they were talking: right after that
+
+
+def test_he_asks_to_be_called(monkeypatch):
+    storage.save(reminders.REM, [])
+    when = (datetime.datetime.now(config.TZ) + datetime.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
+    assert "phone will ring" in reminders.set_reminder(when, "get up", True) and "ring" not in reminders.set_reminder(when, "buy milk")
+    assert [bool(i.get("call")) for i in storage.load(reminders.REM, [])] == [True, False]
+    assert "get up (by phone)" in reminders.list_reminders() and "milk (by" not in reminders.list_reminders()
+    storage.save(reminders.REM, [])
+    for said, wrong in (("I will call you at seven, sir.", True), ("Sizi yedide arayacağım efendim.", True),
+                        ("I called you at noon, sir.", False), ("Your mother will call you.", False)):
+        assert bool(brain._violation("call me at seven", said, [])) is wrong, said
+        assert not brain._violation("call me at seven", said, ["set_reminder"])

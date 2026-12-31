@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"go.mau.fi/whatsmeow/types"
 )
@@ -124,7 +125,7 @@ func TestTheDoorOnTheServer(t *testing.T) {
 		code               int
 		want               string
 	}{
-		{"GET", "/state", "", 200, `{"calling":false,"connected":false}`},
+		{"GET", "/state", "", 200, `{"calling":false,"connected":false,"read":0}`},
 		{"POST", "/call", `{"say":"Hello, sir."}`, 200, `{"answered":false,"why":"not connected to WhatsApp"}`},
 		{"POST", "/call", `{"say":" "}`, 400, `{"answered":false,"why":"nothing to say"}`},
 		{"POST", "/call", `nonsense`, 400, `{"answered":false,"why":"nothing to say"}`},
@@ -142,5 +143,25 @@ func TestTheDoorOnTheServer(t *testing.T) {
 	}
 	if !p.Busy() {
 		t.Error("the call that is going on was forgotten")
+	}
+}
+
+func TestWhenHeLastLooked(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "read.txt")
+	p := &Phone{}
+	p.Remember(file)
+	if p.LastLook() != 0 {
+		t.Error("nothing is known yet")
+	}
+	p.Looked(time.Unix(2000, 0))
+	p.Looked(time.Unix(1000, 0)) // an older receipt that comes later
+	again := &Phone{}
+	again.Remember(file)
+	if p.LastLook() != 2000 || again.LastLook() != 2000 {
+		t.Error(p.LastLook(), "and after a restart", again.LastLook())
+	}
+	_ = os.WriteFile(file, []byte("nonsense"), 0o600)
+	if again.Remember(file); again.LastLook() != 0 {
+		t.Error("a broken file is no knowledge")
 	}
 }

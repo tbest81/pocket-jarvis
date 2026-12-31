@@ -1,14 +1,17 @@
 """Jarvis phones him: a WhatsApp voice call from the number he writes from. The call itself, the listening and the talking, is a
 program of its own (call/, service jarvis-call); what he says in it comes back here as every other message does, on the channel "call".
 
-"call me" / "beni ara" rings at once, without a model."""
+"call me" / "beni ara" rings at once, without a model. A reminder he has not seen after a few minutes is followed by a call, and one he
+asked to be called for ("call me at seven", "wake me up at eight") rings at its time; reminders.py asks next_ring() about both.
+"don't call me" / "beni arama" ends the calls he did not ask for, "you can call me" / "beni arayabilirsin" allows them again."""
 import datetime
 import json
 import re
 import threading
+import time
 import urllib.request
 
-from .. import brain, config
+from .. import brain, config, storage
 from ..log import log
 
 URL = "http://127.0.0.1:8771"
@@ -35,6 +38,54 @@ def ring(say):
         d = {"why": str(e)[:150]}
     log("phone", "he answered" if d.get("answered") else "no call: %s" % d.get("why"))
     return bool(d.get("answered")), str(d.get("why") or "")
+
+
+# ---------------------------------------------------------------- has he seen it, and when is he called
+OFF = "phone_off.txt"
+UNSEEN = 4 * 60                  # seconds after which a reminder nobody has looked at is followed by a call
+AGAIN = {False: 6 * 60, True: 3 * 60}          # and the pause before the next try, for a call he did not ask for and one he did
+TRIES = {False: 2, True: 3}
+OVER = 45 * 60                   # older than this it is no news any more
+QUIET = range(0, 7)              # hours in which only the calls ring that he asked for
+
+
+def seen_since(t):
+    """Has he looked at WhatsApp or at the laptop since then? None: nobody can tell (he may have switched the blue ticks off)."""
+    from . import activity
+    if any(r["t"] > t and r["via"] != "call" for r in brain.talk()):
+        return True                                       # he wrote or said something
+    rows = activity._load()["days"].get(activity._day(time.time()), [])
+    if rows and rows[-1][1] > t + 20:                     # he sits at the laptop, where it came up with a sound
+        return True
+    try:
+        read = float(_get().get("read") or 0)
+    except Exception:
+        return None
+    return read >= t - 2 if read else None
+
+
+def next_ring(item, now):
+    """What is to be done about a reminder that was sent: "ring", "over" (nothing any more), or None: wait."""
+    asked, tries, sent = bool(item.get("call")), item.get("rung", 0), item["sent_at"]
+    if now - sent > OVER or tries >= TRIES[asked]:
+        return "over"
+    if asked and not tries:
+        return "ring"
+    if not asked and (storage.read_text(OFF).strip() or datetime.datetime.fromtimestamp(now, config.TZ).hour in QUIET):
+        return "over"
+    seen = seen_since(sent)
+    if seen or seen is None and not asked:
+        return "over"
+    return "ring" if now - (item["rang_at"] if tries else sent) >= (AGAIN[asked] if tries else UNSEEN) else None
+
+
+def words(item):
+    """What he says when he is answered."""
+    text, tr = item["text"].strip().rstrip("."), brain.in_turkish(item["text"])
+    if item.get("call"):
+        return ("Efendim, bu saatte aramamı istemiştiniz: %s." if tr else "Sir, you asked me to call you now: %s.") % text
+    return ("Efendim, mesajımı görmediniz, o yüzden arıyorum: %s." if tr else
+            "Sir, you have not seen my message, so I am calling: %s.") % text
 
 
 _notify = [None]                 # set by start(): how he is told that it did not work
@@ -74,4 +125,23 @@ def _cmd_call(text, m):
     return "Arıyorum efendim." if tr else "Calling you, sir."
 
 
-COMMANDS = [(CALL_ME, _cmd_call)]
+def _cmd_off(text, m):
+    storage.write_text(OFF, "off")
+    return "Tamam efendim, siz istemeden aramam." if brain.in_turkish(text) else "Very well, sir. I will not call unless you ask me to."
+
+
+def _cmd_on(text, m):
+    storage.write_text(OFF, "")
+    return "Tamam efendim, görmediğiniz hatırlatmalarda ararım." if brain.in_turkish(text) else \
+        "Good, sir. I will call when you have not seen a reminder."
+
+
+_END = r"(?: (?:again|any ?more|by yourself|please|sir|jarvis|kanka|bir daha|art[ıi]k))*\W*$"
+COMMANDS = [(CALL_ME, _cmd_call),
+            (re.compile(r"^\W*(?:jarvis\W+)?(?:please )?(?:(?:don'?t|do not|never|stop) call(?:ing)? me|"
+                        r"(?:art[ıi]k |bir daha )?beni (?:art[ıi]k |bir daha )?arama)" + _END, re.I), _cmd_off),
+            (re.compile(r"^\W*(?:jarvis\W+)?(?:you (?:can|may) call me|(?:art[ıi]k )?beni (?:art[ıi]k )?arayabilirsin)" + _END, re.I),
+             _cmd_on)]
+RULE = ("PHONE: you can ring him on WhatsApp and talk to him. When he wants to be called, phoned or woken at a time or in a while, use "
+        "set_reminder with call=true; \"call me\" alone rings at once by itself. A reminder he has not seen for %d minutes is followed by "
+        "a call of its own (not between midnight and 7), so do not promise more than that." % (UNSEEN // 60))

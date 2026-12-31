@@ -1,4 +1,5 @@
-"""Reminders (sent on WhatsApp at the right time) and a simple task list."""
+"""Reminders (sent on WhatsApp at the right time, and followed by a call when he asked for one or has not seen it) and a simple task
+list."""
 import datetime
 import re
 import threading
@@ -15,9 +16,10 @@ def _now():
     return datetime.datetime.now(config.TZ)
 
 
-def set_reminder(when: str, text: str) -> str:
+def set_reminder(when: str, text: str, call: bool = False) -> str:
     """Schedule a reminder. when: local date and time YYYY-MM-DDTHH:MM (work it out from the current local
-    time in the prompt). text: what to remind him about."""
+    time in the prompt). text: what to remind him about, in his language. call: true only when he wants to be called, phoned or woken up
+    at that time; then his phone rings."""
     try:
         dt = datetime.datetime.fromisoformat(when.strip())
     except ValueError:
@@ -29,9 +31,9 @@ def set_reminder(when: str, text: str) -> str:
     with storage.lock(REM):
         items = storage.load(REM, [])
         nid = max([i["id"] for i in items] + [0]) + 1
-        items.append({"id": nid, "when": dt.isoformat(), "text": text.strip(), "sent": False})
+        items.append({"id": nid, "when": dt.isoformat(), "text": text.strip(), "sent": False, **({"call": True} if call else {})})
         storage.save(REM, items)
-    return "Reminder %d set for %s." % (nid, dt.strftime("%Y-%m-%d %H:%M"))
+    return "Reminder %d set for %s.%s" % (nid, dt.strftime("%Y-%m-%d %H:%M"), " His phone will ring then." if call else "")
 
 
 def list_reminders() -> str:
@@ -39,7 +41,8 @@ def list_reminders() -> str:
     items = [i for i in storage.load(REM, []) if not i["sent"]]
     if not items:
         return "No pending reminders."
-    return "\n".join("%d: %s - %s" % (i["id"], i["when"][:16].replace("T", " "), i["text"]) for i in items)
+    return "\n".join("%d: %s - %s%s" % (i["id"], i["when"][:16].replace("T", " "), i["text"], " (by phone)" if i.get("call") else "")
+                     for i in items)
 
 
 def cancel_reminder(reminder_id: int) -> str:
@@ -103,14 +106,57 @@ def _tick(ctx):
             items = storage.load(REM, [])
             for i in items:
                 if i["id"] in done:
-                    i["sent"] = True
+                    i["sent"], i["sent_at"] = True, time.time()
             storage.save(REM, items)
+
+
+_ringing = threading.Lock()
+
+
+def _follow(now=None):
+    """The reminders that were sent: does one of them have to ring?"""
+    from . import phone
+    now = now or time.time()
+    for item in storage.load(REM, []):
+        if not item.get("sent_at") or item.get("over"):
+            continue
+        what = phone.next_ring(item, now)
+        if what == "over":
+            _mark(item["id"], over=True)
+        elif what == "ring" and _ringing.acquire(blocking=False):
+            threading.Thread(target=_ring, args=(item, now), daemon=True, name="ring").start()
+            return                                      # one call at a time
+
+
+def _mark(rid, **what):
+    with storage.lock(REM):
+        items = storage.load(REM, [])
+        for i in items:
+            if i["id"] == rid:
+                i.update(what)
+        storage.save(REM, items)
+
+
+def _ring(item, now):
+    from .. import brain
+    from . import phone
+    try:
+        say = phone.words(item)
+        answered, why = phone.ring(say)
+        if "call already" in why:                       # they are talking right now: after that
+            return
+        _mark(item["id"], rung=item.get("rung", 0) + 1, rang_at=now, over=answered)
+        if answered:
+            brain.note("(You phoned me about my reminder.)", say, "call")
+    finally:
+        _ringing.release()
 
 
 def _loop(ctx):
     while True:
         try:
             _tick(ctx)
+            _follow()
         except Exception as e:
             log("reminders", "loop error:", e)
         time.sleep(15)
@@ -126,5 +172,8 @@ TOOLS = [set_reminder, list_reminders, cancel_reminder, add_task, list_tasks, co
 RULE = ("REMINDERS AND TASKS: set a reminder or add a task only when he clearly asks for one. Work out the exact "
         "local date and time from the current time below.")
 CLAIMS = [claim(r"reminders?|remind", {"set_reminder", "cancel_reminder", "list_reminders"}),
+          (re.compile(r"\bI(?:'ll| will| am going to) (?:call|phone|ring|wake) you\b|"
+                      r"\b(?:sizi|seni)\b[^.!?\n]{0,40}\b(?:arar|arayaca[ğg]|uyand[ıi]r(?:[ıi]r|aca[ğg]))[ıi]m\b", re.I),
+           {"set_reminder", "list_reminders"}),
           claim(r"tasks?|to-?dos?", {"add_task", "complete_task", "list_tasks"})]
 LIVE = live(r"\b(?:my|any|pending|open)\s+(?:reminders?|tasks?|to-?dos?)\b")
