@@ -32,6 +32,17 @@ type Phone struct {
 	busy  bool
 	read  int64  // when he last had the chat with Jarvis in front of him, in seconds since 1970; 0: never seen
 	note  string // the file that remembers it
+
+	// Tell lets Jarvis know what happens on the phone, so that he knows it everywhere. It comes back with the first sentence for a call
+	// that he takes: he may have tried to reach him before. nil: nobody is told.
+	Tell func(event map[string]any) string
+}
+
+func (p *Phone) told(event, by string, since time.Time) string {
+	if p.Tell == nil {
+		return ""
+	}
+	return p.Tell(map[string]any{"event": event, "by": by, "seconds": int(time.Since(since).Seconds())})
 }
 
 // Looked: he has read or written something in the chat. That tells whether he can have seen a message of Jarvis's; which message
@@ -156,9 +167,11 @@ func (p *Phone) Ring(say string) error {
 	}
 	log.Println("he answered")
 	go func() {
-		defer p.free()
-		defer end(nil)
+		begun := time.Now()
 		converse(ctx, talk, ready, say)
+		end(nil)
+		p.free()
+		p.told("over", "jarvis", begun)
 	}()
 	return nil
 }
@@ -200,8 +213,12 @@ func (p *Phone) pickUp(call *meowcaller.Call) {
 	call.OnReady(sync.OnceFunc(func() { close(ready) }))
 	talk := NewTalk(liveLine{call}, p.mind)
 	call.Receive(meowcaller.SinkFunc(talk.Frame))
-	const hello = "Yes, sir?"
+	hello, begun := p.told("begun", "him", time.Now()), time.Now()
+	if hello == "" {
+		hello = "Yes, sir?"
+	}
 	_ = talk.Prepare(ctx, hello)
+	defer p.told("over", "him", begun)
 	if err := call.Answer(); err != nil {
 		log.Println("it could not be answered:", err)
 		return

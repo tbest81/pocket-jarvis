@@ -3,7 +3,11 @@ program of its own (call/, service jarvis-call); what he says in it comes back h
 
 "call me" / "beni ara" rings at once, without a model. A reminder he has not seen after a few minutes is followed by a call, and one he
 asked to be called for ("call me at seven", "wake me up at eight") rings at its time; reminders.py asks next_ring() about both.
-"don't call me" / "beni arama" ends the calls he did not ask for, "you can call me" / "beni arayabilirsin" allows them again."""
+"don't call me" / "beni arama" ends the calls he did not ask for, "you can call me" / "beni arayabilirsin" allows them again.
+
+Every call is written down (calls.json), and the last ones stand in every prompt: he knows on WhatsApp and on the laptop that he rang, why,
+and whether he was answered. The words themselves are in the common history already.
+  POST /called {"event": "begun" / "over", "by": "him" / "jarvis", "seconds"} -> {"say"?}   (from call/phone.go)"""
 import datetime
 import json
 import re
@@ -27,8 +31,19 @@ def _get():
         return json.loads(r.read())
 
 
-def ring(say):
-    """Rings him and says this when he answers. (answered, why not); comes back when he has answered or will not."""
+CALLS = "calls.json"
+KEEP = 30
+
+
+def _write(row):
+    with storage.lock(CALLS):
+        storage.save(CALLS, (storage.load(CALLS, []) + [row])[-KEEP:])
+
+
+def ring(say, why):
+    """Rings him and says this when he answers. why: the reason, in English, as Jarvis will remember it. (answered, why not); comes back
+    when he has answered or will not."""
+    t0 = time.time()
     try:
         req = urllib.request.Request(URL + "/call", data=json.dumps({"say": say}).encode("utf-8"),
                                      headers={"Content-Type": "application/json"})
@@ -36,8 +51,55 @@ def ring(say):
             d = json.loads(r.read())
     except Exception as e:
         d = {"why": str(e)[:150]}
-    log("phone", "he answered" if d.get("answered") else "no call: %s" % d.get("why"))
-    return bool(d.get("answered")), str(d.get("why") or "")
+    answered, no = bool(d.get("answered")), str(d.get("why") or "")
+    log("phone", "he answered" if answered else "no call: %s" % no)
+    if "call already" not in no:
+        _write({"t": t0, "by": "jarvis", "why": why, "say": say, "answered": answered, **({} if answered else {"no": no})})
+    if answered:
+        brain.note("(You phoned me: %s.)" % why, say, "call")
+    return answered, no
+
+
+def _missed(now):
+    """The last call he did not answer, if they have not spoken on the phone since."""
+    last = (storage.load(CALLS, []) or [{}])[-1]
+    return last if last.get("by") == "jarvis" and not last.get("answered") and now - last["t"] < 3 * 3600 else None
+
+
+def _route_called(req):
+    now = time.time()
+    if req.get("event") == "over":
+        with storage.lock(CALLS):
+            rows = storage.load(CALLS, [])
+            for r in reversed(rows):
+                if r["answered"] and r["by"] == req.get("by"):
+                    r.setdefault("secs", int(req.get("seconds") or 0))
+                    break
+            storage.save(CALLS, rows)
+        return {}
+    missed = _missed(now)
+    say = missed["say"] if missed else "Yes, sir?"
+    _write({"t": now, "by": "him", "answered": True})
+    brain.note("(I phoned you.)", say, "call")
+    return {"say": say}
+
+
+def NOW():
+    """The last calls, for every prompt."""
+    now, out = time.time(), []
+    for r in reversed(storage.load(CALLS, [])[-5:]):
+        if now - r["t"] > 86400:
+            break
+        when = datetime.datetime.fromtimestamp(r["t"], config.TZ)
+        day = "" if when.date() == datetime.datetime.fromtimestamp(now, config.TZ).date() else "yesterday "
+        long = "" if "secs" not in r else ", %s" % ("%d min" % round(r["secs"] / 60) if r["secs"] >= 90 else "%d seconds" % r["secs"])
+        out.append(day + when.strftime("%H:%M ") + (
+            "he phoned you" + long if r["by"] == "him" else "you phoned him (%s), he %s%s" % (
+                r["why"], "answered" if r["answered"] else "did not answer", long)))
+    return "YOUR PHONE CALLS WITH HIM, the last first: %s." % "; ".join(out) if out else ""
+
+
+ROUTES = {"POST /called": _route_called}
 
 
 # ---------------------------------------------------------------- has he seen it, and when is he called
@@ -95,6 +157,11 @@ def start(ctx):
     _notify[0] = ctx.notify
 
 
+def tell(start, text):
+    """A message that belongs to a call. False: WhatsApp did not take it."""
+    return _notify[0] is not None and _notify[0](start + text) is not False
+
+
 def _greeting(turkish):
     h = datetime.datetime.now(config.TZ).hour
     if turkish:
@@ -118,7 +185,7 @@ def _cmd_call(text, m):
             "I am not connected for calls right now, sir. Try again in a minute."
 
     def job():
-        answered, why = ring(_greeting(tr))
+        answered, why = ring(_greeting(tr), "he had asked you to")
         if not answered and not re.search(r"did not answer|timeout|reject|declin|busy|hangup", why, re.I) and _notify[0]:
             _notify[0](("Seni arayamadım efendim: %s" if tr else "I could not call you, sir: %s") % why)
     threading.Thread(target=job, daemon=True).start()

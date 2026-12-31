@@ -98,15 +98,18 @@ def _is_due(item, now):
 
 
 def _tick(ctx):
-    """Send what is due. A reminder counts as sent only once WhatsApp took it; otherwise it is retried."""
+    """Send what is due. A reminder counts as sent only once WhatsApp took it; otherwise it is retried. One he wants to be called for is
+    not written too (31 Dec: his phone rang and the message came with it): that comes only when he does not answer, see _ring."""
     due = [i for i in storage.load(REM, []) if _is_due(i, _now())]
-    done = {i["id"] for i in due if ctx.notify("Reminder, sir: " + i["text"]) is not False}
+    done = {i["id"] for i in due if i.get("call") or ctx.notify("Reminder, sir: " + i["text"]) is not False}
     if done:
         with storage.lock(REM):
             items = storage.load(REM, [])
             for i in items:
                 if i["id"] in done:
                     i["sent"], i["sent_at"] = True, time.time()
+                    if i.get("call"):
+                        i["told"] = False
             storage.save(REM, items)
 
 
@@ -122,7 +125,7 @@ def _follow(now=None):
             continue
         what = phone.next_ring(item, now)
         if what == "over":
-            _mark(item["id"], over=True)
+            _mark(item["id"], over=item.get("told", True) or _unanswered(item))
         elif what == "ring" and _ringing.acquire(blocking=False):
             threading.Thread(target=_ring, args=(item, now), daemon=True, name="ring").start()
             return                                      # one call at a time
@@ -137,17 +140,22 @@ def _mark(rid, **what):
         storage.save(REM, items)
 
 
-def _ring(item, now):
+def _unanswered(item):
+    """He was called and did not answer: now it is written. False: WhatsApp did not take it, try again."""
     from .. import brain
     from . import phone
+    start = "Aradım ama açmadınız efendim: " if brain.in_turkish(item["text"]) else "I rang you, sir, but you did not answer: "
+    return phone.tell(start, item["text"])
+
+
+def _ring(item, now):
+    from . import phone
     try:
-        say = phone.words(item)
-        answered, why = phone.ring(say)
+        answered, why = phone.ring(phone.words(item), "his reminder: %s" % item["text"].strip().rstrip("."))
         if "call already" in why:                       # they are talking right now: after that
             return
-        _mark(item["id"], rung=item.get("rung", 0) + 1, rang_at=now, over=answered)
-        if answered:
-            brain.note("(You phoned me about my reminder.)", say, "call")
+        told = answered or item.get("told", not item.get("call")) or _unanswered(item)
+        _mark(item["id"], rung=item.get("rung", 0) + 1, rang_at=now, over=answered, told=told)
     finally:
         _ringing.release()
 

@@ -302,9 +302,14 @@ How it behaves:
 `skills/phone.py` has the command ("call me", "beni ara") and `ring(say)` for everything that wants to phone him. Two things do:
 
 - A reminder he asked to be called for ("call me at seven": `set_reminder(call=True)`) rings at its time, up to three times, three minutes
-  apart, until he answers or reads it.
+  apart, until he answers or reads it. It is not written as well: that message comes only when he does not answer.
 - Any other reminder that he has not seen after four minutes is followed by a call, once more six minutes later, then never. Not between
   midnight and 7, and not after "don't call me" / "beni arama" (`phone_off.txt`; "you can call me" allows it again).
+
+Every call is written down (`calls.json`), and the last ones of the day stand in every prompt (`NOW`), so on WhatsApp and on the laptop he
+knows that he rang, why, whether he was answered and for how long; what was said is in the common history anyway. The calling program reports
+the beginning of his own calls and the end of all (`POST /called`). When he calls back after a call he missed, Jarvis begins with what it was
+about.
 
 Seen means: he has read or written in the chat (`read` in `GET /state`: the calling program is a linked device too, so WhatsApp tells it
 about the blue ticks; only the time is kept), has said something to Jarvis, or sits at the laptop. When there has never been a blue tick, he

@@ -99,7 +99,7 @@ def test_when_it_cannot_ring(line, monkeypatch):
         assert "Calling" in brain.ask("call me", store=False) and _soon(lambda: line.said)
         assert _soon(lambda: line.told) if told else not _soon(lambda: line.told), why
     monkeypatch.setattr(phone, "URL", "http://127.0.0.1:9")
-    assert "not running" in brain.ask("call me", store=False) and phone.ring("Hello")[0] is False
+    assert "not running" in brain.ask("call me", store=False) and phone.ring("Hello", "a test")[0] is False
 
 
 def test_he_knows_that_he_is_on_the_phone(monkeypatch):
@@ -282,7 +282,8 @@ def day(line, monkeypatch):
     d.answers, d.rings, d.sent = [], [], []
     monkeypatch.setattr(reminders.time, "time", lambda: d.now)
     monkeypatch.setattr(reminders, "_now", lambda: datetime.datetime.fromtimestamp(d.now, config.TZ))
-    monkeypatch.setattr(phone, "ring", lambda say: d.rings.append(say) or (d.answers.pop(0) if d.answers else (False, "he did not answer")))
+    monkeypatch.setattr(phone, "ring", lambda say, why: d.rings.append(say) or (
+        d.answers.pop(0) if d.answers else (False, "he did not answer")))
     monkeypatch.setattr(brain, "talk", lambda n=10: [])
     monkeypatch.setattr(brain, "note", lambda *a: None)
     monkeypatch.setattr(activity, "_load", lambda: {"days": {}})
@@ -363,7 +364,7 @@ def test_what_is_long_past_does_not_ring(day):
     assert day.at(50) == 0                                             # the server was off for a while
 
 
-def test_wake_me_up(day, line):
+def test_wake_me_up(day, line, monkeypatch):
     day.item(call=True, text="uyanma vakti, kimya çalışacaksın")
     assert day.at(0) == 1 and day.rings == ["Efendim, bu saatte aramamı istemiştiniz: uyanma vakti, kimya çalışacaksın."]
     assert [day.at(m) for m in (2, 3.1, 5, 6.3, 10, 20)] == [1, 2, 2, 3, 3, 3]                   # three times, every three minutes
@@ -376,6 +377,89 @@ def test_wake_me_up(day, line):
     day.rings.clear()
     day.answers = [(False, "there is a call already"), (True, "")]
     assert [day.at(m) for m in (0, .3, 9)] == [1, 2, 2]                                          # they were talking: right after that
+
+
+def test_a_call_he_asked_for_is_not_written_too(day, line, monkeypatch):
+    """31 Dec: his phone rang, and the reminder came as a message at the same moment."""
+    day.item(call=True)
+    day.answers = [(True, "")]
+    assert [day.at(0), day.at(5)] == [1, 1] and not day.sent and not line.told
+    day.item(call=True)
+    assert [day.at(m) for m in (6, 9.1, 12.2, 20)] == [2, 3, 4, 4]
+    assert not day.sent and line.told == ["I rang you, sir, but you did not answer: buy milk"]        # once, however often it rings
+    day.item(call=True, text="süt almayı unutma")
+    line.told.clear()
+    down = [True]
+    monkeypatch.setattr(phone, "_notify", [lambda text: False if down[0] else line.told.append(text)])  # WhatsApp takes nothing
+    assert day.at(21) == 5 and not line.told
+    down[0] = False
+    assert day.at(24.2) == 6 and line.told == ["Aradım ama açmadınız efendim: süt almayı unutma"]
+    day.item(call=True)
+    line.told.clear()
+    down[0] = True
+    assert [day.at(m) for m in (30, 33.1, 36.2, 39)] == [7, 8, 9, 9] and not line.told
+    down[0] = False
+    assert day.at(40) == 9 and len(line.told) == 1 and day.at(41) == 9 and len(line.told) == 1        # told in the end
+
+
+# ---------------------------------------------------------------- one mind: what happened on the phone is known everywhere
+@pytest.fixture
+def calls(line, monkeypatch):
+    storage.save(phone.CALLS, [])
+    noted = []
+    monkeypatch.setattr(brain, "note", lambda *a: noted.append(a))
+    yield noted
+    storage.save(phone.CALLS, [])
+
+
+def _over(by, seconds):
+    return phone._route_called({"event": "over", "by": by, "seconds": seconds})
+
+
+def test_he_knows_that_he_has_phoned(calls, line, monkeypatch):
+    assert phone.NOW() == ""
+    assert phone.ring("Good evening, sir.", "he had asked you to") == (True, "")
+    assert calls == [("(You phoned me: he had asked you to.)", "Good evening, sir.", "call")]
+    _over("jarvis", 154)
+    line.answer = {"answered": False, "why": "he did not answer"}
+    phone.ring("Milk.", "his reminder: buy milk")
+    line.answer = {"answered": False, "why": "there is a call already"}
+    phone.ring("Milk.", "his reminder: buy milk")                                                   # that is no call
+    assert len(calls) == 1
+    said = phone.NOW()
+    assert re.fullmatch(r"YOUR PHONE CALLS WITH HIM, the last first: \d\d:\d\d you phoned him \(his reminder: buy milk\), "
+                        r"he did not answer; \d\d:\d\d you phoned him \(he had asked you to\), he answered, 3 min\.", said), said
+    seen = []
+    monkeypatch.setattr(llm, "run", lambda contents, **k: seen.append(k["system"]) or llm.Result("I did, sir.", [], "m"))
+    for via in (None, "pc", "pc-voice", "wa-voice", "call"):
+        brain.ask("did you try to reach somebody", store=False, via=via)
+    assert len(seen) == 5 and all(said in s for s in seen)
+    rows = storage.load(phone.CALLS, [])
+    for r in rows:
+        r["t"] -= 90000
+    storage.save(phone.CALLS, rows)
+    assert phone.NOW() == ""                                                                       # two days later it is no news
+
+
+def test_he_calls_back(calls, line):
+    assert phone._route_called({"event": "begun", "by": "him"}) == {"say": "Yes, sir?"}
+    assert calls == [("(I phoned you.)", "Yes, sir?", "call")]
+    _over("him", 40)
+    assert "he phoned you, 40 seconds" in phone.NOW()
+    line.answer = {"answered": False, "why": "he did not answer"}
+    phone.ring("Sir, you have not seen my message: buy milk.", "his reminder: buy milk")
+    assert phone._route_called({"event": "begun", "by": "him"}) == {"say": "Sir, you have not seen my message: buy milk."}
+    _over("him", 10)
+    assert phone._route_called({"event": "begun", "by": "him"}) == {"say": "Yes, sir?"}              # told once
+    line.answer = {"answered": True}
+    phone.ring("Good evening, sir.", "he had asked you to")
+    assert phone._route_called({"event": "begun", "by": "him"}) == {"say": "Yes, sir?"}              # that one he had answered
+    line.answer = {"answered": False, "why": "he did not answer"}
+    phone.ring("Old.", "old")
+    rows = storage.load(phone.CALLS, [])
+    rows[-1]["t"] -= 4 * 3600
+    storage.save(phone.CALLS, rows)
+    assert phone._route_called({"event": "begun", "by": "him"}) == {"say": "Yes, sir?"}
 
 
 def test_he_asks_to_be_called(monkeypatch):

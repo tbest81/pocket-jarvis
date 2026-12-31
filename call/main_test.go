@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -48,14 +49,20 @@ func TestSoundGoesThereAndBack(t *testing.T) {
 func TestJarvisIsAskedOnTheCallChannel(t *testing.T) {
 	asked := map[string]map[string]string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var in map[string]string
-		_ = json.NewDecoder(r.Body).Decode(&in)
+		var raw map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&raw)
+		in := map[string]string{}
+		for k, v := range raw {
+			in[k] = fmt.Sprint(v)
+		}
 		asked[r.URL.Path] = in
 		switch r.URL.Path {
 		case "/ask":
 			_, _ = w.Write([]byte(`{"reply": "Fine, sir."}`))
 		case "/transcribe":
 			_, _ = w.Write([]byte(`{"text": "how are you"}`))
+		case "/called":
+			_, _ = w.Write([]byte(`{"say": "I tried to reach you, sir."}`))
 		case "/tts":
 			if in["text"] == "bad" {
 				_, _ = w.Write([]byte(`{"error": "no voice"}`))
@@ -74,6 +81,14 @@ func TestJarvisIsAskedOnTheCallChannel(t *testing.T) {
 	}
 	if r, err := b.Say(ctx, "Yes, sir?"); len(r) != 99 || err != nil || asked["/tts"]["fmt"] != "call" {
 		t.Error(len(r), err)
+	}
+	p := &Phone{Tell: b.Called}
+	if say := p.told("begun", "him", time.Now().Add(-61*time.Second)); say != "I tried to reach you, sir." ||
+		fmt.Sprint(asked["/called"]) != "map[by:him event:begun seconds:61]" {
+		t.Error(say, asked["/called"])
+	}
+	if (&Phone{}).told("over", "him", time.Now()) != "" {
+		t.Error("nobody to tell")
 	}
 	if _, err := b.Say(ctx, "bad"); err == nil || !strings.Contains(err.Error(), "no voice") {
 		t.Error("an error in the answer is an error:", err)

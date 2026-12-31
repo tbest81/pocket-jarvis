@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"time"
 )
@@ -75,6 +76,15 @@ func (b Brain) Say(ctx context.Context, text string) ([]float32, error) {
 		return nil, err
 	}
 	return unwav(raw)
+}
+
+// Called tells him about a call: {"event": "begun" or "over", "by": "him" or "jarvis", "seconds"}.
+func (b Brain) Called(event map[string]any) string {
+	var out struct{ Say string }
+	if err := b.post(context.Background(), "/called", 4*time.Second, event, &out); err != nil {
+		log.Println("Jarvis was not told about the call:", err)
+	}
+	return out.Say
 }
 
 func wav(sound []float32) []byte {

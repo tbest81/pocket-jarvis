@@ -151,6 +151,7 @@ func serve(ctx context.Context, owner string) (int, error) {
 	console := zerolog.New(zerolog.ConsoleWriter{Out: os.Stdout, NoColor: true, PartsExclude: []string{"time"}}).Level(zerolog.InfoLevel)
 	brain := Brain{URL: env("JARVIS_URL", "http://127.0.0.1:8765"), HTTP: &http.Client{}}
 	phone := NewPhone(wa, brain, owner, meowcaller.WithLogger(console))
+	phone.Tell = brain.Called
 	phone.Remember(filepath.Join(folder(), "read.txt"))
 	wa.AddEventHandler(func(e any) {
 		switch e := e.(type) {
