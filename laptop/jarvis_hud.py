@@ -164,7 +164,7 @@ class HUD(QWidget):
     MARGIN = 40
     GAP = 20
     ROW_H = 220            # the lower row
-    TALL = 380             # BingX and Market over it
+    TALL = 440             # BingX and Market over it, where there is room
 
     def __init__(self, ctl):
         super().__init__()

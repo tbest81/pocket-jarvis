@@ -16,7 +16,7 @@ WEEK, POINTS = 7 * 86400, 72
 KEPT = 8 * 86400
 YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/%s?range=5d&interval=60m"
 MOVED = ("TRANSFER", "TRIAL_FUND")            # money he put in or took out: no gain and no loss
-_got = {"lines": {}, "money": [], "moved": [], "outside": (0.0, None), "mail": (0.0, None)}
+_got = {"lines": {}, "books": None, "outside": (0.0, None), "mail": (0.0, None)}
 
 
 # ---------------------------------------------------------------- a line of the last day for each price
@@ -46,42 +46,55 @@ def _read_lines():
 
 
 # ---------------------------------------------------------------- his balance over the last week
+def _jump(a, b):
+    return abs(a - b) > .1 * max(a, b)
+
+
 def _write_equity():
-    got = bingx.status()
-    if not got or not got.get("equity") or bingx.busy_for():
+    got, read = bingx.status(), bingx._last.get("balance", (0, None))[1] or {}
+    if not got or got.get("equity") is None or "equity" not in read or bingx.busy_for():       # an empty answer is no empty account
         return
     with storage.lock(EQUITY):
         rows = [r for r in storage.load(EQUITY, []) if r[0] > time.time() - KEPT]
         storage.save(EQUITY, rows + [[int(time.time()), got["equity"]]])
+    if rows and _jump(got["equity"], rows[-1][1]):
+        _read_books()                           # did he move money?
 
 
-def _read_money():
-    """For the time before it was written down: what BingX has booked since, taken off the balance of today one by one. And when he moved
-    money: that is no step in the line."""
+def _read_books():
+    """What BingX has booked in the last week: [(time, dollars, did he move it himself)], and what he had before all of it."""
     if not bingx._creds()[0]:
         return
     now = time.time()
     left = bingx._num(bingx._recent("balance", 60, bingx._balance).get("balance"))
-    booked = bingx._get("/openApi/swap/v2/user/income", {"startTime": int((now - WEEK) * 1000), "endTime": int(now * 1000), "limit": 1000},
-                        signed=True) or []
-    out, moved = [(now, left)], []
-    for r in sorted(booked, key=lambda r: -int(r["time"])):
-        t, v = int(r["time"]) / 1000, bingx._num(r.get("income"))
-        if str(r.get("incomeType", "")).upper() in MOVED:
-            moved.append((t, v))
-            continue
-        out.append((t, left))
-        left -= v
-    _got["money"], _got["moved"] = (out + [(now - WEEK, left)])[::-1], moved
+    rows = bingx._get("/openApi/swap/v2/user/income", {"startTime": int((now - WEEK) * 1000), "endTime": int(now * 1000), "limit": 1000},
+                      signed=True) or []
+    rows = sorted((int(r["time"]) / 1000, bingx._num(r.get("income")), str(r.get("incomeType", "")).upper() in MOVED) for r in rows)
+    _got["books"] = {"rows": rows, "before": left - sum(v for _, v, _ in rows), "read": now}
 
 
 def curve():
-    """[[time, dollars], ...] over the last week for the BingX box, as his trades made it; None while there is nothing to draw."""
-    kept, now = storage.load(EQUITY, []), time.time()
-    rows = [r for r in _got["money"] if not kept or r[0] < kept[0][0]]
-    rows += [(t, v + sum(x for at, x in _got["moved"] if at > t)) for t, v in kept]
-    rows = [r for r in rows if r[1] > 0]
-    if not rows or now - rows[0][0] < 3600:
+    """[[time, dollars], ...] over the last week for the BingX box: his balance as his trades made it. Money he puts in or takes out is no
+    step in it, it is as if the most he had in there had been there all week. None while there is nothing to draw."""
+    books, kept, now = _got["books"], storage.load(EQUITY, []), time.time()
+    if books:
+        moved = [(t, v) for t, v, own in books["rows"] if own]
+        most, total, rows = books["before"], books["before"], [(books["read"] - WEEK, 0.0)]
+        for _, v in moved:
+            total += v
+            most = max(most, total)
+        for t, v, own in books["rows"]:
+            if not own:
+                rows.append((t, rows[-1][1] + v))
+        first = kept[0][0] if kept else now + 1                    # from here on it was written down every ten minutes
+        rows = [(t, most + v) for t, v in rows if t < first]
+        for i, (t, v) in enumerate(kept):
+            if i and t > books["read"] and _jump(v, kept[i - 1][1]):
+                break                                             # the books do not explain that one yet
+            rows.append((t, most + v - books["before"] - sum(x for at, x in moved if at <= t)))
+    else:
+        rows = [tuple(r) for r in kept]
+    if not rows or now - rows[0][0] < 3600 or min(v for _, v in rows) < 0 or not max(v for _, v in rows):
         return None
     start, out, i = max(rows[0][0], now - WEEK), [], 0
     for n in range(POINTS):
@@ -158,7 +171,7 @@ def _kept(fn, seconds):
     return read
 
 
-JOBS = [(_write_equity, 600), (_read_money, 1800), (_read_lines, 1200), (outside, 1810), (_read_mail, 600)]
+JOBS = [(_write_equity, 600), (_read_books, 1500), (_read_lines, 1200), (outside, 1810), (_read_mail, 600)]
 
 
 def _loop(ctx):

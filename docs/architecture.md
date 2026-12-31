@@ -51,7 +51,7 @@ he cannot or may not do ("shall I clear your inbox?") is left out.
 
 **What the boxes of the window show.** `window` adds three fields to `/status`: `today` (hours studied and at the laptop, questions to
 Jarvis, weather, unread mails), `curve` (his balance over the last week: written down every ten minutes, and before that worked out
-backwards from what BingX has booked; money he moves in or out is no step in it) and `lines` (the last day of every price, 24 numbers
+from what BingX has booked; money he moves in or out is no step in it, or taking it out would look like losing it all) and `lines` (the last day of every price, 24 numbers
 from 0 to 99). They are read every 10 to 30 minutes in a thread of its own.
 
 **Speed.** A question that needs his BingX account for sure (`AHEAD` of a skill) has it read before the model is asked, from what the

@@ -51,7 +51,7 @@ class MoneyCard(Card):
         self.value, self.course, self.track = None, [], deque(maxlen=400)
 
     def set_data(self, d, course=None):
-        """d: the account; course: [[time, dollars], ...] of the last week. What happens while the window is open is added to it."""
+        """d: the account; course: [[time, dollars], ...] of the last week from the server. Without it: what happened since the start."""
         v, now = number((d or {}).get("equity")), time.time()
         if v is not None and (not self.track or now - self.track[-1][0] >= 10):
             self.track.append((now, v))
@@ -98,11 +98,11 @@ class MoneyCard(Card):
 
     def draw_course(self, p, box, grown):
         """How the money went: the last week, or as long as is known."""
-        rows = [r for r in self.course if not self.track or r[0] < self.track[0][0]] + list(self.track)
+        rows = self.course or list(self.track)
         if box.height() < 40 or len(rows) < 2 or rows[-1][0] - rows[0][0] < 60:
             return
         low, high = min(v for _, v in rows), max(v for _, v in rows)
-        span = max(high - low, high * .004)                       # a day without a trade is a calm line, not a mountain of cents
+        span = max(high - low, high * .06)                        # a loss of 2% is a small step, no cliff
         t0, t1, mid = rows[0][0], rows[-1][0], (low + high) / 2
         spots = [QPointF(box.left() + box.width() * (t - t0) / (t1 - t0), box.center().y() - (v - mid) / span * box.height() * .8)
                  for t, v in rows]

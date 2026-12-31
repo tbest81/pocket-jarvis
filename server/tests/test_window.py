@@ -14,7 +14,7 @@ HOUR = 3600
 
 @pytest.fixture
 def box(monkeypatch):
-    monkeypatch.setattr(window, "_got", {"lines": {}, "money": [], "moved": [], "outside": (0.0, None), "mail": (0.0, None)})
+    monkeypatch.setattr(window, "_got", {"lines": {}, "books": None, "outside": (0.0, None), "mail": (0.0, None)})
     monkeypatch.setattr(window.time, "sleep", lambda s: None)
     monkeypatch.setattr(bingx, "_creds", lambda: ("key", "secret"))
     storage.save(window.EQUITY, [])
@@ -46,16 +46,18 @@ def test_a_price_that_does_not_move(box):
 
 
 # ---------------------------------------------------------------- his money
-def booked(*rows):
-    return [{"time": int((time.time() - ago * HOUR) * 1000), "income": str(v), "incomeType": kind} for ago, kind, v in rows]
-
-
 def money(monkeypatch, balance, *rows):
+    """BingX says this balance and has booked these (hours ago, kind, dollars)."""
     asked = []
+    booked = [{"time": int((time.time() - ago * HOUR) * 1000), "income": str(v), "incomeType": kind} for ago, kind, v in rows]
     monkeypatch.setattr(bingx, "_recent", lambda name, age, read: {"balance": str(balance), "equity": "999"})
-    monkeypatch.setattr(bingx, "_get", lambda path, params=None, signed=False: asked.append((path, params, signed)) or booked(*rows))
-    window._read_money()
+    monkeypatch.setattr(bingx, "_get", lambda path, params=None, signed=False: asked.append((path, params, signed)) or booked)
+    window._read_books()
     return asked
+
+
+def at(ago):
+    return min(window.curve(), key=lambda r: abs(r[0] - (time.time() - ago * HOUR)))[1]
 
 
 def test_the_course_of_his_money(box, monkeypatch):
@@ -64,50 +66,69 @@ def test_the_course_of_his_money(box, monkeypatch):
     assert asked[0][1]["limit"] == 1000 and asked[0][2] is True and len(asked) == 1
     rows = window.curve()
     assert len(rows) == window.POINTS and rows[0][1] == 110.5 and rows[-1][1] == 130
-    at = lambda ago: min(rows, key=lambda r: abs(r[0] - (time.time() - ago * HOUR)))[1]                          # noqa: E731
     assert [at(x) for x in (150, 80, 45, 10)] == [110.5, 120, 118, 130]
     assert all(a[0] < b[0] for a, b in zip(rows, rows[1:]))
 
 
-def test_what_he_pays_in_is_no_gain(box, monkeypatch):
-    """He put 50 dollars in and lost 5: the line goes down by 5, it does not jump up."""
-    money(monkeypatch, 145, (20, "TRANSFER", 50), (50, "REALIZED_PNL", -5), (55, "TRIAL_FUND", 3))
-    values = [v for _, v in window.curve()]
-    assert values[0] == 150 and values[-1] == 145 and set(values) == {150, 145}
-    now = time.time()                                             # the same for what was written down every ten minutes
-    storage.save(window.EQUITY, [[now - (144 - i) * HOUR, 94 if i < 89 else 97 if i < 124 else 147] for i in range(144)])
-    values = [v for t, v in window.curve() if t > now - 5.5 * 86400]
-    assert set(values) == {147}
+def test_money_he_moves_is_no_gain_and_no_loss(box, monkeypatch):
+    money(monkeypatch, 145, (20, "TRANSFER", 50), (50, "REALIZED_PNL", -5))
+    assert {v for _, v in window.curve()} == {150, 145} and at(100) == 150 and at(1) == 145
+    # 31 Dec: he took everything out. The line fell to zero, as if his trades had lost it all
+    money(monkeypatch, 0, (150, "TRANSFER", 230), (90, "REALIZED_PNL", -4), (40, "REALIZED_PNL", -2), (3, "TRANSFER", -224))
+    assert [at(x) for x in (160, 60, 1)] == [230, 226, 224]
+    now = time.time()                                             # the same with what was written down every ten minutes
+    storage.save(window.EQUITY, [[now - 20 * HOUR, 224.5], [now - 10 * HOUR, 223.0], [now - 2 * HOUR, 0.0]])
+    assert [at(x) for x in (160, 60, 15, 5, 0)] == [230, 226, 224.5, 223, 224]
+
+
+def test_a_jump_that_is_not_explained_yet_is_left_out(box, monkeypatch):
+    money(monkeypatch, 100, (100, "REALIZED_PNL", 10))
+    now = time.time()
+    storage.save(window.EQUITY, [[now - 24 * HOUR, 100.0], [now + 5, 20.0]])
+    assert window.curve()[-1][1] == 100 and at(150) == 90
 
 
 def test_what_was_written_down_counts_more(box, monkeypatch):
     money(monkeypatch, 130, (100, "REALIZED_PNL", 10))
     now = time.time()
-    storage.save(window.EQUITY, [[now - 24 * HOUR, 126.0], [now - 12 * HOUR, 133.5]])
+    storage.save(window.EQUITY, [[now - 24 * HOUR, 126.0], [now - 12 * HOUR, 133.5]])          # with what his open trades were worth
     rows = window.curve()
     assert rows[0][1] == 120 and rows[-1][1] == 133.5 and 126.0 in [v for _, v in rows]
+    box["books"] = None                                           # BingX has not answered yet
+    assert window.curve()[0][1] == 126.0 and window.curve()[-1][1] == 133.5
 
 
 def test_nothing_to_draw_yet(box, monkeypatch):
     assert window.curve() is None
     storage.save(window.EQUITY, [[time.time() - 600, 100.0]])
     assert window.curve() is None                                 # ten minutes are no course
+    storage.save(window.EQUITY, [])
     monkeypatch.setattr(bingx, "_creds", lambda: ("", ""))
-    window._read_money()                                          # without a key nobody is asked
-    assert box["money"] == []
+    window._read_books()                                          # without a key nobody is asked
+    assert box["books"] is None
+    monkeypatch.setattr(bingx, "_creds", lambda: ("key", "secret"))
+    money(monkeypatch, 0)
+    assert window.curve() is None                                 # an account that never had anything
 
 
 def test_the_money_is_written_down(box, monkeypatch):
+    read, asked = {"equity": "128.4"}, []
+    monkeypatch.setattr(window, "_read_books", lambda: asked.append(1))
     monkeypatch.setattr(bingx, "status", lambda: {"equity": 128.4, "positions": []})
     monkeypatch.setattr(bingx, "busy_for", lambda: 0.0)
+    monkeypatch.setitem(bingx._last, "balance", (time.time(), read))
     storage.save(window.EQUITY, [[time.time() - 9 * 86400, 50.0], [time.time() - 700, 128.0]])
     window._write_equity()
-    assert [v for _, v in storage.load(window.EQUITY, [])] == [128.0, 128.4]          # and what is older than a week goes
-    for answer, busy in ((None, 0.0), ({"equity": 0}, 0.0), ({"equity": 77}, 60.0)):   # BingX does not answer: no number is made up
-        monkeypatch.setattr(bingx, "status", lambda answer=answer: answer)
+    assert [v for _, v in storage.load(window.EQUITY, [])] == [128.0, 128.4] and not asked      # what is older than a week goes
+    monkeypatch.setattr(bingx, "status", lambda: {"equity": 0.0, "positions": []})
+    window._write_equity()
+    assert [v for _, v in storage.load(window.EQUITY, [])] == [128.0, 128.4, 0.0] and asked     # a jump: the books are read at once
+    for answer, busy, said in ((None, 0.0, {"equity": 1}), ({"equity": 0.0}, 0.0, {}), ({"equity": 77}, 60.0, {"equity": 77})):
+        monkeypatch.setattr(bingx, "status", lambda answer=answer: answer)                      # BingX does not answer: nothing is made up
         monkeypatch.setattr(bingx, "busy_for", lambda busy=busy: busy)
+        monkeypatch.setitem(bingx._last, "balance", (time.time(), said))
         window._write_equity()
-    assert len(storage.load(window.EQUITY, [])) == 2
+    assert len(storage.load(window.EQUITY, [])) == 3
 
 
 # ---------------------------------------------------------------- his day

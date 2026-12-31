@@ -82,6 +82,41 @@ def ground(out):
     out["solid"] = bool((np.asarray(once.now) >> 24 == 255).all())
 
 
+def solid(out):
+    """The window at a scale of 125%, as on his laptop: may anything that is behind it shine through? grab() paints anew, so this looks at
+    what is really on the screen."""
+    import time
+    import numpy as np
+    from PySide6.QtCore import QRect
+    from PySide6.QtWidgets import QApplication
+    import jarvis_hud as h
+    h.fetch_status = lambda: {"alerts": [[time.time() - 100 * i, "a line that needs two rows in this narrow box"] for i in range(9)]}
+    app = QApplication(sys.argv)
+
+    class Screen(h.QGuiApplication):
+        @staticmethod
+        def primaryScreen():
+            return type("S", (), {"availableGeometry": lambda self: QRect(0, 0, 1161, 777)})()
+    h.QGuiApplication = Screen
+    ctl = type("C", (), {"state": {"ui": "idle", "level": 0.0, "caption": None}, "on_click_talk": lambda self: None})()
+    w = h.HUD(ctl)
+    w.show()
+    out["ratio"], out["least"] = w.devicePixelRatioF(), []
+    for text in ("", "The exam is close, sir.", "Bitcoin is quiet."):
+        if text:
+            ctl.state.update(ui="speaking", caption=(text, time.time(), 9.0))
+        end = time.time() + .9
+        while time.time() < end:
+            app.processEvents()
+            time.sleep(.004)
+        for x, y in ((0, 0), (700, 0), (0, 400), (700, 400)):     # the screen of the test is smaller than the window
+            img = app.primaryScreen().grabWindow(w.winId(), x, y, 460, 376).toImage()
+            img = img.convertToFormat(img.Format.Format_ARGB32)
+            a = np.frombuffer(img.constBits(), np.uint8).reshape(img.height(), -1, 4)
+            out["least"].append(int(a[:, :, 3].min()))
+            out["seen"] = [img.width(), img.height()]
+
+
 def window(out):
     import time
     from PySide6.QtCore import QRect, QRectF
@@ -203,6 +238,8 @@ def main():
     from PySide6.QtWidgets import QApplication
     if sys.argv[1] == "window":
         window(out)
+    elif sys.argv[1] == "solid":
+        solid(out)
     else:
         app = QApplication(sys.argv)                              # letters need one
         figures_and_light(out)
@@ -213,9 +250,9 @@ def main():
 
 
 # ---------------------------------------------------------------- the tests
-def look(what, tmp_path_factory):
+def look(what, tmp_path_factory, **more):
     home = str(tmp_path_factory.mktemp("home"))
-    env = dict(os.environ, HOME=home, USERPROFILE=home, QT_QPA_PLATFORM="offscreen")
+    env = dict(os.environ, HOME=home, USERPROFILE=home, QT_QPA_PLATFORM="offscreen", **more)
     got = subprocess.run([sys.executable, os.path.abspath(__file__), what], env=env, capture_output=True, text=True, timeout=120)
     lines = [x for x in got.stdout.splitlines() if x.startswith("RESULT ")]
     assert "Traceback" not in got.stderr, got.stderr[-3000:]      # what goes wrong while painting is only printed by Qt
@@ -234,6 +271,12 @@ def drawn(tmp_path_factory):
 @pytest.fixture(scope="module")
 def shown(tmp_path_factory):
     return look("window", tmp_path_factory)
+
+
+def test_nothing_shines_through_the_window(tmp_path_factory):
+    """31 Dec: "a white line right across the screen". Two parts met in the middle of a row of dots, and it was half transparent."""
+    got = look("solid", tmp_path_factory, QT_SCALE_FACTOR="1.25")
+    assert got["ratio"] == 1.25 and set(got["least"]) == {255}, got
 
 
 def test_every_figure_is_made_of_the_same_points(drawn):

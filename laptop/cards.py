@@ -232,4 +232,9 @@ class NoteCard(Card):
                 p.setPen(QPen(col((255, 224, 216) if not i else (214, 160, 152), 255 * strong), 0))
                 p.drawText(QRectF(SIDE + 48, y, wide_, high + 4), int(Qt.AlignLeft | Qt.TextWordWrap), text)
             y += high + 8
+        if y > h - 2:                                             # there are more: the last one fades away instead of being cut off
+            fade = QLinearGradient(0, h - 34, 0, h - 5)
+            fade.setColorAt(0, QColor(15, 7, 8, 0))
+            fade.setColorAt(1, QColor(15, 7, 8, 255))
+            p.fillRect(QRectF(3, h - 34, w - 6, 31), fade)
         p.setClipping(False)

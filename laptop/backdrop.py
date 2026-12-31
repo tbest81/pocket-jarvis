@@ -54,10 +54,13 @@ class Backdrop:
             self.was.append(at)
 
     def paint(self, p, region):
-        """Lays the parts of it that this region needs on the window."""
+        """Lays the parts of it that this region needs on the window. Without soft edges: at a scale of 125% two parts meet in the middle
+        of a row of dots, each covered it by half, and there what is behind the window shone through (31 Dec: a white line)."""
         r = self.ratio
         p.setCompositionMode(QPainter.CompositionMode_Source)
+        p.setRenderHint(QPainter.Antialiasing, False)
         p.setRenderHint(QPainter.SmoothPixmapTransform, False)
         for q in region:
             p.drawImage(QRectF(q), self.image, QRectF(q.x() * r, q.y() * r, q.width() * r, q.height() * r), Qt.ColorOnly)
+        p.setRenderHint(QPainter.Antialiasing, True)
         p.setCompositionMode(QPainter.CompositionMode_SourceOver)
