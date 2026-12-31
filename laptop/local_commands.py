@@ -31,7 +31,7 @@ from common import DATA, setting
 TOKEN_FILE = os.path.join(DATA, "spotify_token.json")
 PLAYLIST = os.path.join(DATA, "playlist.txt")          # his own one, see "drop my needle"
 REDIRECT = "http://127.0.0.1:8888/callback"
-SCOPES = "user-modify-playback-state user-read-playback-state"
+SCOPES = "user-modify-playback-state user-read-playback-state user-top-read"
 
 # Sites Jarvis may open by voice ("open tradingview"). Add your own lines here.
 SITES = {
@@ -312,23 +312,82 @@ def playlist_play():
     if not uri:
         return "I do not know your playlist yet, sir. Start it on Spotify and tell me: this is my playlist."
     _greet("music", "Welcome home, sir.", MUSIC_LATER)
+    wrong = _start({"context_uri": uri}, lambda st: (st.get("context") or {}).get("uri") == uri)
+    if wrong:
+        return wrong
+    _spotify("PUT", "/me/player/shuffle", {"state": "true"})
+    _spotify("POST", "/me/player/next")          # it begins with the first song: go to a random one
+    return "Playing your playlist."
+
+
+def _start(what, is_on):
+    """Asks Spotify to play; "" when it does, otherwise what he is told. It has often just started, and then ignores the first request."""
     dev = _ensure_device()
     if not dev:
         return "I could not reach Spotify. Please open it once."
-    for again in (False, True):                  # Spotify just started: it often ignores the first request
+    for again in (False, True):
         try:
-            _spotify("PUT", "/me/player/play", {"device_id": dev}, {"context_uri": uri})
+            _spotify("PUT", "/me/player/play", {"device_id": dev}, what)
         except RuntimeError:
             if again:
                 raise
         for _ in range(8):
             time.sleep(1)
             st = _spotify("GET", "/me/player") or {}
-            if st.get("is_playing") and (st.get("context") or {}).get("uri") == uri:
-                _spotify("PUT", "/me/player/shuffle", {"state": "true"})
-                _spotify("POST", "/me/player/next")              # it begins with the first song: go to a random one
-                return "Playing your playlist."
+            if st.get("is_playing") and is_on(st):
+                return ""
     return "I sent it to Spotify but it did not start."
+
+
+# "Play some music", "müzik aç": what he listens to most. ("Play the music" goes on with the song that was on.)
+SOME_MUSIC = re.compile(
+    r"(?:(?:hey|ok|okay|please|jarvis|now|can you|could you|open spotify(?: and)?),? )*(?:"
+    r"(?:play|start|open|put on|turn on)(?: me)?(?: some| any| a| good| nice| random)* (?:music|songs?|tunes)|put (?:some )?music on|"
+    r"(?:play|start|put on)(?: me)? (?:something|anything)(?: (?:good|nice|random|i like|i love))?|"
+    r"(?:play|start|put on)(?: me)?(?: (?:some|one) of)? (?:my favou?rites?(?: (?:songs?|music|tracks?|ones))?|(?:what|the songs?) i like)|"
+    r"(?:(?:bana|biraz|hadi|bir|bi|rastgele|karışık|güzel) )*(?:müzik|şarkı|(?:bir ?|bi ?)?şey(?:ler)?|"
+    r"sevdiğim (?:(?:bir ?|bi ?)?şey(?:ler)?|(?:bir |bi )?şarkı\w*|müzik\w*)|(?:en )?(?:çok )?sevdiklerim(?:i|den)|en çok dinledikler\w*) "
+    r"(?:aç|çal|koy|başlat|oynat)(?:sana|(?:abil|[aı])[ıi]?r mısın)?)(?:,? (?:on spotify|for me|bana|please|lütfen|jarvis|sir))*", re.I)
+_asking = threading.Lock()
+
+
+def favourites_play(asked=False):
+    """What he has listened to most lately, in another order every time. asked: Spotify has just asked him whether it may tell that."""
+    try:
+        found = {}
+        for span in ("short_term", "medium_term"):                # the last four weeks, the last six months
+            for song in _spotify("GET", "/me/top/tracks", {"time_range": span, "limit": 50}).get("items") or []:
+                found[song.get("uri")] = song.get("name")
+        songs = [uri for uri in found if uri]
+    except RuntimeError as e:
+        if not re.match(r"Spotify 40[13]\b", str(e)):
+            raise
+        if not asked:
+            return _ask_once()
+        print("spotify does not tell what he likes:", str(e)[:200], flush=True)
+        songs = []
+    if not songs:
+        return playlist_play()
+    random.shuffle(songs)
+    _greet("music", "Welcome home, sir.", MUSIC_LATER)
+    # a song may be on under another number than the one asked for, but a list of songs is no album or playlist
+    wrong = _start({"uris": songs[:50]}, lambda st: not st.get("context") or (st.get("item") or {}).get("uri") in songs)
+    return wrong or "Playing what you like."
+
+
+def _ask_once():
+    """Spotify asks him once whether Jarvis may know what he listens to. It waits beside, so that he is heard meanwhile."""
+    def wait():
+        try:
+            spotify_auth()
+            print("spotify permission given:", favourites_play(asked=True), flush=True)
+        except Exception as e:                                    # not pressed within three minutes: asked again the next time
+            print("no spotify permission:", str(e)[:200], flush=True)
+        finally:
+            _asking.release()
+    if _asking.acquire(blocking=False):
+        threading.Thread(target=wait, daemon=True, name="spotify-permission").start()
+    return "Spotify has to ask you once, sir. Press the green button in the browser, and the music starts."
 
 
 def _control(action, value=None):
@@ -468,10 +527,12 @@ def _handle(s, low):
         return playlist_play()
     if THIS_ONE.fullmatch(low):
         return playlist_is()
+    if low == "play some music":
+        return favourites_play()
     m = re.fullmatch(r"(pause|stop)( the)?( music| song| playback)?", low)
     if m:
         return _song_or_video("pause", m.group(3))
-    m = re.fullmatch(r"(resume|continue)( the)?( music| song| playback)?|play( the| some)?( music)", low)
+    m = re.fullmatch(r"(resume|continue)( the)?( music| song| playback)?|play( the)( music)", low)
     if m:
         return _song_or_video("resume", m.group(3) or m.group(5))
     if re.fullmatch(r"(next|skip)( the)?( song| track)?", low):
@@ -518,6 +579,7 @@ def _handle(s, low):
 TR_RULES = [
     (r"(?:müziği |şarkıyı )?(?:durdur|duraklat|dur)(?: lütfen)?", "pause"),
     (r"(?:müziğe |şarkıya )?devam(?: et| ettir)?(?: lütfen)?", "resume"),
+    (r"(?:müziği|şarkıyı) (?:aç|başlat|devam ettir)(?: lütfen)?", "resume the music"),
     (r"(?:sonraki|diğer|öbür)(?: şarkı| şarkıya geç)?|(?:şarkıyı )?geç", "next"),
     (r"önceki(?: şarkı)?|geri al", "previous"),
     (r"sesi? (?:aç|artır|yükselt)", "louder"),
@@ -571,7 +633,8 @@ def handle(text):
         kind, what, full = video
         go = functools.partial(newest_video if kind == "newest" else youtube_play, what)
         return youtube.in_full_screen(go) if full else go()
-    s = _turkish(text.strip().strip(" .,!?"))
+    s = text.strip().strip(" .,!?")
+    s = "play some music" if SOME_MUSIC.fullmatch(s) else _turkish(s)
     s = FIXMAP.get(s.lower(), s)
     s = re.sub(r"\s*%", " percent", s)
     # STT sometimes glues the verb to the next word with no space

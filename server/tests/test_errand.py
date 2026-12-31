@@ -340,6 +340,32 @@ def test_a_list_of_prices_that_was_cut_off_is_still_good(shop):
     assert shop.page == "hoco"
 
 
+def test_when_he_moves_the_mouse_the_prices_are_read_once_more(shop):
+    """30 Dec, 16:36: the click on the cheapest did nothing, and what came next was no comparison any more."""
+    moved = RuntimeError("he moved the mouse meanwhile, so look again")
+    shop.fault = {1: moved}
+    start(shop, CHEAP, "x", HOCO, site="amazon", search="USB-C kablo")
+    finish()
+    assert len(shop.compared) == 2 and shop.did[1] == {"click": [0.5, 0.4]} and "2,89 €" in shop.told[-1][0]
+    shop.fault, shop.compared = {"click": moved}, []
+    start(shop, "Amazon'daki en ucuz fareyi bul", "x", HOCO, site="amazon", search="fare")
+    finish()
+    assert len(shop.compared) == 3                                # and not for ever
+
+
+@pytest.mark.parametrize("answer, step", [
+    ('{"see": "x", "done": "Kablo açık, sir."}', {"do": "done", "say": "Kablo açık, sir."}),
+    ('{"done": true, "say": "It is open, sir."}', {"do": "done", "say": "It is open, sir."}),
+    ('{"stuck": "He has to sign in."}', {"do": "stuck", "say": "He has to sign in."}), ('{"scroll": "up"}', {"do": "scroll", "way": "up"}),
+    ('{"wait": true}', {"do": "wait"}), ('{"open": "youtube"}', {"do": "open", "site": "youtube"}),
+    ('{"search": "usb", "site": "amazon"}', {"do": "search", "text": "usb", "site": "amazon"}),
+    ('{"do": "scroll", "way": "down", "done": false}', {"do": "scroll", "way": "down", "done": False}),
+    ('{"done": "not yet", "do": "scroll", "way": "down"}', {"do": "scroll", "way": "down", "done": "not yet"})])
+def test_a_step_written_in_one(answer, step):
+    """30 Dec, 16:36: {"done": "..."} was no step it knew, and the end came two rounds later."""
+    assert {k: v for k, v in errand._step_in(answer).items() if k != "see"} == step
+
+
 def test_a_window_over_the_prices_is_cleared_first(shop):
     """Nothing is opened before the prices could be compared: a click on a product is refused until then."""
     shop.prices = [[], CABLES]
@@ -373,6 +399,8 @@ def test_a_shop_is_searched_in_english(shop, said, english, used):
 
 @pytest.mark.parametrize("tr, said, told", [
     (True, "Sayın, istediğiniz kabloyu buldum.", "İstediğiniz kabloyu buldum, sir."), (True, "Efendim, açtım.", "Açtım, sir."),
+    (True, "Kabloyu açtım, fiyatı 1.19 Euro, sayın sir.", "Kabloyu açtım, fiyatı 1.19 Euro, sir."),
+    (True, "Sayın sir, kablo açık.", "Kablo açık, sir."), (True, "Sayın kullanıcımız, kablo açık.", "Kablo açık, sir."),
     (True, "İstediğiniz gibi açtım efendim.", "İstediğiniz gibi açtım, sir."), (True, "Video açık, sir.", "Video açık, sir."),
     (False, "Dear sir, it is open", "It is open, sir."), (False, "It is playing, sir.", "It is playing, sir."), (True, "", ""),
     (False, "Is that the one?", "Is that the one, sir?")])

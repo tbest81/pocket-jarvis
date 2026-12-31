@@ -132,7 +132,7 @@ class Job:
         self.steps, self.done, self.tried = 0, [], {}
         self.over, self.asks, self.yes, self.answered = False, "", None, threading.Event()
         self.allowed, self.picture, self.refused, self.silent, self.behind, self.never = "", None, 0, 0, 0, []
-        self.compare, self.nudged = 0, False                       # pages of prices still to be looked at; told once to go on by itself
+        self.compare, self.again, self.nudged = 0, 0, False        # pages of prices still to be looked at; told once to go on by itself
         self.unsaid = []                                           # for the laptop's log, where a job can be followed as a whole
 
     def say(self, en, tr):
@@ -184,6 +184,7 @@ def _decide(job, look):
 
 
 KINDS = ("search", "open", "click", "choose", "type", "scroll", "key", "wait", "done", "stuck")
+IN_ONE = {"done": "say", "stuck": "say", "search": "text", "open": "site", "scroll": "way", "wait": "note"}
 
 
 def _step_in(said):
@@ -204,6 +205,8 @@ def _step_in(said):
         for k, v in d.items():
             if isinstance(v, dict) and (k in ("do", "step", "next", "action", "next_step") or k in KINDS):
                 take(dict(v, do=v.get("do") or k) if k in KINDS else v)
+            elif k in IN_ONE and v and isinstance(v, (str, bool)) and not d.get("do"):           # {"done": "It is open, sir."}
+                take(dict({"do": k}, **({IN_ONE[k]: v} if isinstance(v, str) else {})))
             elif k not in step or not step[k]:
                 step[k] = v
     for d in found:
@@ -331,10 +334,11 @@ def _bare(text):
 
 
 def _polite(job, text):
-    """In his language, and "sir" as always. (30 Dec: "Sayın, istediğiniz ...", and before that "Efendim".)"""
+    """In his language, and "sir" as always. (30 Dec: "Sayın, istediğiniz ...", "..., sayın sir", and before that "Efendim".)"""
     text = brain.in_language("tr" if job.tr else "en", text)
-    text = re.sub(r"^\W*(?:say[ıi]n(?: (?:bay|efendim|kullan[ıi]c[ıi]))?|efendim|beyefendi|hocam|dear(?: sir)?)\b[\s,:]*", "", text,
+    text = re.sub(r"^\W*(?:say[ıi]n(?: (?:bay|efendim|kullan[ıi]c[ıi]\w*|sir))?|efendim|beyefendi|hocam|dear(?: sir)?)\b[\s,:]*", "", text,
                   flags=re.I)
+    text = re.sub(r"\bsay[ıi]n (?=sir\b)", "", text, flags=re.I)
     text = re.sub(r",?\s*\befendim\b", "", text, flags=re.I).strip()
     if not text:
         return ""
@@ -480,6 +484,8 @@ def _go(job, first):
             step = _compared(job, look) if job.compare and look.get("jpg_b64") else None
             if step:
                 look = _step(job, *step)
+                if look.get("failed") and job.again < 2:          # it did not get there (his mouse): the prices are read once more
+                    job.again, job.compare = job.again + 1, max(job.compare, 1)
                 continue
             d = _decide(job, look)
         except llm.LLMUnavailable:

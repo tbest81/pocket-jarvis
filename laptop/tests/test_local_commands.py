@@ -18,7 +18,9 @@ EXPECTED = {
     'stop the music': [('control', 'pause', None)],
     'resume': [('control', 'resume', None)],
     'continue': [('control', 'resume', None)],
-    'play music': [('control', 'resume', None)],
+    'play the music': [('control', 'resume', None)], 'müziği aç': [('control', 'resume', None)],
+    'play music': [('favourites',)], 'Play some music.': [('favourites',)], 'müzik aç': [('favourites',)], 'Müzik çal.': [('favourites',)],
+    'play music by uzi': [('spotify', 'music by uzi')], 'play something just like this': [('spotify', 'something just like this')],
     'next': [('control', 'next', None)],
     'skip the song': [('control', 'next', None)],
     'previous': [('control', 'previous', None)],
@@ -87,6 +89,7 @@ def load(path, name):
     calls = []
     mod.spotify_play = lambda q: calls.append(("spotify", q)) or "spotify"
     mod.youtube_play = lambda q: calls.append(("youtube", q)) or "youtube"
+    mod.real_favourites, mod.favourites_play = mod.favourites_play, lambda: calls.append(("favourites",)) or "favourites"
     mod._control = lambda a, v=None: calls.append(("control", a, v)) or "control"
     mod.open_target = lambda n: calls.append(("open", n)) or "open"
     mod.webbrowser = type(sys)("fake_webbrowser")             # own fake per module (the real one is shared)
@@ -135,7 +138,8 @@ def test_a_video_is_no_song(monkeypatch):
 @pytest.mark.parametrize("said, video, song, did", [
     ("pause", True, False, "pause the video"), ("durdur", True, False, "pause the video"), ("continue", True, False, "resume the video"),
     ("pause", True, True, ("control", "pause", None)), ("pause", False, False, ("control", "pause", None)),
-    ("pause the music", True, False, ("control", "pause", None)), ("resume the song", True, False, ("control", "resume", None))])
+    ("pause the music", True, False, ("control", "pause", None)), ("resume the song", True, False, ("control", "resume", None)),
+    ("müziği aç", True, False, ("control", "resume", None))])
 def test_pause_means_what_is_playing(monkeypatch, said, video, song, did):
     mod, calls = load(NEW, "lc_pause")
     monkeypatch.setattr(mod.browser, "command", lambda text: calls.append(text) or "Paused." if text.endswith("the video") else None)
@@ -309,6 +313,7 @@ def test_drop_my_needle_plays_his_playlist_from_a_random_song(tmp_path):
                                              ({"deaf": 9}, 2, "I sent it to Spotify but it did not start.")])
 def test_a_spotify_that_has_just_started_is_asked_twice(tmp_path, k, plays, reply):
     m, _ = player(tmp_path, **k)
+    m._spotify.on = {"is_playing": True, "context": {"type": "album", "uri": "spotify:album:before"}}       # that is no answer to it
     (tmp_path / "p.txt").write_text("spotify:playlist:his")
     assert m.handle("drop my needle") == reply and [d[0] for d in m._spotify.did].count("play") == plays
 
@@ -317,3 +322,118 @@ def test_a_spotify_that_has_just_started_is_asked_twice(tmp_path, k, plays, repl
                                   "my playlist is boring"])
 def test_what_does_not_mean_his_playlist(said):
     assert not load(NEW, "lc_n")[0].NEEDLE.fullmatch(said) and not load(NEW, "lc_n")[0].THIS_ONE.fullmatch(said)
+
+
+@pytest.mark.parametrize("said", [
+    "play some music", "Play music.", "play some good music", "play a song", "put on some music", "put some music on",
+    "play something I like", "play my favorites", "play one of my favourite songs", "play some music on Spotify",
+    "open Spotify and play some music", "Can you play some music?", "müzik aç", "Müzik açar mısın?", "biraz müzik çalsana",
+    "bana güzel bir şarkı aç", "bir şeyler çal", "bi şey çal", "sevdiğim bir şey çal", "sevdiğim şarkılardan çal",
+    "sevdiklerimden çal", "en çok dinlediklerimden çal", "müzik çalar mısın", "müzik açabilir misin lütfen"])
+def test_some_music_is_what_he_likes(said):
+    mod, calls = load(NEW, "lc_some")
+    assert mod.handle(said) == "favourites" and calls == [("favourites",)]
+
+
+@pytest.mark.parametrize("said", [
+    "play the music", "play music of the night", "play a song for you", "play something in the way", "müziği aç", "sesi aç",
+    "müziğin sesini aç", "ışığı aç", "play my playlist", "stop the music", "play songs about jane"])
+def test_what_is_no_wish_for_just_some_music(said):
+    mod, calls = load(NEW, "lc_other")
+    mod.playlist_play = lambda: "his playlist"
+    mod.handle(said)
+    assert ("favourites",) not in calls
+
+
+class Likes(Spotify):
+    """Tells what he listens to most, once it may."""
+
+    def __init__(self, short=(), medium=(), refused="", **k):
+        super().__init__(**k)
+        self.top, self.refused = {"short_term": short, "medium_term": medium}, refused
+
+    def __call__(self, method, path, params=None, body=None):
+        if path == "/me/top/tracks":
+            if self.refused:
+                raise RuntimeError(self.refused)
+            assert params["limit"] == 50
+            return {"items": [{"uri": u, "name": u} for u in self.top[params["time_range"]]]}
+        if path.endswith("/play") and "uris" in body:
+            self.did.append(("play", body["uris"]))
+            self.on = {"is_playing": True, "context": None, "item": {"uri": "another number of the same song"}}
+            return {}
+        return super().__call__(method, path, params, body)
+
+
+def liker(tmp_path, **k):
+    m, calls = load(NEW, "lc_likes")
+    m.PLAYLIST, m._ensure_device, m._greet = str(tmp_path / "p.txt"), lambda: "pc", lambda *a: calls.append(a[0])
+    m.favourites_play, m._spotify, m.asked = m.real_favourites, Likes(**k), []
+    return m, calls
+
+
+def test_what_he_listens_to_most_in_another_order_every_time(tmp_path):
+    short, medium = ["s%d" % i for i in range(40)], ["s%d" % i for i in range(20, 60)] + [None]
+    m, calls = liker(tmp_path, short=short, medium=medium)
+    orders = []
+    for _ in range(3):
+        m._spotify.on, m._spotify.did = {"is_playing": True, "context": {"uri": "spotify:album:before"}}, []
+        assert m.handle("müzik aç") == "Playing what you like." and [d[0] for d in m._spotify.did] == ["play"]
+        orders.append(m._spotify.did[0][1])
+        assert len(set(orders[-1])) == len(orders[-1]) == 50 and set(orders[-1]) <= {"s%d" % i for i in range(60)}
+    assert orders[0] != orders[1] != orders[2] and calls == ["music"] * 3 and m.music_on("Playing what you like.")
+
+
+NO = 'Spotify 403: {"error": {"status": 403, "message": "Insufficient client scope"}}'
+
+
+def test_spotify_asks_him_once_and_then_the_music_starts(tmp_path):
+    m, calls = liker(tmp_path, short=["s1"], refused=NO)
+    pressed, opened = threading.Event(), []
+
+    def auth():
+        opened.append(1)
+        assert pressed.wait(5)
+        m._spotify.refused = ""
+    m.spotify_auth = auth
+    assert "green button" in m.handle("play some music") and "green button" in m.handle("play some music")       # he is not kept waiting
+    pressed.set()
+    for _ in range(200):
+        if m._spotify.did and not m._asking.locked():
+            break
+        time.sleep(0.01)
+    assert opened == [1] and m._spotify.did == [("play", ["s1"])]
+    assert m.handle("play some music") == "Playing what you like." and opened == [1]
+
+
+def test_when_he_does_not_press_it_is_asked_again_and_when_spotify_never_tells_his_playlist_plays(tmp_path):
+    m, calls = liker(tmp_path, refused=NO)
+    opened = []
+
+    def not_pressed():
+        opened.append(1)
+        raise RuntimeError("Spotify authorization failed: no code")
+
+    def ends():
+        for _ in range(200):
+            if not m._asking.locked():
+                return
+            time.sleep(0.01)
+    m.spotify_auth = not_pressed
+    for n in (1, 2):
+        assert "green button" in m.handle("play some music")
+        ends()
+        assert len(opened) == n and not m._spotify.did
+    (tmp_path / "p.txt").write_text("spotify:playlist:his")
+    m.spotify_auth = lambda: opened.append(1)
+    m.handle("play some music")
+    ends()
+    assert len(opened) == 3 and m._spotify.did[0] == ("play", "spotify:playlist:his")                            # no second page
+    m._spotify.refused = "Spotify 500: later"
+    assert m.handle("play some music").startswith("Something went wrong") and len(opened) == 3
+    m._spotify = Likes()                                          # a new account: nothing known yet
+    assert m.handle("play some music") == "Playing your playlist."
+
+
+def test_the_permission_names_what_he_listens_to():
+    assert "user-top-read" in load(NEW, "lc_scope")[0].SCOPES.split()

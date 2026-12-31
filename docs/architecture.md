@@ -93,6 +93,10 @@ is told where he asked (`POST /tell`: spoken by the voice loop, or shown in the 
 **"Drop my needle"** plays his own playlist shuffled, from another song every time (`local_commands.playlist_play`; also "play my playlist").
 Which one it is he says once while it plays: "this is my playlist". Spotify needs no other permission for that.
 
+**"Play some music", "müzik aç"** plays what he listens to most, by Spotify's own count of the last four weeks and six months, in another
+order every time (`favourites_play`). For that Spotify has to ask him once (`user-top-read`): the page opens by itself, Jarvis waits for it
+beside his other work, and then the music starts. Without the permission his playlist plays. "Play the music" goes on with the last song.
+
 **He can cut in.** While Jarvis speaks, a thread listens for "hey jarvis" (`audio.Meanwhile`); his call ends the sentence and what he says
 next is a command. It only runs in the thread that reads the microphone anyway, and only his own voice counts.
 
