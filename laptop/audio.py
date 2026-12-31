@@ -130,7 +130,7 @@ def say(text):
             if ear and ear.called:
                 break
             try:
-                q.put(_fetch_wav(chunk))
+                q.put((chunk, *_fetch_wav(chunk)))
             except Exception as e:
                 log("cloud tts error", e)
                 q.put(e)
@@ -145,13 +145,14 @@ def say(text):
                 break
             if isinstance(item, Exception):
                 continue
-            rate, data, voice = item
+            chunk, rate, data, voice = item
             if out is None:
                 log("tts first audio %.1fs (%s)" % (time.time() - t0, voice))
                 STATE["ui"] = "speaking"
                 out = sd.OutputStream(samplerate=rate, channels=1, dtype="float32")
                 out.start()
             played_any = True
+            STATE["caption"] = (chunk, time.time(), len(data) / rate)               # the HUD shows the words in time with the voice
             step = rate // 20
             for i in range(0, len(data), step):
                 if ear and ear.called:
@@ -160,7 +161,7 @@ def say(text):
                 STATE["level"] = min(1.0, float(np.sqrt(np.mean(blk ** 2))) * 5.0) if len(blk) else 0.0
                 out.write(blk.reshape(-1, 1))
     finally:
-        STATE["level"] = 0.0
+        STATE["level"], STATE["caption"] = 0.0, None
         if out is not None:
             try:
                 (out.abort if ear and ear.called else out.stop)()          # at once, or when all of it has been heard

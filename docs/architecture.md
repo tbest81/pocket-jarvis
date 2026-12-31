@@ -42,7 +42,11 @@ A skill is a plain module that may define:
 Mail sending is a command, not a tool: `draft_mail` only stores a draft; "send"/"gönder" from him sends it.
 
 Skills: reminders, school, activity, weather, market, bingx, news, web, mail, pc, screen, browser, voice, scribe, docs, quiz, trader_words, copytrade,
-autotrade, telegram_watch, usage, health, briefing.
+autotrade, telegram_watch, usage, health, briefing, update.
+
+**"Give me an update".** `update` collects the facts by code (open trades, the next exam and the hours studied, tasks, weather, the
+number of unread mails), all at once and for 3 seconds at most, and a quick model puts them into at most six sentences, one for each
+thing. If one of its numbers is in no fact, or it is slow, the code's own sentences are said instead.
 
 **Speed.** A question that needs his BingX account for sure (`AHEAD` of a skill) has it read before the model is asked, from what the
 watcher read last; until then the model asked for it itself and an answer took two rounds. For what he waits for, answers and
@@ -273,7 +277,11 @@ ids, so that nothing is done twice after a restart.
 | `bubble.py` | the short notice bubble at the top of the screen |
 | `instance.py` | one Jarvis at a time; opening it again brings the running window back |
 | `notices.py` | WhatsApp alerts (pushed by the server to `/notify`) slide in at the top in Jarvis's own bubble with a chime, also when the HUD is hidden, and stay in a small scrolling Notifications box under the JARVIS title |
-| `jarvis_hud.py` | the full-screen HUD fed by `GET /status` |
+| `jarvis_hud.py` | the full-screen HUD fed by `GET /status`: the cards, the figure and the words in the middle; or the small orb |
+| `scene.py` | what is shown while he speaks, sentence by sentence: the figure, the card that lights up, the number, the words |
+| `figures.py` | the thirteen things the points of light can form |
+| `holo.py` | the points themselves, drawn by the graphics card into a picture that the HUD lays over its own |
+| `backdrop.py` | the ground with its slow waves |
 | `local_commands.py` | Spotify, YouTube, apps, volume, "wake up" — English and Turkish; `music_on()` tells the main loop that a song can be heard: then there is no window in which he can go on without "hey jarvis", or the song would be taken for him |
 | `pc_remote.py` | token-protected API the server uses (reverse SSH tunnel) for WhatsApp PC control, the screenshot, a click and typed words |
 | `browser.py` | the browser by voice: tabs, scrolling, going back, a search; clicks and types for the server, but never where money moves |
@@ -282,6 +290,12 @@ ids, so that nothing is done twice after a restart.
 | `hands.py` | one step of a job in the browser and the picture of the page after it; "stop" |
 | `youtube.py` | the newest video of a channel, asked from YouTube itself |
 | `desk.py` | the Windows functions for that: windows, keys, the mouse |
+
+**The scene in the window.** Nobody plans it: `audio.say()` tells which sentence is being said, since when and for how long
+(`STATE["caption"]`), and `scene.about()` looks at each sentence by itself. The numbers in it come from `/status`, not from the
+sentence, and when it is not clear which exam is meant there is none. An answer that is not spoken is shown after a moment. An urgent
+alert turns the middle amber until he speaks. Only what moves is painted for each frame; if that takes more than 12 ms on his laptop,
+fewer frames are drawn, and `voice.log` says how many ("screen: ..."). Without a graphics card the old orb is drawn.
 
 Values that change while the app runs (the microphone stream, the wake-word model, the tunnel) live in one module
 and are always reached through it (`audio.stream`, `server_link.tunnel`); a test checks that.

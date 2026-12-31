@@ -145,6 +145,11 @@ def _list(query, n):
     return out
 
 
+def unread(most=9):
+    """How many unread important mails there are: one question, and nothing of them is read."""
+    return len(_get("https://gmail.googleapis.com/gmail/v1/users/me/messages", {"q": MAIL_QUERY, "maxResults": most}).get("messages", []))
+
+
 def _format(items):
     return UNTRUSTED + "\n" + "\n".join(
         str(i + 1) + ". [" + it["id"] + "] " + _name(it["from"]) + " | " + it["subject"] + " | "

@@ -46,14 +46,14 @@ def _fake_module(name):
 
 
 def _fake_env():
-    for name in ("PySide6", "PySide6.QtCore", "PySide6.QtGui", "PySide6.QtWidgets", "sounddevice", "winsound",
+    for name in ("PySide6", "PySide6.QtCore", "PySide6.QtGui", "PySide6.QtOpenGL", "PySide6.QtWidgets", "sounddevice", "winsound",
                  "jarvis_orb", "pc_remote", "onnxruntime"):
         sys.modules[name] = _fake_module(name)
     sys.path.insert(0, APP)
 
 
 LAPTOP_MODULES = ("instance", "common", "speech_text", "server_link", "audio", "bubble", "jarvis_hud", "local_commands", "talk",
-                  "activity", "echo", "voice_id", "browser", "desk")
+                  "activity", "echo", "voice_id", "browser", "desk", "scene", "figures", "holo", "backdrop")
 
 
 def load(path, name):

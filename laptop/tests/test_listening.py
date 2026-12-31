@@ -173,6 +173,21 @@ def test_hey_jarvis_ends_what_is_being_said(m, speaks):
     assert not m.audio_mod.unsure() and len(m.audio_mod.with_wake(sound)) == len(sound)
 
 
+def test_the_window_knows_what_is_being_said(m, speaks, monkeypatch):
+    """The words in the middle of the screen come in time with the voice: which sentence, since when and for how long."""
+    seen = []
+    monkeypatch.setattr(m.audio_mod.sd, "OutputStream", type("Watched", (Speaker,), {
+        "write": lambda self, block: seen.append(m.STATE["caption"])}), raising=False)
+    t0 = time.time()
+    speaks.say("one|two")
+    assert [c[0] for c in dict.fromkeys(seen)] == ["one", "two"] and all(c[2] == 5.0 and t0 <= c[1] <= time.time() for c in seen)
+    assert m.STATE["caption"] is None
+    monkeypatch.setattr(m.audio_mod.sd, "OutputStream", type("Broken", (Speaker,), {"write": lambda self, block: 1 / 0}), raising=False)
+    with pytest.raises(ZeroDivisionError):                       # the loudspeaker goes away: the words do not stay for ever
+        speaks.say("one")
+    assert m.STATE["caption"] is None
+
+
 @pytest.mark.parametrize("why", ["nobody calls", "somebody else", "another thread", "not listening"])
 def test_otherwise_it_is_said_to_the_end(m, speaks, monkeypatch, why):
     if why != "nobody calls":
