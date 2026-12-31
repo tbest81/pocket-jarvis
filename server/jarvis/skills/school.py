@@ -2,7 +2,7 @@
 import re
 import threading
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from .. import config, storage
 from ..claims import claim
@@ -34,6 +34,11 @@ def _when(n):
 
 def _fmt(d):
     return d.strftime("%a %d %b %Y")
+
+
+def in_words(days):
+    """"Mon 01 Feb 2027 (in 32 days)"."""
+    return "%s (%s)" % (_fmt(_today() + timedelta(days)), _when(days))
 
 
 def add_date(title: str, date_iso: str, note: str = "") -> str:

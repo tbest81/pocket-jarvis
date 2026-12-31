@@ -8,6 +8,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from common import log
+
 RED, HOT = (255, 24, 24), (255, 70, 56)
 INK, DIM = QColor(255, 224, 216), QColor(192, 122, 116)
 GOOD, BAD = QColor(120, 220, 130), QColor(240, 80, 64)                      # up and down, readable in a red theme too
@@ -54,7 +56,7 @@ def number(v):
 class Card(QWidget):
     """A dark panel with a title and rows. lit and back (0..1): Jarvis speaks about it, or about another one."""
     TITLE = ""
-    offline, lit, back, amber, born, first = False, 0.0, 0.0, 0.0, 0.0, 0
+    offline, lit, back, amber, born, first, failed = False, 0.0, 0.0, 0.0, 0.0, 0, ""
 
     def __init__(self):
         super().__init__()
@@ -97,7 +99,12 @@ class Card(QWidget):
                 p.drawRoundedRect(box.adjusted(d, d, -d, -d), max(2, 10 - i), max(2, 10 - i))
         self.write(p, self.TITLE, SIDE, 13, w - 2 * SIDE, 20, 13, INK if g > .5 else DIM, bold=True)
         if self.items:
-            self.body(p, w, h)
+            try:
+                self.body(p, w, h)
+            except Exception as e:                                # a number nobody has thought of must not spoil the window (31 Dec)
+                if repr(e) != self.failed:
+                    self.failed = repr(e)
+                    log("box %s: %r" % (self.TITLE, e))
         else:
             self.write(p, "Server unreachable" if self.offline else self.EMPTY, SIDE, TOP, w - 2 * SIDE, 26, 15, DIM)
         if self.back > .01:                                       # another card is spoken about: this one steps back

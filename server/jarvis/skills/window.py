@@ -62,46 +62,63 @@ def _write_equity():
 
 
 def _read_books():
-    """What BingX has booked in the last week: [(time, dollars, did he move it himself)], and what he had before all of it."""
+    """What BingX has booked in the last week: [(time, dollars, did he move it himself)], and what he has now."""
     if not bingx._creds()[0]:
         return
     now = time.time()
     left = bingx._num(bingx._recent("balance", 60, bingx._balance).get("balance"))
-    rows = bingx._get("/openApi/swap/v2/user/income", {"startTime": int((now - WEEK) * 1000), "endTime": int(now * 1000), "limit": 1000},
-                      signed=True) or []
-    rows = sorted((int(r["time"]) / 1000, bingx._num(r.get("income")), str(r.get("incomeType", "")).upper() in MOVED) for r in rows)
-    _got["books"] = {"rows": rows, "before": left - sum(v for _, v, _ in rows), "read": now}
+    got = bingx._get("/openApi/swap/v2/user/income", {"startTime": int((now - WEEK) * 1000), "endTime": int(now * 1000), "limit": 1000},
+                     signed=True) or []
+    kinds = [str(r.get("incomeType", "")).upper() for r in got]
+    rows = sorted((int(r["time"]) / 1000, bingx._num(r.get("income")), k in MOVED) for r, k in zip(got, kinds))
+    if _got["books"] is None:
+        log("window", "booked in a week:", ", ".join("%s %d" % (k, kinds.count(k)) for k in sorted(set(kinds))) or "nothing")
+    _got["books"] = {"rows": rows, "left": left}
+
+
+def _made(kept, trades, moved):
+    """[(time, dollars that his trades had made until then)]: from the books, and from kept on by what was written down."""
+    rows, total = [], 0.0
+    for t, v in trades:
+        if not kept or t < kept[0][0]:
+            total += v
+            rows.append((t, total))
+    for i, (t, v) in enumerate(kept):
+        if i:
+            at, old = kept[i - 1]
+            booked, own = (sum(x for u, x in what if at < u <= t) for what in (trades, moved))
+            step = v - old - own
+            if abs(step - booked) > .1 * max(v, old):              # neither a trade nor booked as moved: money he moved all the same
+                step = booked
+            total += step
+        rows.append((t, total))
+    return rows
 
 
 def curve():
     """[[time, dollars], ...] over the last week for the BingX box: his balance as his trades made it. Money he puts in or takes out is no
     step in it, it is as if the most he had in there had been there all week. None while there is nothing to draw."""
     books, kept, now = _got["books"], storage.load(EQUITY, []), time.time()
+    trades, moved, levels = [], [], [v for _, v in kept]
     if books:
+        trades = [(t, v) for t, v, own in books["rows"] if not own]
         moved = [(t, v) for t, v, own in books["rows"] if own]
-        most, total, rows = books["before"], books["before"], [(books["read"] - WEEK, 0.0)]
-        for _, v in moved:
-            total += v
-            most = max(most, total)
-        for t, v, own in books["rows"]:
-            if not own:
-                rows.append((t, rows[-1][1] + v))
-        first = kept[0][0] if kept else now + 1                    # from here on it was written down every ten minutes
-        rows = [(t, most + v) for t, v in rows if t < first]
-        for i, (t, v) in enumerate(kept):
-            if i and t > books["read"] and _jump(v, kept[i - 1][1]):
-                break                                             # the books do not explain that one yet
-            rows.append((t, most + v - books["before"] - sum(x for at, x in moved if at <= t)))
-    else:
-        rows = [tuple(r) for r in kept]
-    if not rows or now - rows[0][0] < 3600 or min(v for _, v in rows) < 0 or not max(v for _, v in rows):
+        if books["left"] or moved:                                # emptied, and BingX does not say when: what he had is not known
+            total = books["left"] - sum(v for _, v, _ in books["rows"])
+            levels.append(total)
+            for _, v, _ in books["rows"]:
+                total += v
+                levels.append(total)
+    rows = ([(now - WEEK, 0.0)] if books else []) + _made(kept, trades, moved)
+    if not rows or now - rows[0][0] < 3600 or max(levels, default=0) < 1:
         return None
+    most, made = max(levels), rows[-1][1]
     start, out, i = max(rows[0][0], now - WEEK), [], 0
     for n in range(POINTS):
         t = start + (now - start) * n / (POINTS - 1)
         while i + 1 < len(rows) and rows[i + 1][0] <= t:
             i += 1
-        out.append([int(t), round(rows[i][1], 2)])
+        out.append([int(t), round(max(0.0, most + rows[i][1] - made), 2)])
     return out
 
 

@@ -56,6 +56,10 @@ def money(monkeypatch, balance, *rows):
     return asked
 
 
+def written(*rows):
+    storage.save(window.EQUITY, [[time.time() - ago * HOUR, v] for ago, v in rows])
+
+
 def at(ago):
     return min(window.curve(), key=lambda r: abs(r[0] - (time.time() - ago * HOUR)))[1]
 
@@ -75,17 +79,37 @@ def test_money_he_moves_is_no_gain_and_no_loss(box, monkeypatch):
     assert {v for _, v in window.curve()} == {150, 145} and at(100) == 150 and at(1) == 145
     # 31 Dec: he took everything out. The line fell to zero, as if his trades had lost it all
     money(monkeypatch, 0, (150, "TRANSFER", 230), (90, "REALIZED_PNL", -4), (40, "REALIZED_PNL", -2), (3, "TRANSFER", -224))
-    assert [at(x) for x in (160, 60, 1)] == [230, 226, 224]
-    now = time.time()                                             # the same with what was written down every ten minutes
-    storage.save(window.EQUITY, [[now - 20 * HOUR, 224.5], [now - 10 * HOUR, 223.0], [now - 2 * HOUR, 0.0]])
-    assert [at(x) for x in (160, 60, 15, 5, 0)] == [230, 226, 224.5, 223, 224]
+    assert [at(x) for x in (160, 60, 1)] == [236, 232, 230]       # the most he had in it, and what the trades made of it
+    written((20, 224.5), (10, 224.0), (2, 0.0))                   # the same with what was written down every ten minutes
+    assert round(at(160) - at(15), 2) == 6 and round(at(15) - at(5), 2) == .5 and at(5) == at(0) == 230
 
 
-def test_a_jump_that_is_not_explained_yet_is_left_out(box, monkeypatch):
-    money(monkeypatch, 100, (100, "REALIZED_PNL", 10))
-    now = time.time()
-    storage.save(window.EQUITY, [[now - 24 * HOUR, 100.0], [now + 5, 20.0]])
-    assert window.curve()[-1][1] == 100 and at(150) == 90
+def test_a_little_that_he_adds(box, monkeypatch):
+    money(monkeypatch, 236, (5, "TRANSFER", 10), (5, "REALIZED_PNL", 1))
+    written((30, 225.0), (8, 225.0), (4, 236.0))
+    assert round(at(1) - at(20), 2) == 1
+
+
+def test_money_he_moves_although_bingx_does_not_say_so(box, monkeypatch):
+    """He takes it out on 31 Dec and puts it back on 2 Jan, and there is no word of it in the books."""
+    money(monkeypatch, 225, (90, "REALIZED_PNL", -4), (5, "REALIZED_PNL", 3))
+    written((60, 226.0), (50, 225.0), (49, 0.0), (20, 0.0), (19, 222.0), (6, 222.0), (4, 225.0))
+    assert [round(at(a) - at(b), 2) for a, b in ((160, 80), (58, 48), (48, 10), (10, 1))] == [4, 1, 0, -3]
+    assert at(0) == 226                                           # as high as the most he has had
+
+
+def test_a_great_loss_is_no_transfer(box, monkeypatch):
+    money(monkeypatch, 150, (10, "REALIZED_PNL", -50), (10, "TRADING_FEE", -1))
+    written((30, 201.0), (11, 201.0), (9, 150.0))
+    assert round(at(20) - at(1), 2) == 51
+
+
+def test_an_empty_account_of_which_nothing_is_known(box, monkeypatch):
+    """Only the trades are in the books and nothing is left: how much he had cannot be told, so nothing is drawn."""
+    money(monkeypatch, 0, (90, "REALIZED_PNL", -4), (40, "REALIZED_PNL", -2.08))
+    assert window.curve() is None
+    written((3, 0.0), (1, 0.0))
+    assert window.curve() is None
 
 
 def test_what_was_written_down_counts_more(box, monkeypatch):
@@ -93,7 +117,7 @@ def test_what_was_written_down_counts_more(box, monkeypatch):
     now = time.time()
     storage.save(window.EQUITY, [[now - 24 * HOUR, 126.0], [now - 12 * HOUR, 133.5]])          # with what his open trades were worth
     rows = window.curve()
-    assert rows[0][1] == 120 and rows[-1][1] == 133.5 and 126.0 in [v for _, v in rows]
+    assert rows[-1][1] == 133.5 and rows[-20][1] == 126.0 and rows[0][1] == 116.0              # 7.5 since yesterday, 10 before that
     box["books"] = None                                           # BingX has not answered yet
     assert window.curve()[0][1] == 126.0 and window.curve()[-1][1] == 133.5
 

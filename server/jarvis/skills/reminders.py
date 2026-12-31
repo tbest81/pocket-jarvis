@@ -1,5 +1,6 @@
 """Reminders (sent on WhatsApp at the right time) and a simple task list."""
 import datetime
+import re
 import threading
 import time
 
@@ -62,9 +63,12 @@ def add_task(text: str) -> str:
 
 
 def list_tasks() -> str:
-    """List his open tasks with their numbers."""
-    items = [i for i in storage.load(TASKS, []) if not i["done"]]
-    return "\n".join("%d: %s" % (i["id"], i["text"]) for i in items) or "No open tasks."
+    """List his open tasks with their numbers and his coming appointments: what the Tasks box of his window shows. Use for any question
+    about his tasks or to-dos. Exams are not among them, name none."""
+    from . import school                        # it asks this module for the tasks of the window
+    out = ["%d: %s" % (i["id"], i["text"]) for i in open_tasks()] or ["No open tasks."]
+    dates = ["%s: %s" % (e["title"], school.in_words(e["days"])) for e in school.upcoming(False)]
+    return "\n".join(out + (["Appointments:"] + dates if dates else []))
 
 
 def complete_task(task_id: int) -> str:
@@ -116,6 +120,8 @@ def start(ctx):
     threading.Thread(target=_loop, args=(ctx,), daemon=True, name="reminders").start()
 
 
+_ABOUT_TASKS = re.compile(r"\b(?:tasks?|to-?dos?|to do list|g[öo]rev(?:im|ler\w*)?|yap[ıi]lacak\w*)\b", re.I)
+AHEAD = [(lambda text: bool(_ABOUT_TASKS.search(text)), list_tasks)]      # 31 Dec: "what are my next tasks?" was answered with his exams
 TOOLS = [set_reminder, list_reminders, cancel_reminder, add_task, list_tasks, complete_task]
 RULE = ("REMINDERS AND TASKS: set a reminder or add a task only when he clearly asks for one. Work out the exact "
         "local date and time from the current time below.")

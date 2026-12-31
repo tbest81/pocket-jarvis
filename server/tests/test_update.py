@@ -1,4 +1,5 @@
 """'Give me an update': the facts come from code, a model only words them, and it can never put a number of its own into them."""
+import datetime
 import time
 
 import pytest
@@ -142,3 +143,24 @@ def test_what_is_no_wish_for_an_update(said):
 def test_the_dates_are_read_before_the_model_is_asked(said, wanted):
     """31 Dec: "when is my next exam?" took six seconds, two rounds with the model."""
     assert any(fits(said) for fits, tool in registry.AHEAD if tool.__name__ == "upcoming_dates") is wanted
+
+
+@pytest.mark.parametrize("said, wanted", [
+    ("What are my next, next tasks?", True), ("what's on my to-do list", True), ("yapılacaklarım neler", True), ("görevlerimi oku", True),
+    ("when is my next exam?", False), ("öğretmen görevde", False), ("multitasking", False)])
+def test_the_tasks_are_read_before_the_model_is_asked(said, wanted):
+    assert any(fits(said) for fits, tool in registry.AHEAD if tool.__name__ == "list_tasks") is wanted
+
+
+def test_the_tasks_are_what_the_window_shows(monkeypatch):
+    """31 Dec: he asked for his tasks and heard his exams, while the Tasks box showed his appointment."""
+    monkeypatch.setattr(school, "_items", lambda: [
+        {"title": "Algebra exam", "date": (school._today() + datetime.timedelta(days=9)).isoformat()},
+        {"title": "Fingerprint appointment", "date": (school._today() + datetime.timedelta(days=32)).isoformat()}])
+    monkeypatch.setattr(reminders, "open_tasks", lambda: [])
+    said = reminders.list_tasks()
+    assert said.startswith("No open tasks.") and "Fingerprint appointment: " in said and "(in 32 days)" in said and "Algebra" not in said
+    assert [t["text"] for t in school._status_tasks()] == ["Fingerprint appointment"]
+    monkeypatch.setattr(reminders, "open_tasks", lambda: [{"id": 3, "text": "Buy eggs"}])
+    monkeypatch.setattr(school, "_items", lambda: [])
+    assert reminders.list_tasks() == "3: Buy eggs"

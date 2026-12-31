@@ -132,6 +132,8 @@ def window(out):
         "market": [{"symbol": "C%d" % i if i else "BTC", "price": "94,210", "change_pct": None if i == 1 else 1.2} for i in range(24)],
         "alerts": [[now - 7000, "an older one"], [now - 6000, "a newer one"]]}
     h.fetch_status = lambda: data
+    logged = []
+    h.cards.log = lambda *a: logged.append(" ".join(map(str, a)))
     app = QApplication(sys.argv)
 
     class Screen(h.QGuiApplication):
@@ -164,6 +166,17 @@ def window(out):
         m.step(.5)
     out["runs to it"] = [out["runs to it"], m.value]
     m.set_data(data["bingx"], data["curve"])
+    empty = type(m)()                                             # 31 Dec: he had taken his money out, and every frame failed
+    empty.setFixedSize(460, 400)
+    empty.track.extend([(now - 500, 0.0), (now, 0.0)])
+    empty.set_data({"equity": 0.0, "balance": 0.0, "positions": []})
+    empty.grab()
+    out["empty"] = empty.failed
+    empty.set_data({"equity": 5, "positions": [{"symbol": "X", "pnl": "?"}]})
+    empty.grab()
+    out["broken"] = [bool(empty.failed), sum("box BingX" in x for x in logged)]
+    empty.grab()
+    out["broken"].append(sum("box BingX" in x for x in logged))
     out["old lines"] = [list(w.log.items), len(w.stage.words), [x.split("  ")[1] for x in w.notices.items]]
     pic = {n: x.grab().toImage() for n, x in w.cards.items()}
     red = lambda img, x0, y0, x1, y1: sum(img.pixelColor(x, y).red() > 200 for x in range(x0, x1) for y in range(y0, y1))      # noqa: E731
@@ -327,6 +340,10 @@ def test_what_is_in_the_boxes(shown):
     assert drawn["course"] > 200 and drawn["its end"] > 50 and drawn["price"] > 150 and drawn["no price line"] == 0, drawn
     assert drawn["bar"] > 100 and drawn["day"] > 50, drawn
     assert shown["wheel"] == [1, 7, 17]                           # one row down, seven fit, and it ends with the last one
+
+
+def test_an_empty_account_and_a_number_that_is_none(shown):
+    assert shown["empty"] == "" and shown["broken"] == [True, 1, 1]             # said once in the log, not sixty times a second
 
 
 def test_there_is_no_list_of_what_was_said(shown):

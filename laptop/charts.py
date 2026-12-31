@@ -102,7 +102,7 @@ class MoneyCard(Card):
         if box.height() < 40 or len(rows) < 2 or rows[-1][0] - rows[0][0] < 60:
             return
         low, high = min(v for _, v in rows), max(v for _, v in rows)
-        span = max(high - low, high * .06)                        # a loss of 2% is a small step, no cliff
+        span = max(high - low, high * .06, .01)                   # a loss of 2% is a small step, no cliff; and an empty account is a line
         t0, t1, mid = rows[0][0], rows[-1][0], (low + high) / 2
         spots = [QPointF(box.left() + box.width() * (t - t0) / (t1 - t0), box.center().y() - (v - mid) / span * box.height() * .8)
                  for t, v in rows]
