@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"go.mau.fi/whatsmeow"
@@ -14,6 +15,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
+	"rsc.io/qr"
 )
 
 const looksLike = "Chrome (Ubuntu)"
@@ -73,6 +75,8 @@ func stepOf(node string) string {
 		return "the phone wants a new code"
 	case has(`stage="companion_finish"`):
 		return "answered, waiting for WhatsApp"
+	case has("companion_reg_refresh"), has("pair-device-rotate-qr"):
+		return "the phone has seen the picture; if it asks again, scan the new one"
 	case has("passkey_prologue_request"):
 		return "WhatsApp wants a passkey (fingerprint) for this"
 	case has("<error") && has("<iq"):
@@ -91,10 +95,56 @@ func show(code string, again bool) {
 		"    Linked devices > Link a device > Link with phone number instead. It is good for two minutes; then a new one comes.\n\n", code)
 }
 
-// link links this program once. Every failure says what it was: a number that is tried too often is not linked at all for a while.
-func link(ctx context.Context, bot string) error {
-	tell := func(s string) { fmt.Println("   ", time.Now().Format("15:04:05"), s) }
-	wa, err := open(ctx, watch{waLog.Noop, tell})
+const quiet = 2 // white modules around the picture
+
+// picture draws a QR code for a terminal: two modules above each other in one letter, black on white whatever the terminal's colours are.
+func picture(code string) (string, error) {
+	c, err := qr.Encode(code, qr.L)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for y := -quiet; y < c.Size+quiet; y += 2 {
+		b.WriteString("\x1b[38;2;0;0;0;48;2;255;255;255m")
+		for x := -quiet; x < c.Size+quiet; x++ {
+			b.WriteString([]string{" ", "▀", "▄", "█"}[index(c.Black(x, y))+2*index(c.Black(x, y+1))]) // outside of it nothing is black
+		}
+		b.WriteString("\x1b[0m\n")
+	}
+	return b.String(), nil
+}
+
+// story is what is on the screen while he links it: with a picture the screen is drawn again for every new one.
+type story struct {
+	mu    sync.Mutex
+	steps []string
+}
+
+func (s *story) tell(what string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.steps = append(s.steps, "    "+time.Now().Format("15:04:05")+" "+what)
+	fmt.Println(s.steps[len(s.steps)-1])
+}
+
+func (s *story) draw(code string) error {
+	p, err := picture(code)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fmt.Print("\x1b[2J\x1b[H", p, "WhatsApp (Business) with Jarvis's number > Linked devices > Link a device: scan this. A new one comes every 20 seconds.\n")
+	for _, step := range s.steps[max(0, len(s.steps)-6):] {
+		fmt.Println(step)
+	}
+	return nil
+}
+
+// link links this program once, with a code that is typed or (picture) with one that is scanned. Every failure says what it was: a number that is tried too often is not linked at all for a while.
+func link(ctx context.Context, bot string, scan bool) error {
+	screen := &story{}
+	wa, err := open(ctx, watch{waLog.Noop, screen.tell})
 	if err != nil {
 		return err
 	}
@@ -148,6 +198,10 @@ func link(ctx context.Context, bot string) error {
 			}
 			switch {
 			case !more:
+			case item.Event == whatsmeow.QRChannelEventCode && scan:
+				if err := screen.draw(item.Code); err != nil {
+					return err
+				}
 			case item.Event == whatsmeow.QRChannelEventCode && !shown:
 				shown = true
 				if err := ask(true); err != nil {
@@ -173,5 +227,5 @@ func link(ctx context.Context, bot string) error {
 		}
 		wa.Disconnect()
 	}
-	return errors.New("no code was typed")
+	return errors.New("nobody linked it")
 }

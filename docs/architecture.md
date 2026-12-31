@@ -275,7 +275,7 @@ back first), and `/tts` with `fmt: "call"` makes the sound.
 | file | what it does |
 |---|---|
 | `main.go` | the service, `POST 127.0.0.1:8771/call {"say"}` and `GET /state` |
-| `link.go` | linking with a code; it introduces itself as the bridge does, takes a refreshed code, and tells every step and why it failed |
+| `link.go` | linking with a typed code, or with a picture to scan (`deploy.sh call qr`: WhatsApp Business may take no typed code); it introduces itself as the bridge does, takes a refreshed code, and tells every step and why it failed |
 | `phone.go` | places and takes calls; only his number, by phone number or by the name WhatsApp gives it inside |
 | `talk.go` | the conversation: who speaks, who is interrupted, when it is over |
 | `ears.go` | where a sentence begins and ends: louder than the room, and louder than his own echo while Jarvis speaks |

@@ -3,7 +3,7 @@
 // It is a second linked device of the WhatsApp number that Jarvis writes from. The bridge that carries the messages and the
 // trade alerts (bridge/wa_bridge.mjs) is another program with a login of its own: nothing that happens here can stop it.
 //
-//	jarvis-call link    link this program once: prints a code that is typed on the phone with Jarvis's number
+//	jarvis-call link    link this program once: prints a code that is typed on the phone with Jarvis's number ("link qr": one to scan)
 //	jarvis-call serve   the service: POST 127.0.0.1:8771/call {"say": "..."} rings, GET /state tells whether it can
 package main
 
@@ -196,13 +196,13 @@ func main() {
 	switch {
 	case err != nil:
 	case what == "link":
-		if err = link(ctx, bot); err == nil {
+		if err = link(ctx, bot, len(os.Args) > 2 && os.Args[2] == "qr"); err == nil {
 			code = 0
 		}
 	case what == "serve":
 		code, err = serve(ctx, owner)
 	default:
-		err = errors.New("usage: jarvis-call link|serve")
+		err = errors.New("usage: jarvis-call link [qr] | serve")
 	}
 	stop()
 	if err != nil {

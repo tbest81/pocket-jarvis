@@ -4,6 +4,7 @@
 #   bash deploy.sh switch     stop the old bot, start the new one (old code stays untouched)
 #   bash deploy.sh bridge     put the new WhatsApp bridge in place and restart it (old one kept)
 #   bash deploy.sh call       build the program that phones over WhatsApp, link it once and start it (the bridge is not touched)
+#   bash deploy.sh call qr    the same, linked by scanning a picture: for a WhatsApp Business number that takes no typed code
 #   bash deploy.sh rollback   go back to the version before this one in seconds (again: forward again)
 #   bash deploy.sh rollback-v1  go back to the very first bot and bridge (it knows nothing of the copied trades)
 #   bash deploy.sh status     which version is running, and its last log lines
@@ -90,7 +91,7 @@ call)
   echo "--- building the calling program, a few minutes the first time ($(free -m | awk '/^Mem/ {print $7}') MB of memory are free)"
   bash "$SRC/../call/build.sh" /usr/local/bin/jarvis-call
   install -d -o jarvis -g jarvis -m 700 /home/jarvis/wa-call
-  sudo -u jarvis /usr/local/bin/jarvis-call link
+  sudo -u jarvis /usr/local/bin/jarvis-call link ${2:+"$2"}
   cp "$SRC/../call/jarvis-call.service" /etc/systemd/system/jarvis-call.service
   systemctl daemon-reload && systemctl enable -q jarvis-call && systemctl restart jarvis-call
   sleep 8

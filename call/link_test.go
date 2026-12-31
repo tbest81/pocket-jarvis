@@ -6,6 +6,7 @@ import (
 
 	waBinary "go.mau.fi/whatsmeow/binary"
 	waLog "go.mau.fi/whatsmeow/util/log"
+	"rsc.io/qr"
 )
 
 func TestTheStepsAreToldWithoutTheirKeys(t *testing.T) {
@@ -53,6 +54,32 @@ func TestTheWordsAreThoseOfTheLibrary(t *testing.T) {
 		watch{waLog.Noop, func(s string) { told = append(told, s) }}.Debugf("%s", &node)
 		if strings.Join(told, "|") != want {
 			t.Errorf("%s\n told %q, want %q", &node, told, want)
+		}
+	}
+}
+
+func TestThePictureIsTheCode(t *testing.T) {
+	text := "https://wa.me/settings/linked_devices#2@" + strings.Repeat("aB3+/", 47) + ",1" // as long as WhatsApp's
+	p, err := picture(text)
+	c, _ := qr.Encode(text, qr.L)
+	if err != nil || c == nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimRight(p, "\n"), "\n")
+	if len(lines) > 36 {
+		t.Errorf("%d lines do not fit on his screen", len(lines))
+	}
+	for i, l := range lines {
+		l = strings.TrimSuffix(strings.TrimPrefix(l, "\x1b[38;2;0;0;0;48;2;255;255;255m"), "\x1b[0m")
+		row := []rune(l)
+		if len(row) != c.Size+2*quiet {
+			t.Fatalf("line %d has %d letters", i, len(row))
+		}
+		for j, r := range row {
+			x, y := j-quiet, 2*i-quiet
+			if (r == '▀' || r == '█') != c.Black(x, y) || (r == '▄' || r == '█') != c.Black(x, y+1) {
+				t.Fatalf("wrong at %d, %d", x, y)
+			}
 		}
 	}
 }
