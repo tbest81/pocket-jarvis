@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pytest  # noqa: E402
 from google.genai import types  # noqa: E402
 
-from jarvis import brain, config, llm, registry, storage  # noqa: E402
+from jarvis import brain, config, llm, prompt, registry, storage  # noqa: E402
 
 registry.load(["reminders", "weather"])
 
@@ -459,3 +459,20 @@ def test_the_clock_is_read_by_code(monkeypatch, asked, clock):
     monkeypatch.setattr(brain, "answer", lambda *a, **k: "model")
     monkeypatch.setattr(brain.registry, "COMMANDS", brain.CORE_COMMANDS)
     assert brain.ask(asked, store=False) == ("It is 12:05 AM, sir." if clock else "model")
+
+
+@pytest.mark.parametrize("reply, said", [
+    ("Certainly, sir. I have set a reminder to call you in two minutes with that message, sir.",
+     "Certainly, sir. I have set a reminder to call you in two minutes with that message."),
+    ("At home, sir, since about six.", "At home, sir, since about six."),
+    ("Tamam efendim, yazdım. Markette söylerim efendim.", "Tamam efendim, yazdım. Markette söylerim."),
+    ("Yes, sir, it is open, sir, until nine.\nThe other is closed, sir!", "Yes, sir, it is open, until nine.\nThe other is closed!"),
+    ("Sir Elton John sings in May, sir.", "Sir Elton John sings in May, sir."), ("", "")])
+def test_sir_is_said_once(reply, said):
+    assert brain._one_sir(reply) == said
+    assert brain._one_sir(reply, "write a mail to my professor") == reply
+
+
+def test_his_voice_stands_in_the_prompt():
+    system = prompt.build([])
+    assert "HOW YOU SOUND" in system and system.index("HOW YOU SOUND") < system.index("TRUTH:") and "do not copy their facts" in system

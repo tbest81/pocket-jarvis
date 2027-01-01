@@ -173,6 +173,18 @@ def test_hey_jarvis_ends_what_is_being_said(m, speaks):
     assert not m.audio_mod.unsure() and len(m.audio_mod.with_wake(sound)) == len(sound)
 
 
+def test_he_is_on_the_phone(m, monkeypatch):
+    """1 Jan: "yes, Jarvis" into the phone woke the one on the laptop as well."""
+    m.STATE.pop("cut", None)
+    m.STATE.update(follow=False, listening=True)
+    m.wait_for_wake = lambda: True
+    m.listen = lambda wait, long_ok=False: np.full(m.SR, .1, dtype="float32")
+    m.STATE["on_call"] = time.time()
+    assert m._next_sound() is None
+    m.STATE["on_call"] = time.time() - 5                                    # it was over five seconds ago
+    assert m._next_sound() is not None
+
+
 def test_the_window_knows_what_is_being_said(m, speaks, monkeypatch):
     """The words in the middle of the screen come in time with the voice: which sentence, since when and for how long."""
     seen = []

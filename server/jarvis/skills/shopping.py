@@ -62,7 +62,7 @@ def _names(st=None):
 
 
 def need_to_buy(things: str) -> str:
-    """Put things on his shopping list: when he says that something is finished or missing, that he needs it or has to buy it, also in
+    """Put things from the supermarket on his shopping list: when he says that one is finished or missing or that he has to buy it, also in
     passing ("sütüm bitmiş", "I am out of coffee", "markete gidince ekmek hatırlat"). things: separated by commas, in his words, without
     "buy". You tell him about them when he stands in a supermarket."""
     new = _split(things)
@@ -193,7 +193,8 @@ def nearest_shops() -> str:
     out = ["%s, %d m%s, %s" % (_called(r), max(10, round(m, -1)), ", " + r["street"] if r["street"] else "",
                                "open %s" % r["hours"] if r["hours"] else "opening hours unknown") for m, r in near]
     b = near[0][1]["box"]
-    return ("From OpenStreetMap (hours as somebody wrote them there, holidays may differ), nearest first:\n%s\nMap of the first, only "
+    return ("Tell him the nearest one and whether it is open at this hour of this day (a public holiday may change it). From "
+            "OpenStreetMap, nearest first:\n%s\nMap of the first, only "
             "for a written answer: https://www.google.com/maps/search/?api=1&query=%.5f,%.5f" % (
                 "\n".join(out), (b[0] + b[2]) / 2, (b[1] + b[3]) / 2))
 
@@ -328,7 +329,9 @@ _SHOP = re.compile(r"\b(?:nearest|closest|nearby)\b[^.?!]{0,30}\b(?:super ?marke
                    r"\b(?:en yak[ıi]n|yak[ıi]n(?:[ıi]m)?da\w*|a[çc][ıi]k)\b[^.?!]{0,25}\bmarket\w*|"
                    r"\bmarket\w*\b[^.?!]{0,20}\b(?:a[çc][ıi]k|kapal[ıi])\b", re.I)
 AHEAD = [(lambda text: bool(_LIST.search(text)), shopping_list), (lambda text: bool(_SHOP.search(text)), nearest_shops)]
-RULE = ("SHOPPING: whatever he says he is out of, needs or has to buy goes on his shopping list with need_to_buy at once, also when he "
-        "only mentions it, and not into the tasks or a reminder; say so in a few words. When he has bought something, cross it off with "
-        "bought. You tell him about the list by yourself when he stands in a supermarket.")
-CLAIMS = [claim(r"shopping list|al[ıi][şs]veri[şs] liste\w*", {"need_to_buy", "bought", "shopping_list"})]
+RULE = ("SHOPPING: food, drink and household things that he is out of or has to buy go on his shopping list with need_to_buy at once, "
+        "also when he only mentions it, and not into the tasks or a reminder. What no supermarket sells does not belong there. When he "
+        "has bought something, cross it off with bought. You tell him about the list by yourself when he stands in a supermarket.")
+CLAIMS = [(re.compile(r"\b(?:listeye|listene|listenize|listede)\b|\bon (?:the|your) (?:shopping )?list\b", re.I),
+           {"need_to_buy", "bought", "shopping_list", "add_task", "list_tasks", "complete_task"}),
+          claim(r"shopping list|al[ıi][şs]veri[şs] liste\w*", {"need_to_buy", "bought", "shopping_list"})]

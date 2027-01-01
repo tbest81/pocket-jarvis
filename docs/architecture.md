@@ -300,6 +300,7 @@ How it behaves:
 - The one who calls has to tell which of WhatsApp's relays he sits on. The library did that only for calls it takes, so when his phone chose
   another one he heard Jarvis and nothing of his came back (1 Jan). `library/own_relay.go` adds it, as whatsapp-rust does (#1098).
   Should a line still carry only one way, Jarvis says after a few seconds that he cannot hear him and rings once more by himself.
+- While he is on the phone "yes, Jarvis" does not wake the laptop: `GET /status` has `on_call`, and the window asks every second.
 - After "goodbye" he listens a moment longer: one more thing keeps the line open.
 - When WhatsApp unlinks it, the service stays down (exit code 3) instead of trying again and again; `deploy.sh call` links it anew.
 

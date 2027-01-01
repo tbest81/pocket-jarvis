@@ -307,6 +307,19 @@ def in_language(want, reply, text=""):
     return said or reply
 
 
+_SIR = re.compile(r",?[ \t]+(?:sir|efendim)\b(?=\s*[.,!?;:…)]|\s*$)", re.I | re.M)
+
+
+def _one_sir(reply, text=""):
+    """"Certainly, sir. ... with that message, sir.": once is polite, twice is a machine."""
+    hits = list(_SIR.finditer(reply))
+    if len(hits) < 2 or len(reply) > 900 or OTHER.search(text):                  # (a letter he is drafting may hold some of its own)
+        return reply
+    for m in reversed(hits[1:]):
+        reply = reply[:m.start()] + reply[m.end():]
+    return reply
+
+
 def answer(text, doc_part=None, deep=None, via=None):
     """The model's checked reply to text (no history saved). via: where he said it, see spoken.py."""
     if deep is None:
@@ -330,7 +343,7 @@ def answer(text, doc_part=None, deep=None, via=None):
     reply, called = res.text, [name for name, _ in ahead] + res.called
     problem = _violation(text, reply, called) or _hides_a_failure(res)
     if problem is None:
-        return in_language(want, reply, text) or "I have nothing to say, sir."
+        return _one_sir(in_language(want, reply, text), text) or "I have nothing to say, sir."
     why = problem[1]
     log("brain", "untrustworthy answer (%s), retrying once: %r" % (why, reply[:120]))
     note = ("\n\n(Your previous draft was rejected because it %s. Call the right tool now, or say plainly "
@@ -343,7 +356,7 @@ def answer(text, doc_part=None, deep=None, via=None):
     reply2, called2 = res2.text, called + res2.called
     problem2 = _violation(text, reply2, called2) or _hides_a_failure(res2)
     if reply2 and (problem2 is None or problem2[0] == "live"):
-        return in_language(want, reply2, text)
+        return _one_sir(in_language(want, reply2, text), text)
     begun = None if res.called + res2.called else registry.instead(text)
     log("brain", "still claims an action without a tool after retry -> " + ("begun by code" if begun else "honest failure"))
     return begun or (HONEST_FAIL_TR if in_turkish(text) else HONEST_FAIL)

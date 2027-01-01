@@ -107,7 +107,7 @@ def _next_sound():
         STATE["follow"] = False
         return None if sound is None else (sound, need, False)
     STATE["follow"] = False
-    if not cut and not wait_for_wake():
+    if not cut and not wait_for_wake() or talk.on_the_phone():
         return None
     STATE["ui"] = "listening"
     STATE["ack"] = time.time()

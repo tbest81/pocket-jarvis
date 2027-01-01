@@ -311,6 +311,8 @@ class HUD(QWidget):
         """A thread of its own asks the server every second, so that the window never waits for the network."""
         while True:
             self._latest = (fetch_status(), time.time())
+            if (self._latest[0] or {}).get("on_call"):
+                self.ctl.state["on_call"] = time.time()               # talk.on_the_phone()
             time.sleep(1.0)
 
     def refresh_data(self):

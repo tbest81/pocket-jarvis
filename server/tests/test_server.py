@@ -86,7 +86,7 @@ def test_ask_endpoint_and_commands():
 
 def test_status_endpoint_shape():
     d = json.loads(urllib.request.urlopen(API + "/status", timeout=10).read())
-    assert set(d) == {"bingx", "market", "exams", "tasks", "talk", "alerts", "today", "curve", "lines"}
+    assert set(d) == {"bingx", "market", "exams", "tasks", "talk", "alerts", "today", "curve", "lines", "on_call"}
 
 
 def test_what_the_laptop_did_by_itself_is_noted():

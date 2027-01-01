@@ -7,6 +7,7 @@
 #   bash deploy.sh call qr    the same, linked by scanning a picture: for a WhatsApp Business number that takes no typed code
 #   bash deploy.sh home       Home Assistant, the ear of his phone (place, movement, sleep), as a user of its own that reaches only one door
 #   bash deploy.sh home open  let the phone in from outside: encrypted, through Tailscale Funnel, once his account exists
+#   bash deploy.sh try        say everyday sentences to the running Jarvis and read how he sounds; nothing of it stays
 #   bash deploy.sh rollback   go back to the version before this one in seconds (again: forward again)
 #   bash deploy.sh rollback-v1  go back to the very first bot and bridge (it knows nothing of the copied trades)
 #   bash deploy.sh status     which version is running, and its last log lines
@@ -99,6 +100,9 @@ call)
   sleep 8
   journalctl -u jarvis-call -n 5 --no-pager -o cat
   echo "--- starts again by itself after a crash / a reboot: the phone $(again jarvis-call)"
+  ;;
+try)
+  python3 "$SRC/tests/conversation.py"
   ;;
 home)
   H=/opt/jarvis-home; D=/var/lib/jarvis-home; HA=2026.12.4          # the version that was tried; a newer one is chosen by hand

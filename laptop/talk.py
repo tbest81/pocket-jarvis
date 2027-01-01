@@ -46,6 +46,12 @@ def speak_up(say, seconds):
     STATE.update(asked=asks, follow=asks and STATE["listening"], follow_min=3, follow_until=time.time() + 2 * seconds, ui="idle")
 
 
+def on_the_phone():
+    """Is he talking to Jarvis on the phone right now? "Yes, Jarvis" into it woke the one on the laptop too (1 Jan). The window asks the
+    server every second and notes it; a few seconds later it is over."""
+    return time.time() - STATE.get("on_call", 0) < 4
+
+
 # ---------------------------------------------------------------- what was said and told elsewhere
 def when(t):
     day = "%H:%M" if time.localtime(t)[:3] == time.localtime()[:3] else "%d.%m %H:%M"

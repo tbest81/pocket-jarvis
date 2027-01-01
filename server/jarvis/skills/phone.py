@@ -105,7 +105,17 @@ def NOW():
     return "YOUR PHONE CALLS WITH HIM, the last first: %s." % "; ".join(out) if out else ""
 
 
+def on_the_phone():
+    """Is he on the phone with Jarvis, or does it ring? For the laptop: "yes, Jarvis" into the phone must not wake the one beside him."""
+    try:
+        with urllib.request.urlopen(URL + "/state", timeout=.4) as r:
+            return bool(json.loads(r.read()).get("calling"))
+    except Exception:
+        return False
+
+
 ROUTES = {"POST /called": _route_called}
+STATUS = {"on_call": on_the_phone}
 
 
 # ---------------------------------------------------------------- has he seen it, and when is he called

@@ -490,6 +490,14 @@ def test_a_call_that_carried_only_one_voice(line, monkeypatch):
     assert "answered, 14 seconds; you" in phone.NOW()
 
 
+def test_the_laptop_hears_that_he_is_on_the_phone(line):
+    """1 Jan: "yes, Jarvis" into the phone woke the Jarvis on the laptop beside him."""
+    line.state["calling"] = True
+    assert phone.STATUS["on_call"]() is True
+    line.state["calling"] = False
+    assert phone.STATUS["on_call"]() is False
+
+
 def _over(by, seconds):
     return phone._route_called({"event": "over", "by": by, "seconds": seconds})
 
