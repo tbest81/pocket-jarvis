@@ -9,7 +9,7 @@ import urllib.parse
 
 from .. import brain, config, storage
 from ..log import log
-from . import activity, bingx, mail, market, weather, where
+from . import activity, bingx, mail, market, shopping, weather, where
 
 EQUITY = "equity.json"           # his equity every ten minutes, a week of it: [[time, dollars], ...]
 WEEK, POINTS = 7 * 86400, 72
@@ -160,7 +160,7 @@ def _long(seconds):
 
 def _day():
     """[(name, value)] for the Today box."""
-    tot, out = activity.totals(activity.spans()), where.rows()
+    tot, out = activity.totals(activity.spans()), where.rows() + shopping.rows()
     if activity._load()["on"]:
         out += [("Studied", _long(tot.get("study", 0))), ("At the laptop", _long(sum(tot.values())))]
         fun = sum(tot.get(k, 0) for k in ("video", "game", "social"))

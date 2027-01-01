@@ -54,6 +54,10 @@ MARKET = re.compile(
     r"ethereum\w*|trad(?:e|es|ing)|positions?|pozisyon\w*|i[şs]lem\w*|invest\w*|yat[ıi]r[ıi]m\w*|portf\w*|leverage|kald[ıi]ra[çc]\w*|"
     r"faiz\w*|dolar\w*|alt[ıi]n\w*|gold|economy|ekonomi\w*|money|para\w*|budget|b[üu]t[çc]e\w*)\b", re.I)
 
+# ... and "market" is also the shop he buys his milk in
+GROCERY = re.compile(r"\b(?:nearest|closest) (?:super ?)?market\b|\bi(?:'m| am| was) (?:at|in) the (?:super ?)?market\b|\bsuper ?market\w*|"
+                     r"\bmarket(?:e|te\w*|ten)\b|\ben yak[ıi]n market\w*", re.I)
+
 HONEST_FAIL = "I am sorry, sir, I could not actually do that just now. Please ask me again in a moment."
 HONEST_FAIL_TR = "Kusura bakma, sir, bunu şu an yapamadım. Birazdan tekrar söyler misin?"
 BRAIN_DOWN = ("I cannot reach my language model right now (Google's servers are busy or not answering), sir. "
@@ -321,7 +325,7 @@ def answer(text, doc_part=None, deep=None, via=None):
     ahead = registry.ahead(text)
     for name, said in ahead:
         contents[-1].parts.extend([llm.part_text(AHEAD_NOTE % (name, said))] if isinstance(said, str) else said)
-    hurry = via in ("pc-voice", "call") and not MARKET.search(text)
+    hurry = via in ("pc-voice", "call") and not MARKET.search(GROCERY.sub(" ", text))
     res = _generate(contents, deep, hurry)
     reply, called = res.text, [name for name, _ in ahead] + res.called
     problem = _violation(text, reply, called) or _hides_a_failure(res)

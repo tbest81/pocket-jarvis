@@ -17,6 +17,7 @@ import urllib.request
 
 from .. import brain, config, storage
 from ..log import log
+from . import where
 
 URL = "http://127.0.0.1:8771"
 RINGS = 130                      # seconds: his voice is made, it rings 45 seconds, and a little more
@@ -132,6 +133,8 @@ def seen_since(t):
 def next_ring(item, now):
     """What is to be done about a reminder that was sent: "ring", "over" (nothing any more), or None: wait."""
     asked, tries, sent = bool(item.get("call")), item.get("rung", 0), item["sent_at"]
+    if item.get("spot") and where.away_from(item["spot"]) is not False:
+        return "over"                                     # he has left the shop
     if now - sent > OVER or tries >= TRIES[asked]:
         return "over"
     failed = item.get("failed", 0)
@@ -144,7 +147,7 @@ def next_ring(item, now):
     seen = seen_since(sent)
     if seen or seen is None and not asked:
         return "over"
-    return "ring" if now - (item["rang_at"] if tries else sent) >= (AGAIN[asked] if tries else UNSEEN) else None
+    return "ring" if now - (item["rang_at"] if tries else sent) >= (AGAIN[asked] if tries else item.get("wait", UNSEEN)) else None
 
 
 def words(item):

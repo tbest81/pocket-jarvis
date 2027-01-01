@@ -59,7 +59,8 @@ _FIIL = re.compile(r"^(?:a[çc]|gir|git|ara|bul|t[ıi]kla|bas|yaz|oku|s[öo]yle|
                    r"kar[şs][ıi]la[şs]t[ıi]r|ba[şs]lat)(?:[ıiuü]p|t|sana|sene|[ıi]n[ıi]z|ar|er|[ıi]r)?$", re.I)
 _LAST = re.compile(r"\W+(?:and |ve )(?:then |sonra )?(?:(?:press |hit )?(?:enter|search|go|send)(?: it)?|ara\w*|enter\S* bas\w*|"
                    r"g[öo]nder\w*)\W*$", re.I)
-NO = re.compile(r"^\W*(?:no|nope|don'?t|cancel|stop|hay[ıi]r|yok|iptal|bo[şs]ver|vazge[çc]\w*)\b", re.I)
+NO = re.compile(r"^\W*(?!(?:don'?t|stop) (?:call|phone|ring|follow|track))"       # "don't call me" is about something else
+                r"(?:no|nope|don'?t|cancel|stop|hay[ıi]r|yok|iptal|bo[şs]ver|vazge[çc]\w*)\b", re.I)
 
 
 def several(text):

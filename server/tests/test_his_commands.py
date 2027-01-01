@@ -158,7 +158,8 @@ def asked(monkeypatch):
     monkeypatch.setattr(brain, "answer", lambda text, *a: reached.append(text) or "the model")
     monkeypatch.setattr(at, "_creds", lambda: ("k", "s"))
     storage.save(at.STATE, {"mode": "live"})
-    return reached
+    yield reached
+    registry.load()                                          # the other tests want all of them
 
 
 @pytest.mark.parametrize("text", ["trade dur", "jarvis trade dur", "Hey Jarvis, trade dur", "lütfen trade dur", "hemen trade dur",

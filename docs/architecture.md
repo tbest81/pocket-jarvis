@@ -343,6 +343,21 @@ send him out. His sleep is the longest time of at least three hours from the eve
 the clock does not count. What is known stands in every prompt (`NOW`), questions about it read `his_phone` ahead, and the Today box of the
 window shows it. The street is asked of OpenStreetMap, only when he asks where he is. "Don't follow my phone" stops it and deletes it.
 
+A place is first remembered from one position, which can be a street off. Every position that comes while he has stayed there for twenty
+minutes moves it towards where it really is (`_settle`; exact ones count more). And when he is back at a place within five minutes, he was
+never away: his position had jumped.
+
+**When he gets home** (`reminders.remind_at`): a reminder can hang on a place he has named instead of a time, for coming or leaving. Being
+there already does not count. From then on it is a reminder like every other one, with the call when he has not seen it.
+
+**At the shop** (`skills/shopping.py`): what he says he is out of goes on a list (`need_to_buy`), which stands in every prompt and in the Today
+box. He is in a shop when he has stood within about 40 m of one for three minutes, a second position says so too, and he is not in a
+vehicle; next to his own home only if he has just walked. Then he is written what is on the list, called after two minutes if he has not
+looked and is still there, and asked once whether he got everything three minutes after he has left. Not more than once in 90 minutes.
+
+The shops come from OpenStreetMap (Overpass), all supermarkets of a square of about 5 km at once, kept for a month. So no service is told
+where in it he is or when he goes shopping, and nothing has to be asked while he stands there. Shops missing on the map are not noticed.
+
 ## Laptop (`laptop/`)
 
 | file | what it does |

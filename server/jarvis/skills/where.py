@@ -25,8 +25,11 @@ from ..log import log
 PORT = 8772
 STATE = "where.json"
 NEAR = 120                       # metres around a place that still belong to it
+ROUGH = 50                       # he is told when a place is remembered less exactly than this
 BLURRED = 400                    # a fix less exact than this says nothing about where he is
 KEEP_VISITS, KEEP_SCREEN = 14 * 86400, 2 * 86400
+AGAIN = 300                      # seconds: back at a place after less than this, he was never away (his position had jumped)
+SETTLED = 20 * 60                # so long in one spot, and the position tells more exactly where the place he is at really is
 SILENT = 3 * 3600                # after so long without a word what the phone said is no longer "now"
 MOVES = {"still": "still", "walking": "walking", "on_foot": "walking", "running": "running", "on_bicycle": "on a bicycle",
          "in_vehicle": "in a vehicle"}
@@ -38,7 +41,8 @@ NAMED = "home|school|gym|library|work|" + "|".join(PLACES)
 
 def _load():
     st = storage.load(STATE, {})
-    for key, empty in (("on", True), ("fix", None), ("at", None), ("visits", []), ("places", []), ("phone", {}), ("screen", [])):
+    for key, empty in (("on", True), ("fix", None), ("at", None), ("visits", []), ("places", []), ("phone", {}), ("screen", []),
+                       ("stay", None), ("left", None)):
         st.setdefault(key, empty)
     return st
 
@@ -101,7 +105,8 @@ def hear(req, now=None):
                                 ("_ringer_mode", "ringer", state if state in ("normal", "vibrate", "silent") else None),
                                 ("_is_charging", "charging", {"on": True, "off": False}.get(state))):
             if name.endswith(end) and value is not None:
-                _change(lambda st: st["phone"].update({key: [value, t]}))
+                new = {key: [value, t], **({"walked": [True, t]} if value in ("walking", "running") else {})}
+                _change(lambda st: st["phone"].update(new))
 
 
 def _time(text):
@@ -134,15 +139,79 @@ def _moved(st, fix):
     if fix["acc"] > BLURRED or last and fix["t"] < last["t"]:
         return
     st["fix"] = fix
+    _stands(st, fix)
     here = _place(st, fix)
     if at and at["name"] and here != at["name"] and _place(st, fix, 2.0) == at["name"]:
         here = at["name"]
     if at and at["name"] == here and (here or _metres(at, fix) <= NEAR + min(fix["acc"], 150)):
         at["to"] = fix["t"]
+        if here:
+            _settle(st, here, fix)
         return
-    if at and at["to"] - at["since"] >= 300:
+    left = st["left"]
+    if here and left and left["name"] == here and fix["t"] - left["t"] < AGAIN:
+        st["at"], st["left"] = dict(left["at"], to=fix["t"]), None
+        st["visits"] = [v for v in st["visits"] if v["since"] < st["at"]["since"]]
+        return
+    if at and at["name"]:
+        st["left"] = {"name": at["name"], "t": fix["t"], "at": at}
+    if at and (fix["t"] if at["name"] else at["to"]) - at["since"] >= 300:
         st["visits"] = [v for v in st["visits"] if v["to"] > fix["t"] - KEEP_VISITS] + [at]
     st["at"] = {"name": here, "since": fix["t"], "to": fix["t"], "lat": fix["lat"], "lon": fix["lon"]}
+
+
+def _stands(st, fix):
+    """The spot he stands in: finer than a place, so that the shop around the corner from his home can be told from home."""
+    stay = st["stay"]
+    if stay and _metres(stay, fix) <= 50 + min(fix["acc"], 60) / 2:
+        n = min(stay["n"] + 1, 5)                                    # the mean of the last few, so that it goes with him
+        stay.update({k: stay[k] + (fix[k] - stay[k]) / n for k in ("lat", "lon", "acc")}, n=n, to=fix["t"])
+    else:
+        st["stay"] = {"lat": fix["lat"], "lon": fix["lon"], "acc": fix["acc"], "n": 1, "since": fix["t"], "to": fix["t"]}
+
+
+def _weight(acc):
+    return min(1.0, (20 / max(acc, 1)) ** 2)
+
+
+def _settle(st, name, fix):
+    """A place is remembered from a single position, which can be a street off (31 Dec: his home was). The ones that come while he stays
+    there move it to where it really is: an exact one counts more, and the more it has seen the less a single one changes."""
+    if fix["t"] - st["stay"]["since"] < SETTLED:
+        return
+    for p in st["places"]:
+        if p["name"] == name:
+            w, n = _weight(fix["acc"]), p.get("n", 1)
+            p.update(lat=p["lat"] + (fix["lat"] - p["lat"]) * w / (n + w), lon=p["lon"] + (fix["lon"] - p["lon"]) * w / (n + w),
+                     n=min(n + w, 60))
+
+
+# ---------------------------------------------------------------- what other skills ask
+def known(name):
+    """The place he means, as it is remembered, or None."""
+    name = re.sub(r"^(?:my|the|benim) ", "", " ".join(str(name).split()).lower())
+    name = PLACES.get(name, name)
+    return name if any(p["name"] == name for p in _load()["places"]) else None
+
+
+def came(name, since):
+    """Has he come to this place after that moment? (Being there already does not count.)"""
+    at = _load()["at"]
+    return bool(at) and at["name"] == name and at["since"] > since
+
+
+def went(name, since):
+    """Has he left it after that moment? Believed when a second position says so too, or none has taken it back for three minutes."""
+    st = _load()
+    at, left = st["at"], st["left"]
+    return bool(at and left) and left["name"] == name != at["name"] and left["t"] > since and (
+        at["to"] - left["t"] >= 45 or time.time() - left["t"] >= 180)
+
+
+def away_from(spot, metres=80):
+    """Is he somewhere else by now? None: nobody can tell."""
+    fix = _load()["fix"]
+    return None if not fix else _metres(spot, fix) > metres + min(fix["acc"], 60)
 
 
 # ---------------------------------------------------------------- his night
@@ -270,10 +339,12 @@ def name_this_place(name: str) -> str:
         if time.time() - fix["t"] > 1800 or fix["acc"] > 150:
             return ("Error: the last position is %s old and exact to %d m, too little to remember it. He should open the Home Assistant "
                     "app for a moment and say it again." % (_long(time.time() - fix["t"]), fix["acc"]))
-        st["places"] = [p for p in st["places"] if p["name"] != name] + [{"name": name, "lat": fix["lat"], "lon": fix["lon"]}]
+        st["places"] = [p for p in st["places"] if p["name"] != name] + [
+            {"name": name, "lat": fix["lat"], "lon": fix["lon"], "n": _weight(fix["acc"])}]
         if st["at"]:
             st["at"]["name"] = name
-        return "Remembered: this place is %s." % name
+        return "Remembered: this place is %s.%s" % (name, "" if fix["acc"] <= ROUGH else (
+            " For now only to about %d m; it gets exact by itself while he is there." % fix["acc"]))
     return _change(add)
 
 
@@ -298,15 +369,20 @@ def _cmd_here(text, m):
     if said.startswith("Error"):
         return ("Telefonundan henüz yeterince net konum almadım efendim. Home Assistant uygulamasını bir kere açıp tekrar yaz." if tr else
                 "I have no exact position from your phone yet, sir. Please open the Home Assistant app for a moment and tell me again.")
+    rough = re.search(r"about (\d+) m;", said)
     if tr:
-        return "Tamam efendim, burayı “%s” olarak hatırlayacağım." % m.group("name").strip()
-    return "Good, sir. I will remember this place as %s." % said.partition(" is ")[2].rstrip(".")
+        return "Tamam efendim, burayı “%s” olarak hatırlayacağım.%s" % (m.group("name").strip(), (
+            " Konum şu an yaklaşık %s m hata payıyla geliyor, siz buradayken kendim düzelteceğim." % rough.group(1)) if rough else "")
+    return "Good, sir. I will remember this place as %s.%s" % (re.search(r" is ([^.]*)\.", said).group(1), (
+        " Right now I know it to about %s m; I will correct that by myself while you are here." % rough.group(1)) if rough else "")
 
 
 def _cmd_off(text, m):
     def off(st):
-        st.update(on=False, fix=None, at=None, visits=[], phone={}, screen=[])
+        st.update(on=False, fix=None, at=None, visits=[], phone={}, screen=[], stay=None, left=None)
     _change(off)
+    from . import shopping                                          # it asks this module where he is
+    shopping.forget()
     return "Tamam efendim, telefonunu artık takip etmiyorum. Nerede olduğuna dair her şeyi sildim." if _tr(text) else \
         "Very well, sir. I no longer follow your phone, and I have deleted where you were."
 
