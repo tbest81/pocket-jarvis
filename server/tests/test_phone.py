@@ -339,6 +339,51 @@ def test_what_counts_as_seen(day, line, monkeypatch):
     assert [day.at(0), day.at(4.1)] == [0, 1]
 
 
+def _set(monkeypatch, clock, said, when, call=True):
+    """What set_reminder answers at that time of 31 Dec to what the model made of his words, and when it would ring."""
+    h, m, s = map(int, clock.split(":"))
+    now = datetime.datetime(2026, 12, 31, h, m, s, tzinfo=config.TZ)
+    monkeypatch.setattr(reminders, "_now", lambda: now)
+    monkeypatch.setitem(brain.CURRENT.__dict__, "text", said)
+    storage.save(reminders.REM, [])
+    out = reminders.set_reminder(when, "buy milk", call)
+    items = storage.load(reminders.REM, [])
+    return out, (datetime.datetime.fromisoformat(items[0]["when"]) - now).total_seconds() if items else None
+
+
+def test_in_a_minute_is_not_tomorrow(monkeypatch):
+    """31 Dec, 21:28: he asked on the laptop to be called in a minute, nothing rang, and the call came on 1 Jan at 21:28."""
+    out, away = _set(monkeypatch, "21:28:04", "call me in a minute and say buy milk", "2026-12-31T21:28")
+    assert away == 0 and "(today, 0 min from now)" in out
+    for said in ("call me in a minute", "call me in two minutes and say milk", "2 dk sonra beni ara", "bi dakika sonra ara",
+                 "1 dakikaya ara beni", "yarım saat sonra ara", "in half an hour call me", "in 1.5 hours", "remind me in 5min"):
+        out, away = _set(monkeypatch, "21:28:04", said, "2027-01-01T21:28")
+        assert away is None and "Call this again with when=\"+" in out, said
+    assert _set(monkeypatch, "21:28:04", "call me in two minutes", "+2")[1] == 120
+    out, away = _set(monkeypatch, "23:30:00", "call me in an hour", "+60")
+    assert away == 3600 and "(TOMORROW, say so, 60 min from now)" in out
+    for said in ("call me at 21:28", "21:28 de ara"):
+        out, away = _set(monkeypatch, "21:28:04", said, "2027-01-01T21:28")
+        assert away is None and "ask him whether he means tomorrow" in out
+        assert out.startswith("FAILED")                                  # so "I have set it, sir" is not let through (test_brain.py)
+    assert "Do not take another day" in _set(monkeypatch, "21:28:04", "call me at 21:20", "2026-12-31T21:20")[0]
+
+
+def test_a_time_he_did_mean_is_taken(monkeypatch):
+    for said, when in (("call me tomorrow at 21:28", "2027-01-01T21:28"), ("yarın 21:28 de ara", "2027-01-01T21:28"),
+                       ("wake me up at 7", "2027-01-01T07:00"), ("yes tomorrow", "2027-01-01T21:20"), ("yes", "2027-01-01T21:20"),
+                       ("i have a meeting in 2 hours, remind me 15 minutes before", "2026-12-31T23:13"),
+                       ("i have a meeting in 2 hours, remind me an hour after that", "2027-01-01T00:28"),
+                       ("my pizza comes in 20 min, and in 15 hours call me", "2027-01-01T12:28"),
+                       ("sabah 7 de uyandır", "2027-01-01T07:00"),
+                       ("in 2 hours my bus leaves, and on monday at 9 remind me of the exam", "2027-01-04T09:00"),
+                       ("2 ocak 21:00 hatırlat", "2027-01-02T21:00"), ("", "2027-01-01T21:20")):
+        out, away = _set(monkeypatch, "21:28:04", said, when)
+        assert away and out.startswith("Reminder 1 set for " + when[:10]), (said, out)
+    for bad in ("+", "+x", "soon", "+nan", "+1e99", ""):
+        assert _set(monkeypatch, "21:28:04", "x", bad)[1] is None, bad
+
+
 def test_when_he_wants_no_calls(day):
     assert "ararım" in brain.ask("beni arayabilirsin", store=False)
     for text in ("don't call me", "beni arama", "Jarvis, beni bir daha arama", "stop calling me please"):

@@ -29,6 +29,7 @@ FIRST_BEAT = 120               # not at once: a Jarvis that keeps crashing at th
 WA_DOWN = 600                  # WhatsApp reconnects by itself all the time; only a longer cut is a problem
 STUCK = 1200                   # the checks above run every 5 minutes; this long without one means they hang
 NOT_HEARD = 1800               # the watcher did not take our signal for this long: he is told
+REBOOT = "/var/run/reboot-required"      # Ubuntu puts it there when an update needs one
 JOBS = ("market", "bingx", "reminders", "school", "mail", "usage", "briefing", "telegram", "autotrade")
 _started = time.time()
 _expected_jobs = set()
@@ -51,7 +52,7 @@ def server_status() -> str:
         mi = _meminfo()
         with open("/proc/uptime") as f:
             up = float(f.read().split()[0])
-        reboot = " A reboot is needed after updates." if os.path.exists("/var/run/reboot-required") else ""
+        reboot = " A reboot is needed after updates." if os.path.exists(REBOOT) else ""
         return "Disk %.0f%% used (%.1f GB free). Memory available %d MB of %d MB. Uptime %.1f days.%s" % (
             du.used / du.total * 100, du.free / 1e9, mi.get("MemAvailable", 0) / 1024, mi.get("MemTotal", 0) / 1024,
             up / 86400.0, reboot)
@@ -153,7 +154,7 @@ def _check_server():
     avail = _meminfo().get("MemAvailable", 0) / 1024
     if avail < 250:
         out["memory"] = "only %d MB of server memory is free" % avail
-    if os.path.exists("/var/run/reboot-required"):
+    if os.path.exists(REBOOT):
         out["reboot"] = "updates are installed but the server needs a reboot (tell me when it suits you)"
     return out
 

@@ -35,7 +35,9 @@ def clean():
     health._started = time.time() - 3600
     health._expected_jobs.clear()
     health.JOBS_SAVED, health.JOBS = health.JOBS, ()      # the test process runs no background jobs
+    reboot, health.REBOOT = health.REBOOT, os.devnull + "/none"          # 1 Jan: the real server waited for one, and a test failed on it
     yield
+    health.REBOOT = reboot
     market._board.clear()
     market._board.update(saved[0])
     bingx._creds, bingx.status, health._started = saved[1], saved[2], saved[3]
@@ -43,6 +45,13 @@ def clean():
     health._expected_jobs.update(saved[4])
     health.JOBS = health.JOBS_SAVED
     events.clear()
+
+
+def test_an_update_waits_for_a_reboot(clean, tmp_path):
+    assert "reboot" not in health.problems() and "reboot" not in health.server_status()
+    (tmp_path / "reboot-required").write_text("*** System restart required ***")
+    health.REBOOT = str(tmp_path / "reboot-required")
+    assert "needs a reboot" in health.problems()["reboot"] and "A reboot is needed" in health.server_status()
 
 
 def _st():

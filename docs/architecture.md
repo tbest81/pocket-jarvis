@@ -305,6 +305,8 @@ How it behaves:
   apart, until he answers or reads it. It is not written as well: that message comes only when he does not answer.
   When his phone did not even ring (no connection, the calling program is being updated), that is no try: it goes on every 15 seconds, later
   more slowly, and after the fourth time the text is written.
+- The time the model gives is held against his own words (`_not_what_he_said`): "in a minute" is `+1`, and a reminder that would only come
+  22 to 24 hours later although he named no day is not set but asked about. On 31 Dec one like that rang a day late.
 - Any other reminder that he has not seen after four minutes is followed by a call, once more six minutes later, then never. Not between
   midnight and 7, and not after "don't call me" / "beni arama" (`phone_off.txt`; "you can call me" allows it again).
 

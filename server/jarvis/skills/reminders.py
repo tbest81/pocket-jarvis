@@ -17,19 +17,74 @@ def _now():
 
 
 def set_reminder(when: str, text: str, call: bool = False) -> str:
-    """Schedule a reminder. when: local date and time YYYY-MM-DDTHH:MM (work it out from the current local
-    time in the prompt). text: what to remind him about, in his language. call: true only when he wants to be called, phoned or woken up
-    at that time; then his phone rings."""
+    """Schedule a reminder. when: "+N" for "in N minutes" (in an hour: "+60"), otherwise the local date and time YYYY-MM-DDTHH:MM (work
+    it out from the current local time in the prompt). text: what to remind him about, in his language. call: true only when he wants to be
+    called, phoned or woken up at that time; then his phone rings."""
+    now, when = _now(), str(when).strip()
     try:
-        dt = datetime.datetime.fromisoformat(when.strip())
-    except ValueError:
-        return "Error: use the format YYYY-MM-DDTHH:MM."
+        dt = now + datetime.timedelta(minutes=float(when[1:])) if when[:1] == "+" else datetime.datetime.fromisoformat(when)
+    except (ValueError, OverflowError):
+        return "Error: use +N for in N minutes, or the format YYYY-MM-DDTHH:MM."
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=config.TZ)
-    if dt <= _now():
-        return "Error: that time is in the past. Ask him for a future time."
+    wrong = _not_what_he_said(dt, now)
+    if wrong:
+        return wrong
+    if dt <= now - datetime.timedelta(minutes=2):
+        return "FAILED - not set: that time is in the past. Do not take another day by yourself: ask him when he wants it."
+    dt = max(dt, now)                           # "in a minute", said at 21:27:55, was 21:28 and over before it was set
     nid = _add({"when": dt.isoformat(), "text": text.strip(), **({"call": True} if call else {})})
-    return "Reminder %d set for %s.%s" % (nid, dt.strftime("%Y-%m-%d %H:%M"), " His phone will ring then." if call else "")
+    days = (dt.astimezone(config.TZ).date() - now.date()).days
+    return "Reminder %d set for %s (%s, %s from now).%s" % (
+        nid, dt.strftime("%Y-%m-%d %H:%M"), {0: "today", 1: "TOMORROW, say so"}.get(days, dt.strftime("%A")),
+        _how_long((dt - now).total_seconds()), " His phone will ring then." if call else "")
+
+
+_ONES = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+         "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "bi": 1, "bir": 1, "iki": 2, "üç": 3, "dört": 4, "beş": 5,
+         "altı": 6, "yedi": 7, "sekiz": 8, "dokuz": 9, "on": 10, "yirmi": 20, "otuz": 30, "kırk": 40, "elli": 50}
+_N = r"(\d+(?:[.,]\d+)?|%s)" % "|".join(_ONES)
+_IN = re.compile(r"\bin (?:about |like )?%s ?(min|hour|hr)\w*|"
+                 r"\b%s ?(dk|dakika|saat|sa)(?: ?(?:sonra|i[çc]inde)|['’]?ya\b)" % (_N, _N), re.I)
+_HALF = re.compile(r"\bin half an hour\b|\byar[ıi]m saat (?:sonra|i[çc]inde)", re.I)
+_DAY = re.compile(r"tomorrow|tmrw|\bnext\b|\bday\b|daily|every|(?:mon|tues|wednes|thurs|fri|satur|sun)day|morning|yar[ıi]n|[öo]b[üu]r|"
+                  r"\bg[üu]n|ertesi|haftaya|pazartesi|sal[ıi]|[çc]ar[şs]amba|per[şs]embe|cuma|pazar|sabah|\d{1,2}[./]\d{1,2}[./]|"
+                  r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|ocak|[şs]ubat|mart|nisan|may[ıi]s|haziran|temmuz|"
+                  r"a[ğg]ustos|eyl[üu]l|ekim|kas[ıi]m|aral[ıi]k", re.I)
+
+
+def _how_long(seconds):
+    m = round(max(0, seconds) / 60)
+    return "%d min" % m if m < 120 else "%d h %02d min" % divmod(m, 60) if m < 2880 else "%d days" % (m // 1440)
+
+
+def _in_minutes(text):
+    """"call me in two minutes", "3 dk sonra ara": how many, when he names exactly one such time."""
+    hits = [(a or c, b or d) for a, b, c, d in _IN.findall(text)]
+    if _HALF.search(text):
+        return 30 if not hits else None
+    if len(hits) != 1:
+        return None
+    n, unit = hits[0]
+    n = float(n.replace(",", ".")) if n[0].isdigit() else _ONES.get(n.lower())
+    return n and n * (1 if unit.lower() in ("min", "dk", "dakika") else 60)
+
+
+def _not_what_he_said(dt, now):
+    """31 Dec, 21:28: "call me in a minute" was past by the time it was set, the model took the same time of the next day, and his phone
+    rang 24 hours later about the milk. So the time is held against his own words."""
+    from .. import brain
+    text = brain.CURRENT.get("text", "") or ""
+    away, said = (dt - now).total_seconds() / 60, _in_minutes(text)
+    if _DAY.search(text):
+        return ""
+    if said and away > said + 12 * 60:
+        return "FAILED - not set: that is %s away, but he said in %g minutes. Call this again with when=\"+%g\"." % (
+            _how_long(away * 60), said, said)
+    if 22 * 60 < away <= 24 * 60 and re.search(r"\d", text):
+        return ("FAILED - not set: that is tomorrow, %s from now, and he has named no day. If that time has only just passed, use \"+0\"; "
+                "otherwise ask him whether he means tomorrow." % _how_long(away * 60))
+    return ""
 
 
 def remind_at(place: str, text: str, leaving: bool = False, call: bool = False) -> str:
@@ -226,8 +281,9 @@ def start(ctx):
 _ABOUT_TASKS = re.compile(r"\b(?:tasks?|to-?dos?|to do list|g[öo]rev(?:im|ler\w*)?|yap[ıi]lacak\w*)\b", re.I)
 AHEAD = [(lambda text: bool(_ABOUT_TASKS.search(text)), list_tasks)]      # 31 Dec: "what are my next tasks?" was answered with his exams
 TOOLS = [set_reminder, remind_at, list_reminders, cancel_reminder, add_task, list_tasks, complete_task]
-RULE = ("REMINDERS AND TASKS: set a reminder or add a task only when he clearly asks for one. Work out the exact "
-        "local date and time from the current time below. \"When I get home\" and the like is remind_at, not a guessed time.")
+RULE = ("REMINDERS AND TASKS: set a reminder or add a task only when he clearly asks for one. \"In N minutes\" is when=\"+N\"; "
+        "otherwise work out the exact local date and time from the current time below. Say the day when it is not today. "
+        "\"When I get home\" and the like is remind_at, not a guessed time.")
 CLAIMS = [claim(r"reminders?|remind", {"set_reminder", "remind_at", "cancel_reminder", "list_reminders"}),
           (re.compile(r"\bI(?:'ll| will| am going to) (?:call|phone|ring|wake) you\b|"
                       r"\b(?:sizi|seni)\b[^.!?\n]{0,40}\b(?:arar|arayaca[ğg]|uyand[ıi]r(?:[ıi]r|aca[ğg]))[ıi]m\b", re.I),

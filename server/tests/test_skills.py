@@ -634,7 +634,7 @@ def test_reminder_is_sent_once_and_retried_if_whatsapp_is_down():
 
 
 def test_reminder_rejects_past_and_bad_times_and_text_ids():
-    assert reminders.set_reminder("2020-01-01T10:00", "x").startswith("Error")
+    assert reminders.set_reminder("2020-01-01T10:00", "x").startswith("FAILED - not set")
     assert reminders.set_reminder("tomorrow 10", "x").startswith("Error")
     future = (datetime.datetime.now(config.TZ) + datetime.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
     rid = int(reminders.set_reminder(future, "x").split()[1])
