@@ -225,8 +225,9 @@ def at_shop(st, now):
         return None
     for p in st["places"]:
         if at and at["name"] == p["name"]:
-            if where._metres(p, stay) < 45 + stay["acc"] / 2 or ph.get("walked", [None, 0])[1] < stay["since"] - 1500:
-                return None
+            home, walked = where._metres(p, stay), ph.get("walked", [None, 0])[1] > stay["since"] - 1500
+            if home < 45 + stay["acc"] / 2 or not walked and home < where.NEAR + stay["acc"] / 2:
+                return None                                             # (an app that does not tell about walking: only farther away)
     return near[0][1]
 
 

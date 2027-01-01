@@ -83,11 +83,11 @@ func TestJarvisIsAskedOnTheCallChannel(t *testing.T) {
 		t.Error(len(r), err)
 	}
 	p := &Phone{Tell: b.Called}
-	if say := p.told("begun", "him", time.Now().Add(-61*time.Second)); say != "I tried to reach you, sir." ||
-		fmt.Sprint(asked["/called"]) != "map[by:him event:begun seconds:61]" {
+	if say := p.told("begun", "him", time.Now().Add(-61*time.Second), true); say != "I tried to reach you, sir." ||
+		fmt.Sprint(asked["/called"]) != "map[by:him deaf:false event:begun seconds:61]" {
 		t.Error(say, asked["/called"])
 	}
-	if (&Phone{}).told("over", "him", time.Now()) != "" {
+	if (&Phone{}).told("over", "him", time.Now(), true) != "" {
 		t.Error("nobody to tell")
 	}
 	if _, err := b.Say(ctx, "bad"); err == nil || !strings.Contains(err.Error(), "no voice") {

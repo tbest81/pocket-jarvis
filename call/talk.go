@@ -28,9 +28,10 @@ var (
 	patience = 25 * time.Second // he says nothing for so long: "Are you still there?", and after as much again he hangs up
 	soon     = 3 * time.Second  // an answer that takes longer is announced (at 1.8 s the announcement itself was what he waited for)
 	again    = 15 * time.Second
-	atMost   = 40 * time.Minute // a call that nobody ended
-	tail     = 700 * time.Millisecond
-	echoes   = 400 * time.Millisecond // his own last word can still come back
+	atMost   = 40 * time.Minute        // a call that nobody ended
+	hollow   = 5 * time.Second         // so long after Jarvis has spoken a line over which nothing at all has come is given up
+	tail     = 1300 * time.Millisecond // (700 ms cut off his last word)
+	echoes   = 400 * time.Millisecond  // his own last word can still come back
 )
 
 // Talk is one conversation on the phone.
@@ -43,6 +44,8 @@ type Talk struct {
 	myself atomic.Int32 // how often he has heard himself on his phone's loudspeaker
 	turn   int          // which of the waits comes next
 	next   string       // what he said while Jarvis was still speaking, already written down
+	deaf   func() bool  // has nothing at all come from him over this line yet? nil: nobody can tell
+	second bool         // this call was made because the last one was deaf
 	mu     sync.Mutex
 	stock  map[string][]float32 // sentences whose sound lies ready
 }
@@ -127,6 +130,11 @@ const (
 	unheard = "I could not hear that, sir. Once more, please."
 )
 
+var ( // a line that carries only one way; English, Turkish
+	oneWay = [2]string{"I cannot hear you, sir. I am ringing you again.", "Sizi duyamıyorum efendim. Tekrar arıyorum."}
+	again2 = [2]string{"I still cannot hear you, sir. Please write to me.", "Sizi hâlâ duyamıyorum efendim. Bana yazın lütfen."}
+)
+
 var ( // English, Turkish; the first ones take turns
 	waits = [][2]string{{"One moment, sir.", "Bir saniye efendim."}, {"Let me check, sir.", "Bakıyorum efendim."}}
 	still = [2]string{"Still on it, sir.", "Hâlâ bakıyorum efendim."}
@@ -149,23 +157,40 @@ func (t *Talk) ready(text string) []float32 {
 	return t.stock[text]
 }
 
-// Run speaks first and then answers until one of them hangs up. ctx ends with the call.
-func (t *Talk) Run(ctx context.Context, first string) {
+// Run speaks first and then answers until one of them hangs up. ctx ends with the call. false: the line carried nothing of his.
+func (t *Talk) Run(ctx context.Context, first string) bool {
 	ctx, stop := context.WithTimeout(ctx, atMost)
 	defer stop()
 	go t.listen(ctx)
 	go func() { // made while he hears the first sentence, so that they are there at once
-		for _, s := range append(slices.Concat(waits[0][:], waits[1][:], still[:]), there) {
+		for _, s := range append(slices.Concat(waits[0][:], waits[1][:], still[:]), there, bye[0], bye[1]) {
 			_ = t.Prepare(ctx, s)
 		}
 	}()
 	t.say(ctx, first)
-	asked := false
+	asked, works, over := false, true, false // over: both have said goodbye
 	for ctx.Err() == nil {
 		text := t.next
 		if t.next = ""; text == "" {
-			h, came := t.wait(ctx, patience)
+			long, silent := patience, t.deaf != nil && t.deaf()
+			if silent {
+				long = hollow
+			}
+			h, came := t.wait(ctx, long)
 			if ctx.Err() != nil {
+				break
+			}
+			if !came && silent {
+				if !t.deaf() {
+					continue // it has only just opened
+				}
+				words := oneWay
+				if t.second {
+					words = again2
+				}
+				log.Println("not a sound of his has come over this line")
+				t.say(ctx, words[index(turkish(first))])
+				works = false
 				break
 			}
 			if !came {
@@ -189,17 +214,27 @@ func (t *Talk) Run(ctx context.Context, first string) {
 		asked = false
 		if end := goodbye(text); end != "" {
 			t.say(ctx, end)
-			if t.next == "" {
-				break
+			if t.next == "" { // his last word is still on its way; does he have one more thing?
+				h, came := t.wait(ctx, tail)
+				if came {
+					t.next, _ = t.write(ctx, h)
+				}
+				if t.next == "" || goodbye(t.next) != "" {
+					over = true
+					break
+				}
 			}
 			continue
 		}
 		t.answer(ctx, text)
 	}
 	if ctx.Err() == nil {
-		time.Sleep(tail) // the last word is still on its way
+		if !over {
+			time.Sleep(tail)
+		}
 		t.line.Hangup()
 	}
+	return works
 }
 
 // wait for the end of what he says; false: he has said nothing for so long.
@@ -457,8 +492,8 @@ func halves(text string) []string {
 
 var (
 	farewell = regexp.MustCompile(`(?i)^\W*(?:(?:ok(?:ay)?|alright|all right|thanks?(?: you)?|thank you|that'?s (?:all|it)|tamam\w*|sağ ?ol|teşekkür\w*|hadi|jarvis|sir|kanka|for now|then|o zaman)\W+)*` +
-		`(?:good ?bye|bye(?: ?bye)?|see you(?: later| soon| tomorrow)?|(?:talk|speak) to you (?:later|soon|tomorrow)|good ?night|hang up|you can hang up|end the call` +
-		`|that'?s (?:all|it)|görüşürüz|görüşmek üzere|hoşça ?kal|kendine iyi bak|iyi geceler|kapat(?:abilirsin|ıyorum)?|telefonu kapat\w*|bay ?bay)` +
+		`(?:good ?bye|good ?b[ou]y|bye(?: ?bye)?|see you(?: later| soon| tomorrow)?|(?:talk|speak) to you (?:later|soon|tomorrow)|good ?night|hang up|you can hang up|end the call` +
+		`|that'?s (?:all|it)|görüşürüz|görüşmek üzere|güle güle|hoşça ?kal|kendine iyi bak|iyi geceler|kapat(?:abilirsin|ıyorum)?|telefonu kapat\w*|bay ?bay)` +
 		`(?:\W+(?:jarvis|sir|kanka|then|now|for now|thanks?|thank you|sağ ?ol|teşekkür\w*|o zaman|bye|görüşürüz))*\W*$`)
 	theirs = regexp.MustCompile(`(?i)[çğıİşöü]|\b(?:bir|ne|nas[iı]l|var|yok|bana|benim|mi|mu|bu|su|ile|icin|bak|tamam|kanka|saat|yarin|bugun|hava)\b`)
 	nod    = regexp.MustCompile(`(?i)^\W*(?:(?:yes|yeah|yep|right|exactly|true|h+m+|m+h+m+|uh ?huh|aha|evet|aynen|doğru|hı ?hı)\W*)+$`)
@@ -466,6 +501,8 @@ var (
 	hush   = regexp.MustCompile(`(?i)^\W*(?:(?:stop|wait|enough|quiet|shut up|never ?mind|forget it|cancel|ok|okay|alright|dur|bekle|sus|yeter|boş ?ver|vazgeç\w*|tamam\w*|jarvis|sir|kanka)\W*)+$`)
 	night  = regexp.MustCompile(`(?i)good ?night|iyi geceler`)
 )
+
+var bye = [2]string{"Goodbye, sir.", "Görüşürüz efendim."}
 
 func turkish(text string) bool { return theirs.MatchString(text) }
 
@@ -479,9 +516,9 @@ func goodbye(text string) string {
 	case tr && n:
 		return "İyi geceler efendim."
 	case tr:
-		return "Görüşürüz efendim."
+		return bye[1]
 	case n:
 		return "Good night, sir."
 	}
-	return "Goodbye, sir."
+	return bye[0]
 }

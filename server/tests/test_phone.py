@@ -479,6 +479,17 @@ def calls(line, monkeypatch):
     storage.save(phone.CALLS, [])
 
 
+def test_a_call_that_carried_only_one_voice(line, monkeypatch):
+    """1 Jan: he said goodbye into a line that brought nothing of his. The calling program rings again; he knows it everywhere."""
+    storage.save(phone.CALLS, [])
+    line.answer = (True, "", True)
+    phone._write({"t": time.time(), "by": "jarvis", "why": "his reminder: test", "say": "Test.", "answered": True})
+    phone._route_called({"event": "over", "by": "jarvis", "seconds": 14, "deaf": True})
+    assert "answered, 14 seconds; you could not hear him, the line carried only your voice, so you rang again" in phone.NOW()
+    phone._route_called({"event": "over", "by": "jarvis", "seconds": 40, "deaf": False})
+    assert "answered, 14 seconds; you" in phone.NOW()
+
+
 def _over(by, seconds):
     return phone._route_called({"event": "over", "by": by, "seconds": seconds})
 

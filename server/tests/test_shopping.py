@@ -382,3 +382,26 @@ def test_he_does_not_only_say_it():
     assert brain._violation("sütüm bitmiş", "Milk is on your shopping list, sir, added.", [])
     assert not brain._violation("sütüm bitmiş", "Milk is on your shopping list, sir, added.", ["need_to_buy"])
     assert time.time() > 0
+
+
+def test_his_real_supermarket(town, phone):                                                # noqa: F811
+    """1 Jan: the nearest one is 190 m from his home. Home is only left at 240 m, so he would have been at home while he shopped."""
+    storage.save(shopping.SHOPS, {"900 140": {"t": phone.now + 9e6, "rows": [
+        {"name": "Mercato", "kind": "supermarket", "hours": "", "street": "", "box": [HOUSE[0] + 190 * M, HOUSE[1]] * 2}]}})
+    reminders.remind_at("home", "put the milk into the fridge")
+    shopping.need_to_buy("milk")
+    phone.clock("17:55").says("sensor.phone_detected_activity", "walking")
+    for clock, off in (("18:00", 185), ("18:02", 195)):
+        assert phone.clock(clock).fix(HOUSE, off, 20)["name"] == "home"
+    assert town.look("18:03") == ["🛒 You are at Mercato, sir. You still need: milk."]
+    assert phone.clock("18:04").fix(HOUSE, 190, 20)["name"] is None and "standing in or next to Mercato" in shopping.NOW()
+    assert phone.clock("18:20").fix(HOUSE, 30, 20)["name"] == "home"
+    assert "Reminder, sir: put the milk into the fridge" in town.look()
+
+
+def test_a_position_that_is_wrong_for_long_is_no_walk(phone):                              # noqa: F811
+    phone.clock("20:00").fix(HOUSE)
+    where.name_this_place("home")
+    phone.clock("20:01").says("sensor.phone_detected_activity", "still")
+    for minute in range(10):
+        assert phone.clock("23:%02d" % (10 + minute)).fix(HOUSE, 170, 30)["name"] == "home"

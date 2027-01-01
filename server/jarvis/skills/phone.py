@@ -7,7 +7,8 @@ asked to be called for ("call me at seven", "wake me up at eight") rings at its 
 
 Every call is written down (calls.json), and the last ones stand in every prompt: he knows on WhatsApp and on the laptop that he rang, why,
 and whether he was answered. The words themselves are in the common history already.
-  POST /called {"event": "begun" / "over", "by": "him" / "jarvis", "seconds"} -> {"say"?}   (from call/phone.go)"""
+  POST /called {"event": "begun" / "over", "by": "him" / "jarvis", "seconds", "deaf"} -> {"say"?}   (from call/phone.go;
+  deaf: nothing of his came over the line, and the program rings once more by itself)"""
 import datetime
 import json
 import re
@@ -76,6 +77,8 @@ def _route_called(req):
             for r in reversed(rows):
                 if r["answered"] and r["by"] == req.get("by"):
                     r.setdefault("secs", int(req.get("seconds") or 0))
+                    if req.get("deaf"):
+                        r["deaf"] = True
                     break
             storage.save(CALLS, rows)
         return {}
@@ -94,7 +97,8 @@ def NOW():
             break
         when = datetime.datetime.fromtimestamp(r["t"], config.TZ)
         day = "" if when.date() == datetime.datetime.fromtimestamp(now, config.TZ).date() else "yesterday "
-        long = "" if "secs" not in r else ", %s" % ("%d min" % round(r["secs"] / 60) if r["secs"] >= 90 else "%d seconds" % r["secs"])
+        deaf = "; you could not hear him, the line carried only your voice, so you rang again" if r.get("deaf") else ""
+        long = ("" if "secs" not in r else ", %d min" % round(r["secs"] / 60) if r["secs"] >= 90 else ", %d seconds" % r["secs"]) + deaf
         out.append(day + when.strftime("%H:%M ") + (
             "he phoned you" + long if r["by"] == "him" else "you phoned him (%s), he %s%s" % (
                 r["why"], "answered" if r["answered"] else "did not answer", long)))

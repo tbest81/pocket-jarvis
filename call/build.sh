@@ -27,6 +27,10 @@ from=$(printf '%s' "$got" | sed -n 's/^[[:space:]]*"Dir": "\(.*\)",\{0,1\}$/\1/p
 cp -r "$from" meowcaller && chmod -R u+w meowcaller
 grep -rl --include='*.go' polymorfa meowcaller | xargs sed -i 's#github.com/polymorfa/hypermeow#go.mau.fi/whatsmeow#g'
 if grep -rq --include='*.go' polymorfa meowcaller; then echo "the calling library still needs the copy"; exit 1; fi
+# and it learns to say which relay it sits on (library/own_relay.go tells why)
+cp "$HERE/library/own_relay.go" meowcaller/
+sed -i 's/^\te\.onRelay(callID, ack)$/&\n\te.tellOwnRelay(callID, ack)/' meowcaller/engine.go
+[ "$(grep -c 'e\.tellOwnRelay(callID, ack)' meowcaller/engine.go)" = 1 ] || { echo "the calling library looks different than expected"; exit 1; }
 (cd meowcaller && go mod edit -droprequire github.com/polymorfa/hypermeow -droprequire github.com/polymorfa/libsignal-protocol-go)
 low go get "go.mau.fi/whatsmeow@$WHATSMEOW"
 low go test -p 1 . >/tmp/jarvis_call_tests.log 2>&1 || { tail -30 /tmp/jarvis_call_tests.log; echo "TESTS FAILED - nothing was changed"; exit 1; }

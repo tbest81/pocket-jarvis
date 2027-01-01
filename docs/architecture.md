@@ -297,6 +297,10 @@ How it behaves:
   before; its reading counts and the model is told both. It can answer no question about money and bring in no trade command: then Scribe's
   words stay (`voice.on_the_phone`).
 - 25 seconds of silence: "Are you still there, sir?"; as long again, and Jarvis says goodbye and hangs up. "Goodbye" ends it at once.
+- The one who calls has to tell which of WhatsApp's relays he sits on. The library did that only for calls it takes, so when his phone chose
+  another one he heard Jarvis and nothing of his came back (1 Jan). `library/own_relay.go` adds it, as whatsapp-rust does (#1098).
+  Should a line still carry only one way, Jarvis says after a few seconds that he cannot hear him and rings once more by himself.
+- After "goodbye" he listens a moment longer: one more thing keeps the line open.
 - When WhatsApp unlinks it, the service stays down (exit code 3) instead of trying again and again; `deploy.sh call` links it anew.
 
 `skills/phone.py` has the command ("call me", "beni ara") and `ring(say)` for everything that wants to phone him. Two things do:
@@ -341,7 +345,7 @@ phone app --https--> Tailscale Funnel --> tailscaled --> 127.0.0.1:8123 Home Ass
 
 `where.py` keeps the last position, when he was where (two weeks, no track), and when the screen was on (two days). A place is one he has
 named: "this is home", "burası okul", or `name_this_place`. Arriving takes being within 120 m, leaving 240 m, so a jumping position does not
-send him out. His sleep is the longest time of at least three hours from the evening on in which neither phone nor laptop was used; a look at
+send him out. Three positions at the same spot outside the 120 m, after he has walked, count as leaving too: his supermarket is 190 m away. His sleep is the longest time of at least three hours from the evening on in which neither phone nor laptop was used; a look at
 the clock does not count. What is known stands in every prompt (`NOW`), questions about it read `his_phone` ahead, and the Today box of the
 window shows it. The street is asked of OpenStreetMap, only when he asks where he is. "Don't follow my phone" stops it and deletes it.
 

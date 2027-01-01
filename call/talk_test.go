@@ -341,14 +341,26 @@ func TestEarsOnALongSentence(t *testing.T) {
 }
 
 func TestOneMoreThing(t *testing.T) {
-	m := &man{replies: map[string]string{"no wait, the weather": "It is clear, two degrees."}}
+	for _, later := range []float64{1.9, 2.3, 2.8, 3.3} { // into the goodbye, and into the moment after it
+		m := &man{replies: map[string]string{"no wait, the weather": "It is clear, two degrees."}}
+		call(t, m, func(over <-chan struct{}) {
+			m.says("goodbye", 600)
+			after(later)
+			m.says("no wait, the weather", 900)
+			after(8)
+			if m.got(t, "no wait, the weather"); m.gone(over) || !m.spoke("It is clear") {
+				t.Error("he hung up in the middle of it", later)
+			}
+		})
+	}
+	m := &man{}
 	call(t, m, func(over <-chan struct{}) {
 		m.says("goodbye", 600)
-		after(2.3)
-		m.says("no wait, the weather", 900)
-		after(8)
-		if m.got(t, "no wait, the weather"); m.gone(over) || !m.spoke("It is clear") {
-			t.Error("he hung up in the middle of it")
+		after(3)
+		m.says("bye bye", 500) // he says it twice, and is not answered twice
+		after(3)
+		if !m.gone(over) || !m.hung || m.heardMS() > 60*float64(len(hello)+2*len(bye[0])) {
+			t.Error("goodbye and goodbye", m.heardMS())
 		}
 	})
 }
@@ -546,26 +558,30 @@ func TestHisOwnEchoDoesNotStopHim(t *testing.T) {
 	}
 }
 
-func TestALineThatStaysSilent(t *testing.T) {
-	for _, comes := range []float64{-1, 0, 2, 10} { // after how long his first sound is there; -1: never
-		m := &man{silent: true}
+func TestALineThatStaysSilent(t *testing.T) { // 1 Jan: he said goodbye three times into a line that carried only Jarvis
+	for i, comes := range []float64{-1, 0, 2, 6, -1} { // after how long his first sound is there; -1: never
+		m, works := &man{silent: true}, true
 		synctest.Test(t, func(t *testing.T) {
 			ctx, end := context.WithCancel(context.Background())
 			m.end = end
 			talk, ready, over := NewTalk(m, m), make(chan struct{}), make(chan struct{})
 			go m.line(ctx, talk)
-			go func() { converse(ctx, talk, ready, hello); close(over) }()
+			talk.second = i == 4
+			go func() { works = converse(ctx, talk, ready, hello); close(over) }()
 			if comes >= 0 {
 				after(comes)
 				close(ready)
 			}
-			after(6)
+			after(6.5)
 			if !m.spoke(hello) || m.heardMS() < 900 {
 				t.Error("he answered and heard nothing", comes)
 			}
-			after(20.5)
-			if m.gone(over) == (comes >= 0) {
-				t.Error("a dead line ends, a working one does not", comes)
+			after(13)
+			if gone := m.gone(over); gone == (comes >= 0) || gone && works {
+				t.Error("a deaf line ends, a working one does not", comes, works)
+			}
+			if m.spoke(oneWay[0]) != (i == 0) || m.spoke(again2[0]) != (i == 4) {
+				t.Error("what he is told about it", comes, m.said)
 			}
 			end()
 			<-over
@@ -575,7 +591,7 @@ func TestALineThatStaysSilent(t *testing.T) {
 
 func TestWords(t *testing.T) {
 	for w, want := range map[string]string{
-		"Goodbye.": "Goodbye, sir.", "okay, bye bye": "Goodbye, sir.", "That's all, thank you.": "Goodbye, sir.", "Görüşürüz kanka": "Görüşürüz efendim.",
+		"Goodbye.": "Goodbye, sir.", "Good boy.": "Goodbye, sir.", "güle güle": "Görüşürüz efendim.", "he is a good boy": "", "okay, bye bye": "Goodbye, sir.", "That's all, thank you.": "Goodbye, sir.", "Görüşürüz kanka": "Görüşürüz efendim.",
 		"tamam görüşürüz": "Görüşürüz efendim.", "Good night, Jarvis.": "Good night, sir.", "İyi geceler.": "İyi geceler efendim.", "you can hang up": "Goodbye, sir.",
 		"trade kapat DOGE": "", "close the DOGE trade": "", "say goodbye to Adam for me": "", "what's the weather": "", "tamam": "", "okay": "",
 		"is that all for tomorrow": "", "kapat şu müziği": "", "": ""} {

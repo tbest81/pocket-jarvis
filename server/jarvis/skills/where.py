@@ -141,7 +141,7 @@ def _moved(st, fix):
     st["fix"] = fix
     _stands(st, fix)
     here = _place(st, fix)
-    if at and at["name"] and here != at["name"] and _place(st, fix, 2.0) == at["name"]:
+    if at and at["name"] and here != at["name"] and _place(st, fix, 2.0) == at["name"] and not _gone(st, at["name"]):
         here = at["name"]
     if at and at["name"] == here and (here or _metres(at, fix) <= NEAR + min(fix["acc"], 150)):
         at["to"] = fix["t"]
@@ -168,6 +168,15 @@ def _stands(st, fix):
         stay.update({k: stay[k] + (fix[k] - stay[k]) / n for k in ("lat", "lon", "acc")}, n=n, to=fix["t"])
     else:
         st["stay"] = {"lat": fix["lat"], "lon": fix["lon"], "acc": fix["acc"], "n": 1, "since": fix["t"], "to": fix["t"]}
+
+
+def _gone(st, name):
+    """He stands outside a place, but not far from it (1 Jan: his supermarket is 190 m from home). A position that jumps does not come
+    back to the same wrong spot three times, and he has walked there."""
+    stay, ph = st["stay"], st["phone"]
+    far = min(_metres(p, stay) for p in st["places"] if p["name"] == name) > NEAR + stay["acc"] / 2
+    walks = "move" not in ph or ph.get("walked", [None, 0])[1] > stay["since"] - 1800
+    return far and walks and stay["n"] >= 3 and stay["to"] - stay["since"] >= 120
 
 
 def _weight(acc):

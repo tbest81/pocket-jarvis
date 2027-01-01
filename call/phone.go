@@ -18,7 +18,6 @@ import (
 const (
 	ringing = 45 * time.Second // how long it rings on his phone
 	opening = 4 * time.Second  // from "answered" to the first sound of his: a silent phone may send none, then Jarvis speaks first
-	dead    = 25 * time.Second // and when there is still none after this, the line is not working
 )
 
 // Phone calls the owner, and nobody else, and answers only him.
@@ -38,11 +37,11 @@ type Phone struct {
 	Tell func(event map[string]any) string
 }
 
-func (p *Phone) told(event, by string, since time.Time) string {
+func (p *Phone) told(event, by string, since time.Time, works bool) string {
 	if p.Tell == nil {
 		return ""
 	}
-	return p.Tell(map[string]any{"event": event, "by": by, "seconds": int(time.Since(since).Seconds())})
+	return p.Tell(map[string]any{"event": event, "by": by, "seconds": int(time.Since(since).Seconds()), "deaf": !works})
 }
 
 // Looked: he has read or written something in the chat. That tells whether he can have seen a message of Jarvis's; which message
@@ -128,7 +127,18 @@ func (p *Phone) Busy() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.busy }
 type Silent struct{ error }
 
 // Ring calls him and says the sentence when he answers. It comes back when he has answered or will not.
-func (p *Phone) Ring(say string) error {
+func (p *Phone) Ring(say string) error { return p.ring(say, false) }
+
+// back rings once more after a call in which he could not be heard.
+func (p *Phone) back(say string) {
+	time.Sleep(2 * time.Second) // his phone has to be done with the last one
+	if err := p.ring(say, true); err != nil {
+		log.Println("the second call:", err)
+	}
+}
+
+// ring: second means that this call was made because in the last one nothing of his came through.
+func (p *Phone) ring(say string, second bool) error {
 	if !p.take() {
 		return Silent{errors.New("there is a call already")}
 	}
@@ -136,6 +146,7 @@ func (p *Phone) Ring(say string) error {
 	soonest, stop := context.WithTimeout(ctx, 40*time.Second)
 	defer stop()
 	talk := NewTalk(nil, p.mind)
+	talk.second = second
 	if err := talk.Prepare(soonest, say); err != nil { // without a voice it would ring for nothing
 		p.free()
 		end(nil)
@@ -171,34 +182,35 @@ func (p *Phone) Ring(say string) error {
 	log.Println("he answered")
 	go func() {
 		begun := time.Now()
-		converse(ctx, talk, ready, say)
+		works := converse(ctx, talk, ready, say)
 		end(nil)
 		p.free()
-		p.told("over", "jarvis", begun)
+		p.told("over", "jarvis", begun, works)
+		if !works && !second {
+			p.back(say)
+		}
 	}()
 	return nil
 }
 
 // converse begins when the line is open. ready: the first sound of his has come.
-func converse(ctx context.Context, talk *Talk, ready <-chan struct{}, say string) {
+func converse(ctx context.Context, talk *Talk, ready <-chan struct{}, say string) bool {
+	talk.deaf = func() bool {
+		select {
+		case <-ready:
+			return false
+		default:
+			return true
+		}
+	}
 	select {
 	case <-ready:
 	case <-ctx.Done():
-		return
+		return true
 	case <-time.After(opening):
 		log.Println("no sound from him yet, Jarvis begins")
 	}
-	silent := time.AfterFunc(dead-opening, func() {
-		select {
-		case <-ready:
-		case <-ctx.Done():
-		default:
-			log.Println("no sound has come over this line at all")
-			talk.line.Hangup()
-		}
-	})
-	defer silent.Stop()
-	talk.Run(ctx, say)
+	return talk.Run(ctx, say)
 }
 
 // pickUp answers his own call.
@@ -207,7 +219,13 @@ func (p *Phone) pickUp(call *meowcaller.Call) {
 		_ = call.Reject()
 		return
 	}
-	defer p.free()
+	hello, works := "", true
+	defer func() {
+		p.free()
+		if !works {
+			p.back(hello)
+		}
+	}()
 	ctx, end := context.WithCancel(context.Background())
 	defer end()
 	log.Println("he calls")
@@ -216,15 +234,16 @@ func (p *Phone) pickUp(call *meowcaller.Call) {
 	call.OnReady(sync.OnceFunc(func() { close(ready) }))
 	talk := NewTalk(liveLine{call}, p.mind)
 	call.Receive(meowcaller.SinkFunc(talk.Frame))
-	hello, begun := p.told("begun", "him", time.Now()), time.Now()
+	begun := time.Now()
+	hello = p.told("begun", "him", begun, true)
 	if hello == "" {
 		hello = "Yes, sir?"
 	}
 	_ = talk.Prepare(ctx, hello)
-	defer p.told("over", "him", begun)
+	defer func() { p.told("over", "him", begun, works) }()
 	if err := call.Answer(); err != nil {
 		log.Println("it could not be answered:", err)
 		return
 	}
-	converse(ctx, talk, ready, hello)
+	works = converse(ctx, talk, ready, hello)
 }
