@@ -291,7 +291,7 @@ def rows():
     out.append(("At %s since" % at["name"] if at["name"] else "Out since", _clock(at["since"] if at["name"] else _left(st))))
     slept = night(st)
     if slept:
-        out.append(("Slept", _long(slept[1] - slept[0])))
+        out.append(("Slept", "about %g h" % (round((slept[1] - slept[0]) / 1800) / 2)))      # it is told by screens, not by him
     return out
 
 

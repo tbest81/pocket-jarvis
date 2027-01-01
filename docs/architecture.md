@@ -300,7 +300,8 @@ How it behaves:
 - The one who calls has to tell which of WhatsApp's relays he sits on. The library did that only for calls it takes, so when his phone chose
   another one he heard Jarvis and nothing of his came back (1 Jan). `library/own_relay.go` adds it, as whatsapp-rust does (#1098).
   Should a line still carry only one way, Jarvis says after a few seconds that he cannot hear him and rings once more by himself.
-- While he is on the phone "yes, Jarvis" does not wake the laptop: `GET /status` has `on_call`, and the window asks every second.
+- "Yes, Jarvis" does not wake the laptop: the detector takes it for a call, but then the written words are looked at (`speech_text.call_only`),
+  and without "hey" before the name it was none. While he is on the phone nothing wakes it at all: `GET /status` has `on_call`, and the window asks every second.
 - After "goodbye" he listens a moment longer: one more thing keeps the line open.
 - When WhatsApp unlinks it, the service stays down (exit code 3) instead of trying again and again; `deploy.sh call` links it anew.
 
@@ -326,6 +327,16 @@ may have switched them off, and nobody is called for that reason.
 
 meowcaller speaks WhatsApp's calls and is written for a copy of whatsmeow; `build.sh` puts it on the original library. There is no official
 way for a program to call somebody on WhatsApp, so an update on their side can break it; then he is told in text that it did not work.
+
+## One picture of his life (`skills/life.py`)
+
+Before every answer the model sees `HIS LIFE`: how he slept, where he was, what he did at the laptop, the calls, what Jarvis wrote to him by
+himself, what he said since yesterday morning that is no longer among the last twelve exchanges, and what lies ahead (reminders, alarm,
+appointments, exams, tasks, study hours, the weather outside). Nothing is collected for it; each skill keeps its part and `life.py` puts them
+side by side. A broken part is left out. Questions about his day go to a strong model, "thanks" to none at all.
+
+His time at the laptop is only known while the Jarvis app is open there. `activity.seen()` says how long that was; when it was less than
+60 % of the time since he first opened it, no time is named anywhere (1 Jan: a whole evening at the laptop had become "2 minutes").
 
 ## Where he is (`home/`, `skills/where.py`)
 

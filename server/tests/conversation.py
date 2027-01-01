@@ -3,7 +3,7 @@
 
 Run on the server as root:   bash deploy.sh try
 Nothing of it stays: the chat, the memory, the lists are put back, and the reminders it has set are taken out again. Nobody is called, no
-message is sent, and neither trades nor the laptop are touched. While it runs (two or three minutes) he should be left alone."""
+message is sent, and neither trades nor the laptop are touched. While it runs (three minutes) he should be left alone."""
 import json
 import os
 import shutil
@@ -20,7 +20,7 @@ SAYS = [  # (where, what): None typed on WhatsApp, "pc-voice" aloud at the lapto
     (None, "call me in 90 minutes and say test"), (None, "yarın 9 da beni uyandır"),
     (None, "remind me to do the laundry when i get home"),
     (None, "what are my reminders"), (None, "hatırlatmaların hepsini iptal et"),
-    (None, "thanks"), (None, "bugün ne yaptım"), (None, "how is the weather tomorrow"), (None, "i'm bored"),
+    (None, "thanks"), (None, "bugün ne yaptım"), (None, "what's tomorrow"), (None, "how is the weather tomorrow"), (None, "i'm bored"),
     ("pc-voice", "what should i study tonight"), ("pc-voice", "how long until my next exam"), ("pc-voice", "çok yoruldum ya"),
     ("call", "what's the weather"), ("call", "did you call me today"), ("call", "yarın ne var"), ("call", "okay thank you")]
 
@@ -59,6 +59,7 @@ def main():
             except Exception as e:
                 reply = "### " + str(e)[:150]
             took.append(time.time() - t0)
+            time.sleep(3)                                     # Google counts the questions of a minute: he would never ask that fast
             print("%-5s %s\n %4.1fs  %s\n" % ({"pc-voice": "PC", "call": "TEL"}.get(via, "WA"), text, took[-1],
                                                 reply.replace("\n", "\n        ")), flush=True)
     finally:

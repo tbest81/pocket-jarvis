@@ -137,7 +137,7 @@ def test_how_long_he_slept(phone, monkeypatch):
     screen("03:10", "03:11", 1)                                                          # he looks at the clock
     screen("08:20", "08:40", 1)
     phone.fix(HOUSE)
-    assert "He slept about Tue 23:59 to 08:20, 8 h 21 min." in where.NOW() and ("Slept", "8 h 21 min") in where.rows()
+    assert "He slept about Tue 23:59 to 08:20, 8 h 21 min." in where.NOW() and ("Slept", "about 8.5 h") in where.rows()
     laptop = [[phone.day + 86400 - 60, phone.day + 86400 + 2 * 3600, "video", "x"]]          # until two he watched something on the laptop
     monkeypatch.setattr(activity, "_load", lambda: {"on": True, "days": {activity._day(phone.day + 86400): laptop}})
     a, b = where.night()

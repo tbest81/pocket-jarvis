@@ -212,3 +212,15 @@ def test_otherwise_it_is_said_to_the_end(m, speaks, monkeypatch, why):
     assert "cut" not in m.STATE and Speaker.made[0].end == "stop" and Speaker.made[0].blocks == 200 and speaks.fetched == ["one", "two"]
     assert bool(speaks.reads) is (why in ("nobody calls", "somebody else"))
     assert not [t for t in threading.enumerate() if t.name == "meanwhile"]
+
+
+@pytest.mark.parametrize("raw, counts", [
+    ("Hey Jarvis, play some music", 1), ("Hey, Jarvis.", 1), ("Jarvis, what time is it", 1), ("A Jarvis open YouTube", 1),
+    ("They Jarvis, stop", 1),
+    ("that was good. Hey Jarvis, next", 1), ("so I said that. Jarvis, next", 1), ("what is the weather", 1), ("", 1),
+    ("Yeah Jarvis, stop", 1),
+    ("Yes, Jarvis. How is the weather?", 0), ("Okay, Jarvis. Thank you. Goodbye.", 0), ("thank you Jarvis", 0), ("Evet Jarvis", 0),
+    ("I am working on my Jarvis now", 0), ("tamam jarvis", 0), ("bu Jarvis iyi", 0)])
+def test_only_hey_calls_him(m, raw, counts):
+    """1 Jan: "yes, Jarvis" into the phone woke the laptop. It must not, phone or no phone."""
+    assert m.call_only(raw) == (raw if counts else "")

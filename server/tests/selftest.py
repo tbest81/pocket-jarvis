@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Jarvis self-test: checks every feature of the RUNNING bot from the outside.
 
-Run on the server as root:   python3 /home/jarvis/tests/selftest.py
+Run on the server as root:   bash deploy.sh check
 Options:  --pc   also test the laptop link (needs the Jarvis app open on the laptop)
           --only NAME[,NAME]   run only some tests
 
@@ -24,7 +24,7 @@ import urllib.request
 BOT = "http://127.0.0.1:8765"
 DATA = "/home/jarvis/jarvis-data"
 RESTORE = ["history.json", "archive.jsonl", "memory.txt", "current_doc.json", "reminders.json", "tasks.json",
-           "price_alerts.json"]
+           "price_alerts.json", "shopping.json"]
 RESULTS = []
 REPLIES = []          # every reply of the current test; an error reply fails the test whatever else it checks
 ERROR_MARKERS = ("something went wrong", "brain error", "set-up is broken", "cannot reach my language model",
@@ -75,7 +75,10 @@ def numbers(text):
 SPEED = {"crypto_price_bingx_usd": 12, "weather": 12, "web_search": 20, "bingx_balance": 15, "upcoming_dates": 12,
          "price_alert_created": 12, "price_alert_removed": 12, "reminder_created": 12, "reminder_cancelled": 12,
          "task_added": 12, "no_false_claims": 12, "usage_direct": 5, "health_direct": 5, "memory_command": 2, "close_doc": 2,
-         "voice_tts_stt": 15, "deep_answer_in_time": 45, "hud_status": 2, "pc_link": 30}
+         "where_he_is": 12, "nearest_shop": 12, "shopping_list": 12, "bought": 12, "call_in_minutes": 12,
+         "when_i_get_home": 12, "mail": 20,
+         "trade_state": 10, "knows_his_day": 20, "knows_tomorrow": 20, "voice_tts_stt": 15,
+         "deep_answer_in_time": 45, "hud_status": 2, "pc_link": 30}
 
 
 def check(name, ok, detail="", secs=None):
@@ -94,6 +97,79 @@ def check(name, ok, detail="", secs=None):
 
 
 # ---------------------------------------------------------------- tests
+def t_services():
+    names = ["jarvis", "jarvis-wa", "jarvis-call", "jarvis-home", "tailscaled"]
+    got = subprocess.run(["systemctl", "is-active"] + names, capture_output=True, text=True).stdout.split()
+    bad = ", ".join("%s %s" % x for x in zip(names, got) if x[1] != "active")
+    check("services", got == ["active"] * 5, bad or ("all five run" if got else "systemd does not answer"))
+
+
+def t_calls():
+    d = json.loads(urllib.request.urlopen("http://127.0.0.1:8771/state", timeout=5).read())
+    check("phone_calls", d.get("connected"), "connected to WhatsApp" if d.get("connected") else "not connected")
+
+
+def t_home_assistant():
+    req = urllib.request.Request("http://127.0.0.1:8123/manifest.json",
+                                 headers={"X-Forwarded-For": "203.0.113.9", "X-Forwarded-Proto": "https"})
+    check("home_assistant", urllib.request.urlopen(req, timeout=5).status == 200, "lets the phone in")
+
+
+def t_where():
+    st = jload("where.json", {})
+    fix, now = st.get("fix") or {}, time.time()
+    heard = max([fix.get("t", 0)] + [v[1] for v in (st.get("phone") or {}).values()])
+    reply, s = ask("where am i")
+    known = (st.get("at") or {}).get("name")
+    check("where_he_is", fix and now - heard < 6 * 3600 and (not known or known in reply.lower() or "ev" in reply.lower()),
+          "phone heard %d min ago, place known to %d m, sensors: %s | %s" % (
+              (now - heard) / 60, fix.get("acc", 0), ", ".join(sorted(st.get("phone") or {})) or "none", reply[:60]), s)
+
+
+def t_shops():
+    n = sum(len(c["rows"]) for c in jload("shops.json", {}).values())
+    reply, s = ask("where is the nearest market")
+    check("nearest_shop", n > 0 and re.search(r"\d", reply), "%d shops known | %s" % (n, reply[:80]), s)
+
+
+def t_shopping():
+    reply, s = ask("selftest sütüm bitmiş")
+    there = [i["text"] for i in jload("shopping.json", {}).get("items", [])]
+    check("shopping_list", any("süt" in x.lower() for x in there), "%s | %s" % (", ".join(there), reply[:70]), s)
+    reply, s = ask("sütü aldım")
+    there = [i["text"] for i in jload("shopping.json", {}).get("items", [])]
+    check("bought", not any("süt" in x.lower() for x in there), reply[:80], s)
+
+
+def t_in_minutes():
+    before = {r["id"] for r in jload("reminders.json", [])}
+    reply, s = ask("call me in 90 minutes and say selftest")
+    new = [r for r in jload("reminders.json", []) if r["id"] not in before]
+    away = [(datetime.datetime.fromisoformat(r["when"]).timestamp() - time.time()) / 60 for r in new if "when" in r]
+    check("call_in_minutes", len(away) == 1 and 87 <= away[0] <= 91 and new[0].get("call"), "in %s min | %s" % (
+        ", ".join("%.0f" % a for a in away) or "-", reply[:80]), s)
+    reply, s = ask("remind me to check the selftest when i get home")
+    new = [r for r in jload("reminders.json", []) if r["id"] not in before and r.get("place") == "home"]
+    check("when_i_get_home", new, reply[:90], s)
+
+
+def t_mail():
+    reply, s = ask("do i have unread mails")
+    check("mail", reply and not re.search("fail|could not|permission", reply, re.I), "read" if reply else "", s)
+
+
+def t_trades():
+    reply, s = ask("trade durum")
+    check("trade_state", reply and "Bu komutu anlamadım" not in reply and "çalışmadı" not in reply, reply.splitlines()[0][:80], s)
+
+
+def t_day():
+    reply, s = ask("bugün ne yaptım")
+    check("knows_his_day", len(reply) > 60 and not reply.startswith("*Bugün"), reply[:140], s)
+    reply, s = ask("what's tomorrow")
+    check("knows_tomorrow", len(reply) > 40, reply[:140], s)
+
+
 def t_status():
     t0 = time.time()
     d = http("/status")
@@ -212,8 +288,9 @@ def t_pc():
     check("pc_link", "not reachable" not in reply.lower() and "failed" not in reply.lower(), reply[:90], s)
 
 
-TESTS = [t_status, t_crypto_price, t_weather, t_web_search, t_bingx, t_exams, t_price_alert, t_reminder, t_task,
-         t_honesty, t_usage, t_health, t_memory_cmd, t_close_doc, t_voice_roundtrip, t_deep_question]
+TESTS = [t_services, t_calls, t_home_assistant, t_where, t_shops, t_shopping, t_in_minutes, t_day, t_mail,
+         t_trades, t_status, t_crypto_price, t_weather, t_web_search, t_bingx, t_exams, t_price_alert, t_reminder,
+         t_task, t_honesty, t_usage, t_health, t_memory_cmd, t_close_doc, t_voice_roundtrip, t_deep_question]
 
 
 # ---------------------------------------------------------------- runner
@@ -236,6 +313,7 @@ def main():
             if only and name not in only:
                 continue
             del REPLIES[:]
+            time.sleep(3)                     # Google counts the questions of a minute: nobody would ask that fast
             try:
                 t()
             except Exception as e:

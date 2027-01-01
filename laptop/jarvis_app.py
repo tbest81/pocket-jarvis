@@ -31,7 +31,7 @@ from instance import LOCK_PORT, _bring_to_front, _show_requests, _wake_running_c
 from common import SERVER, SR, STATE, TO_SAY, bubble, log, recent  # noqa: E402,F401
 from server_link import ensure_tunnel, think, transcribe, tunnel_watchdog  # noqa: E402,F401
 from speech_text import (CLOSE_DOC_RE, HALLUC, NONSPEECH, SHORT_CMD_RE, WAKE_RE, YES_NO_RE,  # noqa: E402,F401
-                         _fix_misheard, _local_failed, _speakable, _tts_chunks, farewell, made_up)
+                         _fix_misheard, _local_failed, _speakable, _tts_chunks, call_only, farewell, made_up)
 import jarvis_hud
 try:
     import local_commands as lc
@@ -136,7 +136,7 @@ def _understood(sound, need, called):
         log("follow-up capture too quiet (%.3f), ignored" % peak)
         STATE["ui"] = "idle"
         return None
-    raw = transcribe(audio_mod.with_wake(sound), audio_mod.unsure()) if called else transcribe(sound)
+    raw = call_only(transcribe(audio_mod.with_wake(sound), audio_mod.unsure())) if called else transcribe(sound)
     if WAKE_RE.search(raw[:25] or ""):
         need = 1                   # "hey jarvis, ..." in the follow-up window is a new command
     before = r"^.{0,60}?" if called else r"^\s*(?:hey|hi|ok|okay)?[\s,]*"     # what was said just before the call goes too

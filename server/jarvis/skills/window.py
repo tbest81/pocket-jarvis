@@ -1,13 +1,10 @@
 """What the boxes of the laptop window show besides the numbers that change every second: his day, the course of his balance, and a small
 line for each price. Read rarely, in a thread of its own, and only for the eye: where a source fails its box stays without it."""
-import datetime
-import json
-import os
 import threading
 import time
 import urllib.parse
 
-from .. import brain, config, storage
+from .. import storage
 from ..log import log
 from . import activity, bingx, mail, market, shopping, weather, where
 
@@ -137,22 +134,6 @@ def _read_mail():
     _got["mail"] = (time.time(), mail.unread())
 
 
-def _questions():
-    """How often he has spoken to Jarvis today, wherever."""
-    path, today, n = config.data_path(brain.ARCHIVE), datetime.datetime.now(config.TZ).date().isoformat(), 0
-    try:
-        with open(path, "rb") as f:
-            f.seek(max(0, os.stat(path).st_size - 400000))
-            for line in f.read().decode("utf-8", "replace").splitlines():
-                try:
-                    n += json.loads(line)["t"][:10] == today
-                except (ValueError, KeyError, TypeError):
-                    continue                    # the first line may be cut in the middle
-    except FileNotFoundError:
-        pass
-    return n
-
-
 def _long(seconds):
     m = int(seconds / 60 + .5)
     return "%d min" % m if m < 60 else "%d h %02d min" % divmod(m, 60)
@@ -161,12 +142,11 @@ def _long(seconds):
 def _day():
     """[(name, value)] for the Today box."""
     tot, out = activity.totals(activity.spans()), where.rows() + shopping.rows()
-    if activity._load()["on"]:
+    if activity._load()["on"] and activity.seen()[1]:                  # never a time that was only seen in part (1 Jan: "2 min")
         out += [("Studied", _long(tot.get("study", 0))), ("At the laptop", _long(sum(tot.values())))]
         fun = sum(tot.get(k, 0) for k in ("video", "game", "social"))
         if fun >= 600:
             out.append(("Videos and games", _long(fun)))
-    out.append(("Questions to Jarvis", str(_questions())))
     t, now = _got["outside"]
     if now and time.time() - t < 7200:
         out.append(("Outside", "%d°, %s" % now[:2]))

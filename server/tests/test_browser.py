@@ -174,7 +174,7 @@ def test_turkish_is_answered_in_turkish(lap, text):
 
 @pytest.mark.parametrize("text", [
     "How is my home short?", "What does günaydın mean?", "play uzi dene", "one dollar", "is Beşiktaş playing today?",
-    "tell me about Kim", "thanks", "victim of the crime", "who is the mayor of Ankara", "play Mertcan Bahar şımarık", "once more"])
+    "tell me about Kim", "no thanks", "victim of the crime", "who is the mayor of Ankara", "play Mertcan Bahar şımarık", "once more"])
 def test_english_with_a_turkish_name_in_it_stays_english(lap, text):
     lap.say(text, None)
     assert not brain.in_turkish(text) and brain.IN_TURKISH not in lap.model[0]

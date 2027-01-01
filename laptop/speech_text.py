@@ -2,6 +2,8 @@
 import random
 import re
 
+from common import log
+
 SPEAK_MAX = 650     # 400 cut normal answers mid-way (24 Dec); longer ones end with a pointer to the screen
 HALLUC = {"thank you", "thanks for watching", "thank you for watching", "thanks for listening", "please subscribe",
           "subscribe", "see you next time", "see you in the next video", "thanks",
@@ -51,6 +53,22 @@ def farewell(text):
 
 def _local_failed(t):
     return t.startswith(("Something went wrong", "I could not", "I found nothing", "My YouTube", "I cannot"))
+
+
+# "Yes, Jarvis", "okay, Jarvis", "thank you, Jarvis" are said to him, or about him, but call nobody (1 Jan: "yes, Jarvis" into the phone
+# woke the laptop). The little detector cannot tell them from "hey jarvis", the written words can. What may be a misheard "hey" counts.
+_NO_CALL = re.compile(r"(?:^|[^\w'’])(?:yes|no|nope|ok|okay|alright|thanks|thank you|you|the|my|this|that|about|with|for|to|of|and|is|"
+                      r"called|named|love|evet|hay[ıi]r|yok|tamam|sa[ğg] ?ol|te[şs]ekk[üu]rler|benim|bizim|bu|[şs]u|ve|ile|bence|i[şs]te)"
+                      r"[\s,]+$", re.I)
+
+
+def call_only(raw):
+    """What was written down after a wake-up, or nothing when he was not called in it."""
+    m = WAKE_RE.search(raw or "")
+    if m and _NO_CALL.search(raw[:m.start()]):
+        log("not called, he only said the name:", raw[:60])
+        return ""
+    return raw
 
 
 WAKE_RE = re.compile(r"\b(jarvis|jarvas|jervis|garvis|jarvus|harvis|jairus|jarvish|jarves|jarvez|jarvice|jarvic|gervis|jervas)\b", re.I)

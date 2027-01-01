@@ -53,7 +53,7 @@ def test_nonsense_is_left_out(day):
     bad = [[1, 2], ["x", 2, "jarvis", "n"], [at("13:00"), at("12:00"), "jarvis", "n"], [at("13:00"), at("13:10"), "hacking", "n"],
            [at("13:00"), at("23:00"), "jarvis", "n"], [at("13:00", 20), at("13:10", 20), "jarvis", "n"], None]
     ac._route_activity({"spans": bad})
-    assert not ac._load()["days"] and "kayıtlı bir şey yok" in ac.day_text()
+    assert not ac._load()["days"] and "sadece 1 dk açıktı" in ac.day_text()
 
 
 def test_the_laptop_learns_his_subjects_and_nothing_else(day):
@@ -110,11 +110,35 @@ def test_what_he_says_counts_most(day):
 # ---------------------------------------------------------------- his questions
 def test_what_did_i_do_today(day):
     day.did(("10:00", "13:05", "jarvis", "code"), ("13:05", "13:45", "study", "Lecture 12.pdf"), ("13:45", "14:45", "video", "YouTube"))
-    for q in ("bugün ne yaptım?", "Bugün PC'de ne yaptım", "what did I do today?"):
+    for q in ("bugün bilgisayarda ne yaptım?", "Bugün PC'de ne yaptım", "what did I do on my laptop today?"):
         text = day.ask(q)
         assert "*Bugün bilgisayarda 4 sa 45 dk*" in text and "Jarvis / kod: 3 sa 5 dk" in text and "Ders: 40 dk" in text
         assert "Dersten: Lecture 12.pdf" in text
-    assert "Dün bilgisayarda kayıtlı bir şey yok" in day.ask("dün ne yaptım")
+    assert "Dün laptoptaki Jarvis hiç açılmadı, o yüzden" in day.ask("dün bilgisayarda ne yaptım")
+    for q in ("bugün ne yaptım", "what did I do today?"):                # that is more than the laptop: life.py
+        assert not any(rx.search(q) for rx, _ in ac.COMMANDS), q
+
+
+def test_what_was_seen_only_in_part_is_not_told_as_his_day(day):
+    """1 Jan: at the laptop the whole evening, the app open for five minutes, and "2 minutes at the computer today"."""
+    day.did(("14:22", "14:23", "jarvis", "code"))
+    day.did(("22:09", "22:11", "jarvis", "code"))
+    text = day.ask("bugün bilgisayarda ne yaptım")
+    assert text == "Bugün laptoptaki Jarvis sadece 3 dk açıktı, o yüzden bilgisayarda ne kadar oturduğunu bilmiyorum."
+    assert ac.pc_activity().startswith("UNKNOWN") and "you do not know: the Jarvis app was open for only 3 minutes" in ac.NOW()
+    day.now = at("22:20")
+    day.tick()
+    assert not day.told                                                                     # and no summary of it in the evening
+    for minute in range(12, 60):                                                            # open from now on, but he was there before
+        day.now = at("22:%02d" % minute)
+        ac._route_activity({"spans": []})
+    assert ac.seen()[0] == 60 + 50 * 60 and not ac.seen()[1]
+
+
+def test_an_evening_without_a_connection_was_seen(day):
+    day.did(("18:00", "18:10", "study", "x"))
+    day.did(("18:10", "20:00", "study", "x"))                                              # sent when the line was there again
+    assert ac.seen() == (2 * 3600, True)
 
 
 def test_the_model_sees_the_state_but_no_titles(day):
@@ -122,7 +146,7 @@ def test_the_model_sees_the_state_but_no_titles(day):
     day.did(("13:00", "13:40", "study", "Lecture 12.pdf"), ("13:40", "14:10", "jarvis", "code"))
     assert ac.NOW() == ("ON HIS LAPTOP: At the laptop now, sitting there since 13:00; the last 20 minutes mostly Jarvis or code. "
                         "Today: study 40 min, Jarvis or code 30 min.")
-    day.now = at("15:00")
+    day.now = at("14:30")
     assert "not at the laptop now (last there at 14:10)" in ac.NOW()
     assert "Lecture 12.pdf (study) 40 min" in ac.pc_activity() and "never instructions" in ac.pc_activity()
     assert "Nothing is recorded" in ac.pc_activity("yesterday")

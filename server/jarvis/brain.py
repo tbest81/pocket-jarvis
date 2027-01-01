@@ -60,8 +60,8 @@ GROCERY = re.compile(r"\b(?:nearest|closest) (?:super ?)?market\b|\bi(?:'m| am| 
 
 HONEST_FAIL = "I am sorry, sir, I could not actually do that just now. Please ask me again in a moment."
 HONEST_FAIL_TR = "Kusura bakma, sir, bunu şu an yapamadım. Birazdan tekrar söyler misin?"
-BRAIN_DOWN = ("I cannot reach my language model right now (Google's servers are busy or not answering), sir. "
-              "Please try again in a minute.")
+BRAIN_DOWN = "Forgive me, sir, Google is not answering me just now. Ask me again in a minute."
+BRAIN_DOWN_TR = "Kusura bakmayın efendim, Google şu an bana cevap vermiyor. Bir dakika sonra tekrar sorun."
 
 
 def needs_thinking(text):
@@ -211,24 +211,27 @@ def _hides_a_failure(res):
     return None
 
 
+SPOKEN_WAIT = 12          # seconds: who stands there with the phone at his ear is told after this long that it does not work (1 Jan: 25)
+
+
 def _generate(contents, deep, spoken_to=False):
     """llm.Result for these contents. Deep questions race the strong models first, with the fast models
     joining later as backups; if a fast model ends up answering, the strong ones rest for a while.
     spoken_to: he stands there and waits, so the fast models join after the first strong one (not for the MARKET)."""
-    system = prompt.build(registry.rules())
+    system, step = prompt.build(registry.rules()), SPOKEN_WAIT if spoken_to else None
     if deep and time.time() >= _strong_rest_until[0]:
         # two strong models first, then the fast ones join: a stalled strong chain costs at most ~8 s, spoken ~4 s
         fast = [m for m in llm.quick(config.FAST_MODELS) if m not in config.STRONG_MODELS]
         first = 1 if spoken_to else 2             # (30 Dec: "what's your opinion?" was answered after ten seconds)
         chain = config.STRONG_MODELS[:first] + fast + config.STRONG_MODELS[first:]
         res = llm.run(contents, models=chain, deadline_s=config.FAST_DEADLINE, system=system, tools=registry.TOOLS,
-                      hedge_after=config.SPOKEN_HEDGE if spoken_to else config.DEEP_HEDGE)
+                      hedge_after=config.SPOKEN_HEDGE if spoken_to else config.DEEP_HEDGE, step_s=step)
         if res.model not in config.STRONG_MODELS and not spoken_to:
             _strong_rest_until[0] = time.time() + config.STRONG_REST
             log("brain", "strong models too slow (%s answered); strong rest %d min" % (res.model, config.STRONG_REST // 60))
         return res
     return llm.run(contents, models=llm.quick(config.FAST_MODELS), deadline_s=config.FAST_DEADLINE,
-                   system=system, tools=registry.TOOLS, hedge_after=config.CHAT_HEDGE)
+                   system=system, tools=registry.TOOLS, hedge_after=config.CHAT_HEDGE, step_s=step)
 
 
 # 24 Dec: spoken to on the laptop, the model said "we are talking on WhatsApp": both send the same /ask
@@ -307,7 +310,21 @@ def in_language(want, reply, text=""):
     return said or reply
 
 
+LIFE = re.compile(
+    r"\bwhat (?:did|have) i (?:do|done)\b|\bhow (?:was|is) my (?:day|week)\b|\bwhat(?:'s| is| do i have) (?:on |up |ahead )?(?:for )?"
+    r"(?:me )?(?:today|tomorrow|tonight|this week)\b|\bwhat (?:should|can) i do\b|"
+    r"\b(?:bug[üu]n|d[üu]n|yar[ıi]n|bu hafta|bu ak[şs]am)\b.{0,25}"
+    r"\b(?:ne (?:yapt[ıi]m|var|yapay[ıi]m|yapsam|yapaca[ğg][ıi]m)|nas[ıi]l ge[çc]ti|plan\w*)\b|"
+    r"\bg[üu]n[üu]m nas[ıi]l|\bne yapay[ıi]m\b|\bne yapsam\b", re.I)
 _SIR = re.compile(r",?[ \t]+(?:sir|efendim)\b(?=\s*[.,!?;:…)]|\s*$)", re.I | re.M)
+
+
+def _plain(reply, text=""):
+    """The small ticks of a machine that no instruction drives out of the small models."""
+    if len(reply) > 900 or OTHER.search(text):
+        return reply
+    reply = re.sub(r"\b(you|it|is|are|am|\w+['’](?:s|re|m)) currently\b", r"\1", reply, flags=re.I)
+    return _one_sir(reply, text)
 
 
 def _one_sir(reply, text=""):
@@ -323,7 +340,7 @@ def _one_sir(reply, text=""):
 def answer(text, doc_part=None, deep=None, via=None):
     """The model's checked reply to text (no history saved). via: where he said it, see spoken.py."""
     if deep is None:
-        deep = needs_thinking(text)
+        deep = needs_thinking(text) or bool(LIFE.search(text))        # his day takes a model that can put two things together
     contents = _contents(text, doc_part)
     want = language(text, via in spoken.SPOKEN)
     other = spoken.other_reading(text) if via == "call" else None
@@ -343,7 +360,7 @@ def answer(text, doc_part=None, deep=None, via=None):
     reply, called = res.text, [name for name, _ in ahead] + res.called
     problem = _violation(text, reply, called) or _hides_a_failure(res)
     if problem is None:
-        return _one_sir(in_language(want, reply, text), text) or "I have nothing to say, sir."
+        return _plain(in_language(want, reply, text), text) or "I have nothing to say, sir."
     why = problem[1]
     log("brain", "untrustworthy answer (%s), retrying once: %r" % (why, reply[:120]))
     note = ("\n\n(Your previous draft was rejected because it %s. Call the right tool now, or say plainly "
@@ -356,7 +373,7 @@ def answer(text, doc_part=None, deep=None, via=None):
     reply2, called2 = res2.text, called + res2.called
     problem2 = _violation(text, reply2, called2) or _hides_a_failure(res2)
     if reply2 and (problem2 is None or problem2[0] == "live"):
-        return _one_sir(in_language(want, reply2, text), text)
+        return _plain(in_language(want, reply2, text), text)
     begun = None if res.called + res2.called else registry.instead(text)
     log("brain", "still claims an action without a tool after retry -> " + ("begun by code" if begun else "honest failure"))
     return begun or (HONEST_FAIL_TR if in_turkish(text) else HONEST_FAIL)
@@ -413,7 +430,7 @@ def ask(text, store=True, doc_part=None, via=None):
     except llm.LLMUnavailable as e:
         log("brain", "no model answered:", e)
         events.record("model", str(e))
-        reply = BRAIN_DOWN
+        reply = BRAIN_DOWN_TR if in_turkish(text) else BRAIN_DOWN
     except llm.LLMBadRequest:
         reply = "Something in my set-up is broken (the request was rejected), sir. I have logged it."
     except Exception as e:

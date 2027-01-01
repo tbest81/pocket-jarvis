@@ -48,7 +48,7 @@ def _timed(fn):
 
 ORDER = ["reminders", "school", "activity", "where", "shopping", "weather", "market", "bingx", "news", "web", "mail", "pc", "screen",
          "errand", "browser", "voice", "scribe", "phone", "docs", "quiz", "trader_words", "copytrade", "autotrade", "telegram_watch",
-         "usage", "health", "briefing", "window", "update"]
+         "usage", "health", "briefing", "window", "update", "life"]
 
 AHEAD_WAIT = 2.5             # seconds he waits for such a tool at most; then the model is asked without it and can still call it
 _pool = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="ahead")

@@ -79,9 +79,34 @@ def _route_activity(req):
                 rows.append(x)
         for d in sorted(st["days"])[:-KEEP_DAYS]:
             del st["days"][d]
+    _change(lambda st: _heard_from(st, min([now - 60] + [x[0] for x in good]), now))
     if good:
         _change(add)
     return {"on": True, "words": _subjects()}
+
+
+# ---------------------------------------------------------------- how much of the day was seen at all
+GAP = 400                        # seconds: the laptop reports every minute, later when the line was broken for a while
+
+
+def _heard_from(st, since, now):
+    """It is only measured while the Jarvis app is open. 1 Jan: he sat there the whole evening, the app was open for five minutes, and he
+    was told "2 minutes at the computer today"."""
+    rows = st.setdefault("open", {}).setdefault(_day(now), [])
+    if rows and since - rows[-1][1] < GAP:
+        rows[-1] = [min(rows[-1][0], since), now]
+    else:
+        rows.append([since, now])
+    for d in sorted(st["open"])[:-KEEP_DAYS]:
+        del st["open"][d]
+
+
+def seen(day=None, st=None):
+    """(seconds the app was open that day, was that most of the time since he first opened it?)"""
+    rows = (st or _load()).get("open", {}).get(day or _day(time.time()), [])
+    total = sum(e - s for s, e in rows)
+    end = time.time() if (day or _day(time.time())) == _day(time.time()) else rows[-1][1] if rows else 0
+    return total, bool(rows) and total >= 1800 and total >= .6 * (end - rows[0][0])
 
 
 def _exams():
@@ -163,7 +188,11 @@ def day_text(day=None):
     st, day = _load(), day or _day(time.time())
     rows = spans(day, st)
     tot = totals(rows)
+    there, whole = seen(day, st)
     title = "Bugün" if day == _day(time.time()) else "Dün" if day == _day(time.time() - 86400) else day
+    if not whole:
+        return "%s laptoptaki Jarvis %s, o yüzden bilgisayarda ne kadar oturduğunu bilmiyorum." % (
+            title, "sadece %s açıktı" % _long(there) if there >= 60 else "hiç açılmadı")
     if sum(tot.values()) < 60:
         return "%s bilgisayarda kayıtlı bir şey yok%s." % (title, "" if st["on"] else " (takip kapalı, açmak için: takibi başlat)")
     out = ["*%s bilgisayarda %s*" % (title, _long(sum(tot.values())))]
@@ -187,6 +216,10 @@ def pc_activity(day: str = "today") -> str:
     rows = spans(d, st)
     if not rows:
         return "Nothing is recorded for %s.%s" % (d, "" if st["on"] else " The tracking is switched off ('takibi başlat' starts it).")
+    there, whole = seen(d, st)
+    if not whole:
+        return ("UNKNOWN: what he does at the laptop is only measured while the Jarvis app is open there, and on %s that was %d minutes in "
+                "all. Say that you do not know how long he sat there or studied, and name no time." % (d, there / 60 + .5))
     out = ["Laptop on %s, %s to %s. Minutes per kind: %s." % (
         d, _clock(rows[0][0]), _clock(rows[-1][1]),
         ", ".join("%s %d" % (_plain(k), v / 60 + 0.5) for k, v in totals(rows).items() if v >= 30))]
@@ -222,6 +255,10 @@ def NOW():
     rows = spans(st=st)
     if not rows:
         return "ON HIS LAPTOP: nothing yet today."
+    there, whole = seen(st=st)
+    if not whole:                                    # (what is in front at this moment is right all the same)
+        return "ON HIS LAPTOP: %s How long he was there today you do not know: the Jarvis app was open for only %d minutes." % (
+            _now_line(rows, now), there / 60 + .5)
     return "ON HIS LAPTOP: %s Today: %s." % (_now_line(rows, now), ", ".join(
         "%s %d min" % (_plain(k), v / 60 + 0.5) for k, v in totals(rows).items() if v >= 60) or "under a minute")
 
@@ -279,7 +316,8 @@ def _tick(ctx, now):
         _change(note)
         log("activity", "nudge:", got[0])
     if st["on"] and st.get("evening") != today and datetime.datetime.fromtimestamp(now, config.TZ).strftime("%H:%M") >= EVENING:
-        if sum(totals(spans(today, st)).values()) >= 30 * 60 and ctx.notify("🌙 " + day_text(today) + _exam_line()) is False:
+        long = seen(today, st)[1] and sum(totals(spans(today, st)).values()) >= 30 * 60
+        if long and ctx.notify("🌙 " + day_text(today) + _exam_line()) is False:
             return
         _change(lambda s: s.update(evening=today))
 
@@ -370,8 +408,8 @@ def _cmd_words(text, m):
 
 
 COMMANDS = [
-    (re.compile(r"^\W*(?:bug[üu]n|d[üu]n)\s+(?:pc\S*\s+|bilgisayarda\s+)?(?:ne(?:ler)?\s+yapt[ıi]m|neyle\s+u[ğg]ra[şs]t[ıi]m)\W*$"
-                r"|^\W*what (?:did i do|have i done) (?:today|yesterday)\W*$", re.I), _cmd_day),
+    (re.compile(r"^\W*(?:bug[üu]n|d[üu]n)\s+(?:pc\S*\s+|bilgisayarda\s+|laptop\S*\s+)(?:ne(?:ler)?\s+yapt[ıi]m|neyle\s+u[ğg]ra[şs]t[ıi]m)\W*$"
+                r"|^\W*what (?:did i do|have i done) (?:at|on) (?:the|my) (?:pc|laptop|computer) (?:today|yesterday)\W*$", re.I), _cmd_day),
     (re.compile(r"^\W*takib?p?i?\s+(?:durdur|kapat|ba[şs]lat|a[çc]|sil)\W*$|^\W*(?:stop|start|delete) tracking\W*$", re.I), _cmd_track),
     (re.compile(r"^\W*(?:beni\s+)?d[üu]rt(?:me)?\W*$|^\W*(?:stop|start) nudg(?:ing|es)\W*$", re.I), _cmd_nudges),
     (re.compile(r"^\W*(?:[şs]u\s?an\s+|[şs]imdi\s+)?(?:\w+\s+)?[çc]al[ıi][şs][ıi]yorum\W*$|^\W*dersteyim\W*$"

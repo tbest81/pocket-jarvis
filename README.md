@@ -86,7 +86,7 @@ and a fake WhatsApp, so they need no keys and touch no real data; a test that as
 - the research backtests in `tools/` (hand-made candles, so every fill and fee can be checked by hand)
 
 Each important check was verified by deliberately breaking the code and confirming the test fails.
-`server/tests/selftest.py` is a separate live test against the running server. `bash deploy.sh try` says twenty everyday sentences to it and
+`bash deploy.sh check` tries every feature on the running server and says PASS or FAIL. `bash deploy.sh try` says twenty everyday sentences to it and
 prints the answers, to read how he sounds; nothing of it stays.
 
 ## Layout
