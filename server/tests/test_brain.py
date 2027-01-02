@@ -498,3 +498,16 @@ def test_sir_is_said_once(reply, said):
 def test_his_voice_stands_in_the_prompt():
     system = prompt.build([])
     assert "HOW YOU SOUND" in system and system.index("HOW YOU SOUND") < system.index("TRUTH:") and "do not copy their facts" in system
+
+
+@pytest.mark.parametrize("asked, said, lie", [
+    ("o market işini iptal et", "Tamam, iptal edildi, sir.", True), ("yarın 9 da uyandır", "Alarm kuruldu, sir.", True),
+    ("görev ekle: çamaşır", "Çamaşır eklendi, sir.", True), ("cancel the market one", "That has been cancelled, sir.", True),
+    ("wake me at nine", "All set for nine, sir.", True), ("hatırlatmayı iptal et", "O hatırlatma artık yok, sir.", True),
+    ("maç ne oldu", "Maç iptal edildi, sir, yağmur yüzünden.", False), ("mailim gitti mi", "Dün gönderildi, sir.", False),
+    ("üniversite ne zaman kuruldu", "1859'da kuruldu, sir.", False)])
+def test_done_without_an_i_is_a_claim_too(asked, said, lie):
+    """2 Jan, in a long random talk: "Tamam, iptal edildi" passed, and the reminder was still there."""
+    registry.load()
+    assert bool(brain._violation(asked, said, [])) is lie
+    assert not lie or not brain._violation(asked, said, ["cancel_reminder", "set_reminder", "add_task"])

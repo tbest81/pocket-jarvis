@@ -348,6 +348,14 @@ def sleep(st=None, now=None):
         "from": chain[0][0], "to": chain[-1][1], "asleep": asleep, "up": [[p[1], q[0]] for p, q in zip(chain, chain[1:])]}
 
 
+LONGEST = 12.5 * 3600
+
+
+def doubtful(got):
+    """So long nobody sleeps: a part of it was an evening or a morning without the phone. (Unless he said so himself.)"""
+    return not got.get("said") and got["asleep"] > LONGEST
+
+
 def _hour(t):
     d = datetime.datetime.fromtimestamp(t, config.TZ)
     return d.hour + d.minute / 60
@@ -393,6 +401,9 @@ def about_sleep(now=None, st=None):
     got = sleep(st, now)
     if not got:
         return ""
+    if doubtful(got):
+        return "From %s to %s he did not touch his phone; how much of it he slept you do not know, so name no number." % (
+            _clock(got["from"], now), _clock(got["to"], now))
     up = "; up in between for %s at %s" % (", ".join(_long(b - a) for a, b in got["up"]), ", ".join(_clock(a, now) for a, b in got["up"])) \
         if got["up"] else ""
     return "He slept %s%s to %s, %s in all%s." % ("" if got.get("said") else "about ", _clock(got["from"], now), _clock(got["to"], now),

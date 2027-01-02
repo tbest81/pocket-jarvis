@@ -70,7 +70,8 @@ QUOTA_REST = 10 * 60      # a model whose quota of the day is used up is skipped
 PATIENCE = 40             # seconds: so long a question he typed waits for the limit of a minute, rather than "ask me again"; spoken 5
 STRONG_REST = 15 * 60     # after the strong chain stalls, deep questions use the fast chain for this long
 CHAT_HEDGE = 1.5          # an answer or a transcription he waits for: a healthy lite model needs 0.6-1.2 s; after this the next joins
-SPOKEN_HEDGE = 2.5        # a deep question asked aloud, not about the market: he stands there, so the fast models join sooner
+SPOKEN_HEDGE = 1.2        # a deep question asked aloud, not about the market: he stands there, so the fast models join soon (with 2.5, on
+                          # 2 Jan, the strong one never was the first and every such question took 3 to 6 seconds)
 DEEP_HEDGE = 4.0          # deep questions: strong models get 4 s each before the next joins (fast ones join at 8 s)
 HISTORY_MESSAGES = 24     # chat messages sent as context (12 exchanges)
 

@@ -347,7 +347,9 @@ def _cmd_drop(text, m):
 def INSTEAD(text):
     """The model has twice only said that it noted it."""
     got = paid.rough(text) if _SAYS.search(text) else None
-    cur = got and _currency(got[1])
+    cur, last = got and _currency(got[1]), _last(600)
+    if cur and last and words.changed(text):                # "yok ya, dört euro verdim ben ona": the one of a moment ago, not a second one
+        return _cmd_mend(text, ({"amount": round(got[0], 2), "cur": cur}, last))
     return _note(got[0], cur, "", "yesterday" if re.search(r"\bd[üu]n\b|\byesterday\b", text, re.I) else "today") if cur else None
 
 

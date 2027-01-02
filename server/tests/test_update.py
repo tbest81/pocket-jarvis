@@ -104,6 +104,7 @@ def test_during_a_job_in_the_browser_he_asks_about_the_job(life, monkeypatch):
 
 
 def test_a_quiet_day(life, monkeypatch):
+    monkeypatch.setattr(window, "outside", lambda: None)               # (a thread of the test before may still bring its weather)
     monkeypatch.setattr(bingx, "status", lambda: {"positions": []})
     monkeypatch.setattr(school, "upcoming", lambda exams: [])
     monkeypatch.setattr(reminders, "open_tasks", lambda: [])

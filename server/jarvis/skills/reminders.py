@@ -47,7 +47,8 @@ def set_reminder(when: str, text: str, call: bool = False, repeat: str = "") -> 
         dt -= datetime.timedelta(days=1)
     if repeat and dt <= now:                    # "every day at nine", said at ten: from tomorrow on
         dt = datetime.datetime.fromisoformat(_next_time({"when": dt.isoformat(), "repeat": repeat}, now))
-    wrong = "" if repeat else _not_what_he_said(dt, now)
+    dt = dt if repeat else _on_its_day(dt, text, call, now)
+    wrong = "" if repeat or _moved(text, call, dt) else _not_what_he_said(dt, now)
     if wrong:
         return wrong
     if dt <= now - datetime.timedelta(minutes=2):
@@ -179,6 +180,28 @@ def a_day_late(day, now):
     text = brain.CURRENT.get("text", "") or ""
     return ((day - now.date()).days == 1 and bool(_TOMORROW.search(text)) and not _OTHER_DAY.search(text)
             and where.still_up(now.timestamp()))
+
+
+_TODAY = re.compile(r"\bbug[üu]n|\bbu (?:ak[şs]am|gece)|\btoday\b|\btonight\b|\bthis (?:evening|afternoon)\b|\b[şs]imdi\b|\bnow\b", re.I)
+
+
+def _moved(text, call, dt):
+    """The one he moves with "yok 10 olsun", when he names no day with it."""
+    from .. import brain
+    said = brain.CURRENT.get("text", "") or ""
+    if _DAY.search(said) or _TODAY.search(said) or _in_minutes(said) is not None:
+        return None
+    return _stands(text, call, dt, "")[1]
+
+
+def _on_its_day(dt, text, call, now):
+    """"Wake me at nine tomorrow" - "no, make it ten": that is ten o'clock tomorrow, whatever day the model takes."""
+    old = _moved(text, call, dt)
+    if not old:
+        return dt
+    day = datetime.datetime.fromisoformat(old["when"]).astimezone(config.TZ).date()
+    there = dt.astimezone(config.TZ).replace(year=day.year, month=day.month, day=day.day)
+    return there if there > now else dt
 
 
 def _not_what_he_said(dt, now):

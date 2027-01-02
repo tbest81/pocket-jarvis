@@ -78,7 +78,8 @@ def _own(now):
 
 
 def _said(now):
-    """His own sentences since yesterday morning that are no longer among the messages the model sees anyway."""
+    """His own sentences since yesterday morning that are no longer among the messages the model sees anyway. Not his orders: what came of
+    them stands elsewhere. 2 Jan: "wake me at ten" stood here, cancelled long ago, and he was told that he gets up at ten."""
     path, since = config.data_path(brain.ARCHIVE), _dawn(now) - 86400
     try:
         with open(path, "rb") as f:
@@ -95,7 +96,8 @@ def _said(now):
             continue                                        # the first line may be cut in the middle
         rows.append((t, str(d.get("u", ""))))
     rows = rows[:-(config.HISTORY_MESSAGES // 2 - 1)]
-    rows = [(t, u) for t, u in rows if t > since and len(u) > 3 and not u.startswith("(") and not mind.SMALL.search(u)][-SAID:]
+    rows = [(t, u) for t, u in rows if t > since and len(u) > 3 and not u.startswith("(") and not mind.SMALL.search(u)
+            and not mind.AN_ORDER.search(u) and not mind.life_has_it(u)][-SAID:]
     return "What he said to you earlier: %s." % " / ".join("%s %s" % (_at(t, now), _short(u)) for t, u in rows) if rows else ""
 
 
@@ -174,10 +176,13 @@ def NOW():
 
 
 # ---------------------------------------------------------------- "thanks" needs no thinking
-_THANKS = re.compile(r"^\W*(?:(?:ok(?:ay)?|all ?right|alright|great|perfect|nice|good|tamam\w*|s[üu]per|harika|eyv|jarvis|sir|kanka|"
-                     r"[çc]ok|a lot|so much|very much|ya|abi|bro|man)\W+)*"
+_THANKS = re.compile(r"^(?!\W*(?:no|yok|hay[ıi]r)\W+(?:thank|sa[ğg]|te[şs]ekk))\W*"
+                     r"(?:(?:ok(?:ay)?|all ?right|alright|great|perfect|nice|good|tamam\w*|s[üu]per|harika|eyv|jarvis|sir|kanka|"
+                     r"[çc]ok|a lot|so much|very much|ya|abi|bro|man|oh|ah|aa+|no|yes|yeah|well|yok|hay[ıi]r|evet|peki|and|then|got it|"
+                     r"anlad[ıi]m|g[üu]zel|iyi|[şs]imdilik|for now)\W+)*"
                      r"(?:thanks?(?: you)?|thx|sa[ğg] ?ol(?:as[ıi]n)?|te[şs]ekk[üu]r\w*|eyvallah)"
-                     r"(?:\W+(?:jarvis|sir|kanka|a lot|so much|very much|abi|bro|man|ederim|okay|ok|tamam))*\W*$", re.I)
+                     r"(?:\W+(?:jarvis|sir|kanka|a lot|so much|very much|abi|bro|man|ederim|okay|ok|tamam|for now|"
+                     r"[şs]imdilik|ya|dedik|bu kadar|that'?s (?:all|it)))*\W*$", re.I)
 _ANSWERS = {False: ["Any time, sir.", "My pleasure, sir.", "Always, sir.", "Not at all, sir."],
             True: ["Ne demek, sir.", "Rica ederim, sir.", "Her zaman, sir.", "Lafı olmaz, sir."]}
 

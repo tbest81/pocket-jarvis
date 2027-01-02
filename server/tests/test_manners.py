@@ -941,7 +941,7 @@ def test_what_he_has_just_said_about_tomorrow(him, monkeypatch):
 
 def test_one_exam_in_two_languages(him):
     storage.save(school.FILE, [])
-    day = lambda n: (datetime.date.today() + datetime.timedelta(days=n)).isoformat()  # noqa: E731
+    day = lambda n: (school._today() + datetime.timedelta(days=n)).isoformat()  # noqa: E731
     school.add_date("Chemistry mid-term 2", day(7), "08:30")
     assert school.add_date("Kimya sınavı", day(7)).startswith("Saved: Chemistry mid-term 2")
     assert storage.load(school.FILE, []) == [{"title": "Chemistry mid-term 2", "date": day(7), "note": "08:30"}]
@@ -969,7 +969,7 @@ def test_a_date_with_the_wrong_year(him):
     storage.save(school.FILE, [])
     assert school.add_date("Dentist", "2020-01-09").startswith("FAILED") and not storage.load(school.FILE, [])
     for t in ("Chemistry", "Chemistry written"):
-        school.add_date(t, (datetime.date.today() + datetime.timedelta(days=9)).isoformat())
+        school.add_date(t, (school._today() + datetime.timedelta(days=9)).isoformat())
     assert school.remove_date("chemistry") == "Removed: Chemistry."                       # the one of exactly this name
     storage.save(school.FILE, [])
 

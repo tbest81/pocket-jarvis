@@ -319,7 +319,8 @@ def test_it_stands_in_every_prompt_and_in_the_box(phone, monkeypatch):
     for via in (None, "pc-voice", "call"):
         brain.ask("hello there", store=False, via=via)
         assert "at home since 08:00" in seen[-1][0]
-    for text in ("where am i", "how long did I sleep", "neredeyim", "kaçta uyudum", "when did I get home"):
+    for text in ("where am i exactly", "how long did I sleep and why", "hangi sokakta neredeyim", "kaçta uyudum da kalktım",
+                 "when did I get home"):
         brain.ask(text, store=False)
         assert any("Via Roma 1" in (p.text or "") for p in seen[-1][1][-1].parts), text
     assert window._day()[0] == ("At home since", "08:00")

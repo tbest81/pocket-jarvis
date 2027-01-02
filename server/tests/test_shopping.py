@@ -362,7 +362,8 @@ def test_it_stands_in_every_prompt(town, phone, monkeypatch):                   
     for via in (None, "pc-voice", "call"):
         brain.ask("hello there", store=False, via=via)
         assert "HIS SHOPPING LIST: milk." in seen[-1][0]
-    for text, tool in (("what do I need to buy", "His shopping list: milk"), ("alışveriş listemde ne var", "His shopping list: milk"),
+    for text, tool in (("what do I need to buy for the cake", "His shopping list: milk"),
+                       ("alışveriş listemde süt var mı", "His shopping list: milk"),
                        ("where is the nearest market", "Sotto Casa"), ("en yakın market nerede", "Sotto Casa"),
                        ("is there an open supermarket near me", "Sotto Casa")):
         brain.ask(text, store=False)

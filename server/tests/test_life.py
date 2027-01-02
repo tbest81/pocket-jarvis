@@ -116,8 +116,8 @@ def test_it_stands_before_every_answer_and_a_better_model_tells_his_day(his, mon
     seen = []
     monkeypatch.setattr(llm, "run", lambda contents, **k: seen.append(k) or llm.Result("Yes, sir.", [], "m"))
     monkeypatch.setattr(brain, "_strong_rest_until", [0.0])
-    for text in ("bugün ne yaptım", "what did I do today?", "yarın ne var", "what's tomorrow", "ne yapayım şimdi",
-                 "günüm nasıl geçti bugün"):
+    for text in ("what should I do today?", "yarın ne yapsam", "bugün ne yapayım", "ne yapayım şimdi", "günüm nasıl geçti bugün",
+                 "bugün ne yaptım sence"):
         brain._strong_rest_until[0] = 0.0
         brain.ask(text, store=False)
         assert seen[-1]["models"][0] == config.STRONG_MODELS[0] and "HIS LIFE, as you know it" in seen[-1]["system"], text

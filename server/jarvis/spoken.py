@@ -47,6 +47,15 @@ def other_reading(text):
     return _twice["other"] if fresh else None
 
 
+_CUT = r"[^\W\d_]{1,12}-{1,3}(?=[\s,.!?]|$)"
+
+
+def steady(text):
+    """"Dört l-- dört euro verdim", "what are my ne- next exams": without the word he began and broke off. As it was, no pattern knew it."""
+    text = re.sub(r"\b(\w+)\b\W+(?:%s\W+)+(?=\1\b)" % _CUT, "", text, flags=re.I)
+    return " ".join(re.sub(r"(?<![\w-])%s\W*" % _CUT, "", text).split()) or text
+
+
 def waiting(channel):
     """Does a question about money stand there, that a "yes" would answer?"""
     command, t = _asked.get(channel, (None, 0))

@@ -15,7 +15,7 @@ import re
 import threading
 import time
 
-from .. import brain, config, llm, storage
+from .. import brain, config, llm, paid, storage
 from ..log import log
 from . import manners, where
 
@@ -130,8 +130,32 @@ def _time(x, now):
     return t if now - 86400 < t < now + 62 * 86400 else None
 
 
-def _good(got, now):
-    """What of the model's answer can be used: ([things], [numbers that are over])."""
+_N = r"(?P<h>\d{1,2}|%s(?: %s)?)" % (paid.ONE, paid.ONE)
+_HOUR = re.compile(r"(?<![\w:.,])(?:(?:at|saat|around|by|until|from) %s(?:[:.](?P<m>\d\d))?(?![\w:])|"
+                   r"%s(?:[:.](?P<m2>\d\d)(?![\d:])|['’]?y?(?:[dt][ae]|[ae])(?:n|ki)?\b| ?(?:[ap]m|o'?clock)\b|"
+                   r" (?:gibi|civar\w*|bu[çc]uk\w*|d[ae])\b))" % (_N, _N.replace("<h>", "<h2>")), re.I)
+
+
+def named_hour(when, said):
+    """Did he say that hour himself? 2 Jan: "we go out tomorrow, cinema or a concert" was kept as tomorrow 12:00, for want of an hour, and
+    he was told that he had plans for the afternoon."""
+    d = datetime.datetime.fromtimestamp(when, config.TZ)
+    for m in _HOUR.finditer(said):
+        h, minute = paid.number(m["h"] or m["h2"]), m["m"] or m["m2"]
+        if h is not None and h <= 24 and int(h) % 12 == d.hour % 12 and (not minute or int(minute) == d.minute):
+            return True
+    return False
+
+
+def _day(x):
+    """The day of a thing, and the hour when he named one."""
+    d = datetime.datetime.fromtimestamp(x["when"], config.TZ)
+    return d.strftime("%a %d %b %H:%M") if x.get("sure") else d.strftime("%a %d %b") + (
+        " in the evening" if d.hour >= 18 else "" if x["when"] < time.time() else ", he named no hour")
+
+
+def _good(got, now, said=""):
+    """What of the model's answer can be used: ([things], [numbers that are over]). said: his own words in that talk."""
     new = []
     for x in (got.get("new") or []) if isinstance(got, dict) else []:
         if not isinstance(x, dict) or not isinstance(x.get("what"), str):
@@ -144,7 +168,8 @@ def _good(got, now):
         fits = ask and ask >= now + 1800 and (not when or when <= ask <= when + 3 * 86400)
         if not fits or not 8 <= len(question) <= 160 or "?" not in question:
             ask, question = None, None
-        new.append({"what": what, "when": when, "ask": ask, "question": question, "t": now})
+        new.append({"what": what, "when": when, "ask": ask, "question": question, "t": now,
+                    "sure": bool(when and named_hour(when, said))})
     over = [int(n) for n in (got.get("over") or []) if str(n).lstrip("-").isdigit()] if isinstance(got, dict) else []
     return new, over
 
@@ -181,7 +206,7 @@ def read(now=None):
     try:
         said = llm.text_of(llm.call([text], models=llm.quick(config.FAST_MODELS), deadline_s=40, extra_config={
             "response_mime_type": "application/json", "temperature": .1}))
-        new, over = _good(json.loads(re.sub(r"^```(?:json)?|```$", "", said.strip()).strip()), now)
+        new, over = _good(json.loads(re.sub(r"^```(?:json)?|```$", "", said.strip()).strip()), now, " . ".join(u for _, u, _ in good))
     except Exception as e:                                      # whatever it was: three more tries, and then this talk is let go
         log("mind", "the last talk was not read:", repr(e)[:120])
         tries = st.get("tries", 0) + 1
@@ -194,7 +219,8 @@ def read(now=None):
         for x in new:
             old = next((o for o in s["things"] if _same(o, x)), None)
             if old:                                         # he said it again, perhaps with another day
-                x.update(id=old["id"], t=old["t"], when=x["when"] or old["when"])
+                x.update(id=old["id"], t=old["t"], when=x["when"] or old["when"],
+                         sure=x["sure"] if x["when"] else old.get("sure", False))
                 if not x["ask"] and (not x["when"] or x["when"] == old["when"]):
                     x.update(ask=old["ask"], question=old["question"])
                 s["things"][s["things"].index(old)] = x
@@ -218,20 +244,29 @@ def _tidy(now):
         _change(lambda s: s.update(things=[x for x in s["things"] if not old(x)]))
 
 
+def _ripe(x):
+    """When to ask: as noted, but a plan without an hour may be for the evening, so that is asked about on the day after."""
+    if x["when"] and not x.get("sure"):
+        d = datetime.datetime.fromtimestamp(x["when"], config.TZ)
+        if (d.hour, d.minute) == (12, 0):
+            return max(x["ask"], (d + datetime.timedelta(days=1)).replace(hour=11, minute=30).timestamp())
+    return x["ask"]
+
+
 def ask(send, now=None):
     """Ask how it went, when it is time. Nothing is asked while there are words of his that have not been read: he may have told it just
     now."""
     now, st = now or time.time(), _load()
-    due = [x for x in st["things"] if x["ask"] and x["ask"] <= now]
+    due = [x for x in st["things"] if x["ask"] and _ripe(x) <= now]
     if not due:
         return False
-    late = [x["id"] for x in due if now - x["ask"] > ASK_WITHIN]
+    late = [x["id"] for x in due if now - _ripe(x) > ASK_WITHIN]
     if late:
         _change(lambda s: [x.update(ask=None) for x in s["things"] if x["id"] in late])
         return False
     if _worth(_said(max(st["read"], now - 86400))):
         return False
-    x = min(due, key=lambda x: x["ask"])
+    x = min(due, key=_ripe)
     if manners.unwanted("how", x["what"]):
         _change(lambda s: [y.update(ask=None) for y in s["things"] if y["id"] == x["id"]])
         return False
@@ -245,7 +280,8 @@ def in_short(now):
     """For HIS LIFE (life.py puts it in)."""
     out = []
     for x in _load()["things"]:
-        when = "%s%s" % (_clock(x["when"]), ", over" if x["when"] < now else "") if x["when"] else ""
+        over = x["when"] and now > x["when"] + (0 if x.get("sure") else 6 * 3600)
+        when = "%s%s" % (_day(x), ", over" if over else "") if x["when"] else ""
         out.append("%s (%s)" % (x["what"], "; ".join(y for y in (when, "said %s" % _clock(x["t"]), "you have asked him how it went" if
                                                                  x.get("asked") else "") if y)))
     out += ['"%s" (said %s%s)' % (u[:120], _clock(t), _meant(t, u)) for t, u in _just_said(now)]
@@ -256,22 +292,40 @@ _AHEAD = re.compile(r"\b(?:yar[ıi]n\w*|bu "
                     r"(?:ak[şs]am|gece|hafta\w*)|ak[şs]ama?|haftaya|(?:pazartesi|sal[ıi]|[çc]ar[şs]amba|per[şs]embe|cuma|cumartesi|pazar)"
                     r"(?: g[üu]n[üu])?|tomorrow|tonight|this (?:evening|week\w*)|next \w+|on "
                     r"(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b", re.I)
-_AN_ORDER = re.compile(r"\b(?:hat[ıi]rlat\w*|uyand[ıi]r\w*|ara|kur|ekle|sil|iptal|remind|wake|call me|ring me|add|set|cancel)\b", re.I)
+AN_ORDER = re.compile(r"\b(?:hat[ıi]rlat\w*|uyand[ıi]r\w*|ara|kur|ekle|sil|iptal|remind|wake|call me|ring me|add|set|cancel)\b", re.I)
+
+
+_WEEKDAYS = [re.compile(r"\b(?:%s)\b" % x, re.I) for x in (
+    "pazartesi|monday", "sal[ıi]|tuesday", "[çc]ar[şs]amba|wednesday", "per[şs]embe|thursday", "cuma|friday", "cumartesi|saturday",
+            "pazar|sunday")]
+
+
+_OVER = re.compile(r"\b(?!kendi\b|[şs]imdi\b|hadi\b|haydi\b|yedi\b)\w{2,}[dt][ıiuü](?:m|n|k|lar|ler|n[ıiuü]z)?\b|"
+                   r"\b(?:was|were|went|did|had|last)\b", re.I)                      # "cuma maça gittik": that Friday is over
+
+
+def day_of(t, said):
+    """The date of the day he names in a sentence said at t; None when he names none."""
+    day = datetime.datetime.fromtimestamp(t, config.TZ)
+    today = (day - datetime.timedelta(days=where.still_up(t))).date()
+    if re.search(r"\byar[ıi]n\b|\btomorrow\b", said, re.I):
+        return today + datetime.timedelta(days=1)
+    if re.search(r"\bbug[üu]n\b|\bbu (?:ak[şs]am|gece)\b|\btoday\b|\btonight\b|\bthis evening\b", said, re.I):
+        return today
+    n = next((n for n, rx in enumerate(_WEEKDAYS) if rx.search(said)), None)
+    return None if n is None or _OVER.search(said) else today + datetime.timedelta(days=(n - today.weekday()) % 7 or 7)
 
 
 def _meant(t, said):
     """Which day "tomorrow" is. 2 Jan: "what shall I do tonight?" - "go to the cinema, sir", and that was tomorrow."""
-    if not re.search(r"\byar[ıi]n\b|\btomorrow\b", said, re.I):
-        return ""
-    day = datetime.datetime.fromtimestamp(t, config.TZ)
-    day = day if where.still_up(t) else day + datetime.timedelta(days=1)
-    return ", so that is on %s and on no other day" % day.strftime("%A %d %B")
+    day = day_of(t, said) if re.search(r"\byar[ıi]n\b|\btomorrow\b", said, re.I) else None
+    return ", so that is on %s and on no other day" % day.strftime("%A %d %B") if day else ""
 
 
 def _just_said(now):
     """What he has said about a day to come since the last reading. 2 Jan: "we go to the cinema tomorrow evening", and ten minutes later, on
     "what's on tomorrow", he heard that there was nothing."""
-    return [(t, u) for t, u, _ in _worth(_said(max(_load()["read"], now - 86400))) if _AHEAD.search(u) and not _AN_ORDER.search(u)
+    return [(t, u) for t, u, _ in _worth(_said(max(_load()["read"], now - 86400))) if _AHEAD.search(u) and not AN_ORDER.search(u)
             and not life_has_it(u)][-4:]
 
 

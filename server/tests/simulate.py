@@ -393,10 +393,19 @@ THREADS = [("reminders", reminders._places), ("reminders", lambda: reminders._ti
            ("briefing", lambda: briefing._tick(ctx, briefed, Datetime.now(config.TZ)))]
 
 
+PLAIN = ("yarın ne var", "bugün ne var", "bu hafta ne var", "hatırlatmalarım", "görevlerim", "ne almam lazım", "sınavlarım",
+         "kaç saat uyudum", "neredeyim", "alarmım kaçta", "aklında ne var", "bugün ne yaptım", "what's tomorrow",
+         "what did i do today")                                                                             # skills/known.py
+
+
 def _look_at_everything():
     "".join(registry.rules())
     for part in (life.NOW, window._day, welcome.while_away, welcome.welcome, spending.spending, where.his_phone):
         part()
+    for said in PLAIN:
+        reply = brain.ask(said, store=False)
+        if "çalışmadı" in reply or not reply.strip():
+            problem("plain", "%s -> %s" % (said, reply))
 
 
 def _restart():

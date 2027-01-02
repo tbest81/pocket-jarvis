@@ -163,6 +163,16 @@ _YAPTIM = re.compile(r"\b(?:kurdum|ayarlad[ıi]m|ekledim|kaydettim|sildim|iptal 
                      r"t[ıi]klad[ıi]m|de[ğg]i[şs]tirdim|tamamlad[ıi]m|d[üu]zeltti[mk]|d[üu]zeltildi|g[üu]ncelledi[mk]|"
                      r"g[üu]ncellendi)\b|\bi(?:['’]ve| have)? (?:just )?(?:corrected|fixed|updated|changed|adjusted) "
                      r"(?:it|that|the|your)\b", re.I)
+# The same without an "I": "Tamam, iptal edildi, sir." Only in answer to an order, for a match or a train may be cancelled as well.
+_IT_IS_DONE = re.compile(
+    r"\b(?:iptal edil|silin|kald[ıi]r[ıi]l|kurul|eklen|ayarlan|kaydedil|g[öo]nderil|kapat[ıi]l|a[çc][ıi]l|durdurul|ba[şs]lat[ıi]l|"
+    r"olu[şs]turul|not edil|hallol|halledil|tamamlan)(?:d[ıiuü]|m[ıiuü][şs]t[ıiuü]r)\b|\bart[ıi]k yok\b|^\W*all (?:set|done)\b|"
+    r"\b(?:it|that|this|they|all|reminders?|alarms?|tasks?|alerts?|one|ones|everything|milk|list)(?:['’]s| is| are| has been| have been) "
+    r"(?:now |all |already )?(?:cancel+ed|removed|deleted|added|set|sent|saved|gone|off|closed|opened|done|scheduled|noted)\b", re.I)
+_AN_ORDER = re.compile(
+    r"\b(?:iptal et\w*|sil(?:sene|er)?|kald[ıi]r(?:sana|[ıi]r)?|kur(?:sana|ar)?|ekle(?:sene|r)?|ayarla(?:sana|r)?|kaydet\w*|g[öo]nder\w*|"
+    r"kapat(?:sana|[ıi]r)?|a[çc](?:sana|ar)?|durdur(?:sana|ur)?|ba[şs]lat(?:sana|[ıi]r)?|uyand[ıi]r(?:sana|[ıi]r)?|hat[ıi]rlat(?:sana|[ıi]r)?|"
+    r"cancel|delete|remove|add|set|remind|wake|send|close|open|stop|start|save|(?:call|ring) me)\b", re.I)
 # ... but when he asked for it to be written down, it has to be
 _KEPT = re.compile(r"\b(?:not (?:ald[ıi]m|ettim)|akl[ıi]mda tutaca[ğg][ıi]m|"
                    r"i(?:['’]ve| have)? (?:just )?(?:noted|written|made a note))\b", re.I)
@@ -237,6 +247,9 @@ def _violation(question, reply, called):
             return "claim", "does not do what has to be done here: call " + " or ".join(sorted(tools))
     if not called - registry.READS and any(_YAPTIM.search(s) and not claims.LONG_AGO.search(s) for s in claims.sentences(reply)):
         return "claim", "says in Turkish that something was done, without calling a tool that does it"
+    if not called - registry.READS and not asked and _AN_ORDER.search(question) and any(
+            _IT_IS_DONE.search(s) and not claims.LONG_AGO.search(s) and not re.search(r"\b1\d{3}\b", s) for s in claims.sentences(reply)):
+        return "claim", "says that what he ordered is done, without calling a tool that does it"
     if not called - registry.READS and _KEPT.search(reply):
         if _TO_KEEP.search(question) or memory.ASKED.search(question):
             return "claim", "says that it was written down, without calling a tool that does it"
@@ -330,7 +343,8 @@ _TR_END = re.compile(r"\w{2,}(?:larim|lerim|[iu]yor\w*|[iu]yo[mn]|mak|mek|misin|
 _EN = set("the is are am was what what's how who why when where which do does did you your my me i i'm it to of on in for and can could "
           "would should please open close show tell this that there have has now today about with any play a an not no yes thanks thank "
           "hello next price more see know think want need help good great sorry they we our from if then them these those her his just got "
-          "out buy bought add remind make give take find let be been will going after before finished speak until".split())
+          "out buy bought add remind make give take find let be been will going after before finished speak until "
+          "cancel all every tomorrow tonight yesterday reminder reminders task tasks exam exams list".split())
 
 
 def _signs(text):
@@ -470,6 +484,7 @@ def _ask(text, store, doc_part, via):
     text = (text or "").strip()
     if not text:
         return "I did not catch that, sir."
+    text = spoken.steady(text) if via in spoken.SPOKEN else text
     CURRENT["text"], CURRENT["via"] = text, via
     said, text = text, BEFORE_TRADE.sub("", NAME.sub("", text))
     try:

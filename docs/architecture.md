@@ -44,7 +44,7 @@ A skill is a plain module that may define:
 
 Mail sending is a command, not a tool: `draft_mail` only stores a draft; "send"/"gönder" from him sends it.
 
-Skills: reminders, school, activity, where, shopping, manners, mind, foresight, spending, welcome, phone, errand, life, weather,
+Skills: reminders, school, activity, where, shopping, manners, mind, foresight, spending, known, welcome, phone, errand, life, weather,
 market, bingx, news, web, mail, pc, screen, browser, voice, scribe, docs, quiz, trader_words, copytrade,
 autotrade, telegram_watch, usage, health, briefing, window, update.
 
@@ -149,16 +149,16 @@ that concerns everything else: the model has no order tool, only code sends orde
 
 ### One question, step by step
 
-1. A direct command (`memory?`, `forget 3`, `usage?`, `health?` ...) is answered at once, no model.
+1. A direct command (`memory?`, `forget 3`, `usage?`, `health?` ...) is answered at once, no model. So is a plain question about his own day
+   (`known.py`, below). Aloud, a word that he broke off is taken out first (`spoken.steady`: "dört l-- dört euro").
 2. Otherwise the prompt is built and the question goes to the fast model chain (deep questions — strategy, money,
    long messages, or starting with `think:` — try the strong models first).
 3. `llm.run`: the model answers or asks for tools; each asked tool runs once; repeat until there is a text answer.
    Every model step is raced (`HEDGE_AFTER` 2.5 s) and limited (`MODEL_WAIT` 25 s); the whole answer has 45 s.
 4. Honesty check: an action claimed without its tool, or a live-data answer without any tool, is retried once
    with a note; a false action claim that survives becomes an honest "I could not do that". "Right away, sir" with no tool called is such a
-   claim too. "I've added it to your tasks" needs a tool that adds one; having read the list is not
-   enough (`claims.did`, `READS`). Saying that
-   it changed its own rules or settings is always such a false claim: no tool does that.
+   claim too, and "Tamam, iptal edildi" after an order (`_IT_IS_DONE`). "I've added it to your tasks" needs a tool that adds one; having
+   read the list is not enough (`claims.did`, `READS`). Saying that it changed its own rules or settings is always such a false claim: no tool does that.
 5. WhatsApp and the laptop use the same `/ask`, history, memory and commands, also the exact `trade ...` ones; `via` says where it
    came from (`pc` typed on the laptop, `pc-voice` spoken there, `wa-voice` a voice note, `call` said on the phone, none typed on WhatsApp).
    On the laptop
@@ -342,7 +342,7 @@ How it behaves:
   The next one is written down when one has gone out, at the same hour by the clock on the wall; cancelling that one ends it. A daily one is
   not followed by a call when he has not seen it, unless he asked to be called.
 - "No, make it ten" (`reminders._stands`): what he set in the last half hour about the same thing is taken out, and the same reminder at the
-  same time is not set twice. `spending.spent` does the same with "not 12, it was 10".
+  same time is not set twice. It stays on its day when he names none (`_on_its_day`). `spending.spent` does the same with "not 12, it was 10".
 - Any other reminder that he has not seen after four minutes is followed by a call, once more six minutes later, then never. Not between
   midnight and 7, and not after "don't call me" / "beni arama" (`phone_off.txt`; "you can call me" allows it again).
 
@@ -384,7 +384,8 @@ tools: he says it in his own words. What concerns his money cannot be silenced. 
 **What he says in passing** (`skills/mind.py`). Two and a half minutes after a talk a small model reads what he said and gives back JSON: what is
 ahead of him, when, whether one would ask about it later and with which words, and which known things are settled. Code checks every field.
 At most 40 readings a day; commands and very short messages are not read. Nothing is said about it. It stands in `HIS LIFE`, is asked about once, and
-is gone three days after it is over. `memory.py` is something else: only what he asked to be remembered.
+is gone three days after it is over. The small model writes 12:00 for a plan without an hour; whether he named one is checked against his own
+words (`named_hour`), and without it no hour is ever told, and the question how it went waits for the next day. `memory.py` is something else: only what he asked to be remembered.
 
 **What he sees coming** (`skills/foresight.py`), by code: an exam or appointment before noon tomorrow without an alarm or a call, a nearly empty
 phone that has to wake him, things on the shopping list before a public holiday (`holidays.py`: by the time zone, only for Italy so far), an
@@ -393,8 +394,15 @@ home and has not got up, he is rung out of bed, asked or not. A date with nothin
 the name of a course is its exam. **Spending** (`skills/spending.py`): what he says, and mails of his bank that
 are clearly a payment with one single amount; the same amount said and mailed within two days is one payment. A plain payment, its
 correction ("no, it was 4 euros") and the question for the sum never go to the model (`paid.py` reads them): it said "corrected" and had
-corrected nothing. **When he comes back**
-(`skills/welcome.py`): `/status` has a line for the window once after 45 minutes away; told aloud only when he asks.
+corrected nothing.
+
+**Plain questions about his day** (`skills/known.py`) never go to the model either: what is on today, tomorrow, on a weekday or this week, his
+reminders, tasks, shopping list, exams, alarm, how long he slept, where he is, what he did today, what he has told in passing, and "cancel the
+reminder". On 2 Jan "what's tomorrow" took six seconds and named a call that he had cancelled an hour before. Each is a sentence that asks for
+this one thing and nothing else, written without Turkish letters; anything more goes to the model as before. Nothing is said that is not in a
+drawer, and what cannot be read is said to be unknown. His own earlier orders no longer stand in `HIS LIFE`, only what came of them.
+
+**When he comes back** (`skills/welcome.py`): `/status` has a line for the window once after 45 minutes away; told aloud only when he asks.
 
 **Small deeds** (`words.py`). After a reminder, a thing for the shop, a task or a payment the answer is written in the code and goes out at
 once, without asking the model again: quicker, in everyday words, and it can only say what was done. Only for a short message that asks for
