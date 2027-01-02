@@ -70,8 +70,21 @@ def recent_alerts() -> str:
 TOOLS = [recent_alerts]
 
 
+def _addressed(text):
+    """With one way to address him (words.title). Whatever goes wrong here, the message itself goes out: it may be about his money."""
+    if not text or text.startswith(("💬", "New mail:")):                       # other people's words
+        return text
+    try:
+        from . import words
+        return words.title(text)
+    except Exception as e:
+        log("notify", "left as it was:", repr(e)[:100])
+        return text
+
+
 def whatsapp(text):
     """True when the WhatsApp bridge took it (it keeps what it cannot send yet), else False: the caller may try again."""
+    text = _addressed(text)
     _note(text)
     to_pc(text)
     return _post(text)

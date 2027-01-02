@@ -208,7 +208,7 @@ def window(out):
     out["over"] = [w.stage.figure, len(w.stage.words), [round(x.lit + x.back, 1) for x in w.cards.values()]]
     w.log.push("Jarvis: an old line about Bitcoin.", at="10:00")
     out["old line"] = w.stage.answer
-    w.notices.push(h.URGENT + " DOGE is close to its stop.")
+    w.notices.push("\U0001F6A8 DOGE is close to its stop.")
     out["on top"] = w.notices.items[-1].split("  ")[1]
     run(.6)
     out["alert"] = [w.stage.mood, round(w.card_bingx.lit), w.card_bingx.amber > .5, w.card_market.amber]

@@ -11,13 +11,12 @@ import random
 import re
 import time
 
-from .. import brain, config, storage
+from .. import brain, config, holidays, storage
 from ..log import log
-from . import activity, phone, reminders, school, where, window
+from . import activity, coach, mind, phone, reminders, school, spending, where, window
 
 SAID, LONG = 30, 110             # so many of his sentences, and letters of each
 OWN = 6                          # messages Jarvis sent him by himself
-DAY_BEGINS = 5                   # what he says at two in the morning still belongs to the day before
 
 
 def _at(t, now):
@@ -28,7 +27,7 @@ def _at(t, now):
 
 def _dawn(now):
     d = datetime.datetime.fromtimestamp(now, config.TZ)
-    start = d.replace(hour=DAY_BEGINS, minute=0, second=0, microsecond=0)
+    start = d.replace(hour=config.DAY_BEGINS, minute=0, second=0, microsecond=0)
     return (start if d >= start else start - datetime.timedelta(days=1)).timestamp()
 
 
@@ -39,19 +38,20 @@ def _short(text, n=LONG):
 
 # ---------------------------------------------------------------- behind him
 def _slept(now):
-    got = where.night(where._load(), now) if where._load()["on"] else None
-    return "He slept about %s to %s." % (_at(got[0], now), _at(got[1], now)) if got else ""
+    return where.about_sleep(now) if where._load()["on"] else ""
 
 
 def _places(now):
     st, dawn = where._load(), _dawn(now)
     if not st["on"] or not st["at"]:
         return ""
+    steps = st["steps"].get(config.his_day(now), 0)
     rows = [v for v in st["visits"] if v["to"] > dawn][-8:] + [st["at"]]
     out = ["%s to %s %s" % (_at(max(v["since"], dawn), now), _at(v["to"], now), v["name"] or "out, at a place without a name")
            for v in rows[:-1]]
     return "Where he was: %s." % "; ".join(out + ["since %s %s" % (_at(st["at"]["since"], now), (
-        "at " + st["at"]["name"]) if st["at"]["name"] else "out")])
+        "at " + st["at"]["name"]) if st["at"]["name"] else "out")]) + (
+            " He walked about %d steps." % round(steps, -1) if steps >= 100 else "")
 
 
 def _laptop(now):
@@ -93,7 +93,7 @@ def _said(now):
             continue                                        # the first line may be cut in the middle
         rows.append((t, str(d.get("u", ""))))
     rows = rows[:-(config.HISTORY_MESSAGES // 2 - 1)]
-    rows = [(t, u) for t, u in rows if t > since and len(u) > 3 and not u.startswith("(")][-SAID:]
+    rows = [(t, u) for t, u in rows if t > since and len(u) > 3 and not u.startswith("(") and not mind.SMALL.search(u)][-SAID:]
     return "What he said to you earlier: %s." % " / ".join("%s %s" % (_at(t, now), _short(u)) for t, u in rows) if rows else ""
 
 
@@ -103,14 +103,15 @@ def _ahead(now):
     for i in storage.load(reminders.REM, []):
         if not i["sent"]:
             when = reminders._at(i) if "when" not in i else _at(datetime.datetime.fromisoformat(i["when"]).timestamp(), now)
-            out.append("%s you %s him: %s" % (when, "ring" if i.get("call") else "remind", _short(i["text"], 70)))
+            out.append("%s%s you %s him: %s (reminder %d)" % (when, " and then " + reminders.EACH[i["repeat"]] if i.get("repeat") else "",
+                                                             "ring" if i.get("call") else "remind", _short(i["text"], 70), i["id"]))
     alarm = where._load()["phone"].get("alarm", [0])[0]
     if alarm > now:
         out.append("his phone's alarm %s" % _at(alarm, now))
     for e in school.upcoming(False)[:4]:
         out.append("%s %s" % (_short(e["title"], 70), _days(e, now)))
     exams = ["%s %s" % (_short(e["title"], 70), _days(e, now)) for e in school.upcoming(True)[:3]]
-    tasks = [_short(t["text"], 60) for t in reminders.open_tasks()][:6]
+    tasks = ["%s (task %d)" % (_short(t["text"], 60), t["id"]) for t in reminders.open_tasks()][:6]
     plan = ["%s-%s %s" % tuple(r) for r in activity._load()["hours"]]
     return " ".join(x for x in (
         "Next: %s." % "; ".join(out[:10]) if out else "No reminder or appointment is set.",
@@ -121,6 +122,8 @@ def _ahead(now):
 
 def _days(e, now):
     when = datetime.datetime.fromtimestamp(now, config.TZ).date() + datetime.timedelta(days=e["days"])
+    if e.get("timed") and not e["days"]:
+        return "today at %s%s" % (_at(e["ts"], now), ", that is over" if school.over(e, now) else "")
     return "today" if not e["days"] else "tomorrow" if e["days"] == 1 else "on %s, in %d days" % (when.strftime("%a %d %b"), e["days"])
 
 
@@ -129,7 +132,26 @@ def _outside(now):
     return "Outside: %d degrees, %s, rain chance %d percent today." % got if got and now - t < 7200 else ""
 
 
-PARTS = (("TODAY SO FAR", (_slept, _places, _laptop, _calls, _own, _said)), ("AHEAD", (_ahead, _outside)))
+def _holiday(now):
+    rows = holidays.soon(now, 8)
+    return "Public holidays, on which many shops are closed or close early: %s." % ", ".join("%s (%s)" % (
+        {0: "today", 1: "tomorrow"}.get(n, d.strftime("%a %d %b")), name) for n, d, name in rows) if rows else ""
+
+
+def _mind(now):
+    return mind.in_short(now)
+
+
+def _learns(now):
+    return coach.in_short(now)
+
+
+def _spent(now):
+    return spending.in_short(now)
+
+
+PARTS = (("TODAY SO FAR", (_slept, _places, _laptop, _calls, _own, _said, _spent)),
+         ("AHEAD", (_ahead, _holiday, _mind, _learns, _outside)))
 
 
 def NOW():
@@ -144,7 +166,11 @@ def NOW():
         lines = [x for x in lines if x]
         if lines:
             out.append("%s:\n- %s" % (title, "\n- ".join(lines)))
-    return "HIS LIFE, as you know it at this moment.\n" + "\n".join(out) if out else ""
+    d = datetime.datetime.fromtimestamp(now, config.TZ)
+    late = "" if not where.still_up(now) else (
+        " It is after midnight, but for him it is still %s until he has slept. So his \"tomorrow\" is %s, the date of today." % (
+            (d - datetime.timedelta(days=1)).strftime("%A"), d.strftime("%A %-d %B")))
+    return "HIS LIFE, as you know it at this moment.%s\n" % late + "\n".join(out) if out else ""
 
 
 # ---------------------------------------------------------------- "thanks" needs no thinking
@@ -153,7 +179,7 @@ _THANKS = re.compile(r"^\W*(?:(?:ok(?:ay)?|all ?right|alright|great|perfect|nice
                      r"(?:thanks?(?: you)?|thx|sa[ğg] ?ol(?:as[ıi]n)?|te[şs]ekk[üu]r\w*|eyvallah)"
                      r"(?:\W+(?:jarvis|sir|kanka|a lot|so much|very much|abi|bro|man|ederim|okay|ok|tamam))*\W*$", re.I)
 _ANSWERS = {False: ["Any time, sir.", "My pleasure, sir.", "Always, sir.", "Not at all, sir."],
-            True: ["Ne demek efendim.", "Rica ederim efendim.", "Her zaman efendim.", "Lafı olmaz efendim."]}
+            True: ["Ne demek, sir.", "Rica ederim, sir.", "Her zaman, sir.", "Lafı olmaz, sir."]}
 
 
 def _cmd_thanks(text, m):

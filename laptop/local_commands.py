@@ -503,6 +503,17 @@ def newest_video(name):
     return "Opening the newest video of %s: %s." % (got["channel"], got["title"])
 
 
+# what is opened in a house, in a life or on a desk, and is no song (an unknown name goes to YouTube)
+NO_TITLE = re.compile(r"^(?:my|this|that|it|bu|[şs]u|o|ben\w*|[çc]ok|karn[ıi]m|bi(?:raz|r)?)\b|"
+                      r"\b(?:e?-?mails?|calendar|lists?|tasks?|alarms?|doors?|lights?|windows?|phone|books?|account|files?|folders?|documents?|"
+                      r"pdfs?|slides?|notes?|settings|door|curtains?|moodle|portal|sekme|kap[ıi]|[ıi][şs][ıi][kğ]|telefon|kita[pb]|hesa[pb]|konu|liste|takvim|dosya|"
+                      r"klas[öo]r|ayarlar|notlar|pencere|perde|ekran|sayfa|alarm)(?:[ıiuü]|y[ıiuü]|[ıiuü]m[ıiuü]?|lar[ıi]|ler[ıi])?$", re.I)
+
+
+def _known(name):
+    return re.sub(r"[^a-z0-9]", "", name.lower()) in {**SITES, **APPS}
+
+
 def open_target(name):
     key = re.sub(r"[^a-z0-9]", "", name.lower())
     if key in SITES:
@@ -560,11 +571,13 @@ def _handle(s, low):
         webbrowser.open("https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(m.group(1)))
         return "Searching YouTube for " + m.group(1) + "."
     m = re.fullmatch(r"(?:play|put on) (.+)", s, re.I)
-    if m and youtube.NO_SONG.search(m.group(1)):
+    if m and (youtube.NO_SONG.search(m.group(1)) or re.match(r"(?:an? )?quiz\b|a game\b|chess\b", m.group(1), re.I)):
         return None                              # 30 Dec: "play Uzi's, uh, newest video and play it on full screen" started a song
     if m:
         return spotify_play(m.group(1))
     m = re.fullmatch(r"open (.+)", s, re.I)
+    if m and NO_TITLE.search(m.group(1)) and not _known(m.group(1)):
+        return None                              # "open my mail", "takvimi aç", "karnım aç": no video on YouTube
     if m:
         return open_target(m.group(1))
     if low in ("wake up", "wake up jarvis"):
@@ -597,6 +610,8 @@ def _turkish(s):
     m = re.fullmatch(r"ses(?:i|ini)? (?:yüzde |%)?(\d{1,3})(?: yap| olsun)?", low)
     if m:
         return "volume " + m.group(1)
+    if re.match(r"(?:[şs]u|bu|o)n(?:u|lar[ıi])\b|hangisi", low) and not re.match(r"[şs]unu [çc]al\W+\w", low):
+        return s                                                     # "şunu çal": which one, the server sees on the screen
     m = re.fullmatch(r"(.+?)(?:['’]?(?:y?[ıiuü]|n[ıiuü]))? (?:çal|çalar mısın|çalır mısın|çalar misin|"
                      r"çalabilir misin|çalsana|aç bakalım çal|çal bakalım|çal lütfen|"
                      r"dinlet|dinletir misin)", t, re.I)

@@ -132,7 +132,7 @@ def _understood(sound, need, called):
     sound = (sound * min(8.0, 0.9 / max(peak, 1e-6))).astype("float32")
     STATE["ui"] = "thinking"
     STATE["level"] = 0.0
-    if need > 1 and peak < 0.045:
+    if (need > 1 or STATE.get("asked") and not called) and peak < 0.045:
         log("follow-up capture too quiet (%.3f), ignored" % peak)
         STATE["ui"] = "idle"
         return None
@@ -188,8 +188,8 @@ def _carry_out(command, over):
     playing = bool(lc and lc.music_on(local or ""))                          # a song would be heard as his next words
     # What is done here ("pause", "volume 50") ends the talk; he listens on only after an answer, a question or a failure
     STATE["follow"] = not over and not playing and (local is None or STATE["asked"] or _local_failed(local) or lc.browser.goes_on(local))
-    STATE["follow_min"] = 3
-    STATE["follow_until"] = time.time() + FOLLOW_UP if STATE["follow"] else 0.0
+    STATE["follow_min"] = 1 if STATE["asked"] else 3                         # "What did you get done?" - "Redox." is an answer
+    STATE["follow_until"] = time.time() + FOLLOW_UP + 3 * STATE["asked"] if STATE["follow"] else 0.0
     STATE["ui"] = "idle"
 
 
@@ -255,6 +255,7 @@ class Controller:
         STATE["ui"] = "idle" if STATE["listening"] else "paused"
 
     def on_quit(self):
+        activity.farewell()
         try:
             if server_link.tunnel is not None:
                 server_link.tunnel.terminate()
@@ -284,8 +285,7 @@ def main():
         pass
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
-    app.setApplicationName("Jarvis")
-    app.setApplicationDisplayName("Jarvis")
+    app.setApplicationName("Jarvis"), app.setApplicationDisplayName("Jarvis")
     icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jarvis.ico")
     if os.path.exists(icon_path):
         from PySide6.QtGui import QIcon

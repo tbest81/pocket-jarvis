@@ -162,7 +162,7 @@ def _words(how, label, typed=False):
     if how == "ask":
         return _say("Shall I really click “%s”, sir?" % label, "“%s” tıklansın mı, sir? (evet/hayır)" % label)
     if how == "missing":
-        return _say("I do not see that on your screen, sir.", "Onu ekranında göremiyorum, sir.")
+        return _say("I do not see that on your screen, sir.", "Onu ekranınızda göremiyorum, sir.")
     if "money moves" in label:
         return _say("I do not click or type where money moves, sir. That one is yours.",
                     "Para işlenen sayfalarda tıklamıyorum ve yazmıyorum, sir.")

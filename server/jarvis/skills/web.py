@@ -67,6 +67,7 @@ def web_search(query: str) -> str:
 
 
 TOOLS = [web_search]
+READS = {"web_search"}
 RULE = ("WEB: for anything that depends on current facts (sports fixtures and results, who holds a role, product "
         "prices, events, rules) you MUST call web_search and answer with the concrete facts it returns.")
 LIVE = live(r"\b(?:search (?:the web|online|for)|look (?:it )?up|google it|araştır|next match|fixture|who won|final score)\b")

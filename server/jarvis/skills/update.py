@@ -159,8 +159,8 @@ def _cmd_update(text, m):
 UPDATE = re.compile(
     r"^\W*(?:(?:hey |ok |okay )?jarvis\W+)?(?:(?:can|could) you )?(?:please )?"
     r"(?:(?:give|get) me (?:an?|the) (?:quick |short )?(?:update|briefing|status report)|(?:update|brief) me|catch me up|"
-    r"what(?:'s| is| has|’s)? (?:new|happening|going on)(?: today| now)?|what did i miss|how (?:does|is) my day(?: look(?:ing)?)?|"
+    r"what(?:'s| is| has|’s)? (?:new|happening|going on)(?: today| now)?|how (?:does|is) my day(?: look(?:ing)?)?|"
     r"(?:bana )?(?:bir |k[ıi]sa bir |k[ıi]saca )?(?:[öo]zet ge[çc]\w*|brifing ver\w*|durumu [öo]zetle\w*)|"
-    r"(?:son )?durum(?:lar)? (?:ne|nedir|nas[ıi]l)|(?:bug[üu]n )?neler (?:oldu|oluyor|var)|ne ka[çc][ıi]rd[ıi]m|"
+    r"(?:son )?durum(?:lar)? (?:ne|nedir|nas[ıi]l)|(?:bug[üu]n )?neler (?:oldu|oluyor|var)|"
     r"g[üu]n[üu]m nas[ıi]l(?: ge[çc]iyor| g[öo]r[üu]n[üu]yor)?)(?:\W+(?:please|l[üu]tfen|jarvis|sir|bana))*\W*$", re.I)
 COMMANDS = [(UPDATE, _cmd_update)]

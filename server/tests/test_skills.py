@@ -638,9 +638,9 @@ def test_reminder_rejects_past_and_bad_times_and_text_ids():
     assert reminders.set_reminder("tomorrow 10", "x").startswith("Error")
     future = (datetime.datetime.now(config.TZ) + datetime.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
     rid = int(reminders.set_reminder(future, "x").split()[1])
-    assert reminders.cancel_reminder(str(rid)) == "Reminder %d cancelled." % rid       # id given as text
+    assert reminders.cancel_reminder(str(rid)) .startswith("Reminder %d cancelled (" % rid)       # id given as text
     tid = int(reminders.add_task("y").split()[1])
-    assert reminders.complete_task(float(tid)) == "Task %d done." % tid
+    assert reminders.complete_task(float(tid)) .startswith("Task %d done (" % tid)
 
 
 def test_price_alert_fires_once_and_is_retried_if_whatsapp_is_down():
@@ -658,7 +658,10 @@ def test_price_alert_fires_once_and_is_retried_if_whatsapp_is_down():
         ctx = Ctx()
         market._check_alerts(ctx)
         market._check_alerts(ctx)
-        assert [s.split(",")[0] for s in ctx.sent] == [config.URGENT + "Price alert 1", config.URGENT + "Price alert 3"]
+        assert ctx.sent == [config.URGENT + "BTC is above 49,000 now, sir: 50,000.00 USD (+1.00% in 24h).",
+                            config.URGENT + "BTC has moved 10 percent, sir: 50,000.00 USD (+1.00% in 24h)."]
+        assert market._alert({"cond": "below", "value": 50500.5, "tr": True}, market.quote("btc")) == (
+            config.URGENT + "BTC, 50.500,50 seviyesinin altına indi efendim: 50.000,00 USD (+1,00% 24 saatte).")
         assert market.remove_price_alert("2") == "Alert 2 removed."
     finally:
         market.quote = saved
@@ -793,3 +796,31 @@ def test_the_laptop_push_never_raises_when_the_pc_is_off():
     t = notify.to_pc("hello")             # no token file and nothing listening in tests
     t.join(10)
     assert not t.is_alive()
+
+
+@pytest.mark.parametrize("text, reply, read, does", [
+    # 1 Jan: "Add a task: buy batteries" went on the shopping list, the open tasks had been read before, and he was told this
+    ("add a task: buy batteries", "It has been added to your task list, sir.", "list_tasks", "add_task"),
+    ("add a task: buy batteries", "I've added that to your tasks.", "list_tasks", "add_task"),
+    ("görevlerime ekle: pil al", "Görevlerinize ekledim efendim.", "list_tasks", "add_task"),
+    ("remind me at nine", "Done, sir. I have set a reminder for nine.", "list_reminders", "set_reminder"),
+    ("9 da hatırlat", "Hatırlatıcıyı saat dokuza kurdum efendim.", "list_reminders", "set_reminder"),
+    ("btc 90k olunca haber ver", "Alarmı 90 bine kurdum efendim.", "get_crypto_price", "set_price_alert"),
+    ("put my exam in", "I've put the exam in for Friday, sir.", "upcoming_dates", "add_date"),
+    ("we need milk", "Added milk to your shopping list, sir.", "shopping_list", "need_to_buy")])
+def test_looking_is_not_doing(text, reply, read, does):
+    registry.load()
+    assert brain._violation(text, reply, [read])[0] == "claim"
+    assert brain._violation(text, reply, [read, does]) is None
+
+
+@pytest.mark.parametrize("reply, read", [
+    ("You have three open tasks, sir: laundry, the library card and the essay.", "list_tasks"),
+    ("You put that on your task list yesterday, sir; I added it at six.", "list_tasks"),
+    ("Your reminder for nine is still set, sir.", "list_reminders"),
+    ("O hatırlatıcıyı dün kurdum efendim, yarın dokuzda.", "list_reminders"),
+    ("Milk and bread are on your shopping list, sir.", "shopping_list"),
+    ("Your next exam is on Friday, sir, and you have not put it off so far.", "upcoming_dates")])
+def test_telling_what_is_there_is_no_deed(reply, read):
+    registry.load()
+    assert brain._violation("what is there?", reply, [read]) is None

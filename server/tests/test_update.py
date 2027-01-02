@@ -119,8 +119,8 @@ def test_a_quiet_day(life, monkeypatch):
 
 
 ASKS = ["Give me an update.", "Jarvis, give me an update", "Can you give me a quick update, please?", "Update me", "Brief me.",
-        "Catch me up", "What's new?", "What’s going on today?", "What did I miss?", "How does my day look?", "Bana özet geç",
-        "Kısaca özet geç lütfen", "Durum nedir?", "Neler oluyor?", "Ne kaçırdım", "Günüm nasıl görünüyor?"]
+        "Catch me up", "What's new?", "What’s going on today?", "How does my day look?", "Bana özet geç",
+        "Kısaca özet geç lütfen", "Durum nedir?", "Neler oluyor?", "Günüm nasıl görünüyor?"]
 
 
 @pytest.mark.parametrize("said", ASKS)
@@ -130,7 +130,8 @@ def test_how_he_may_ask(said):
     assert first is update._cmd_update, first                     # and no other command takes it
 
 
-@pytest.mark.parametrize("said", ["Give me an update on DOGE", "trade durum", "hava durumu nasıl", "update the app", "durum",
+@pytest.mark.parametrize("said", ["What did I miss?", "ne kaçırdım", "Give me an update on DOGE", "trade durum", "hava durumu nasıl",
+        "update the app", "durum",
                                   "bu maili özetle", "what is new in Python 3.14", "What happened to my trade?",
                                   "remind me to update my CV"])
 def test_what_is_no_wish_for_an_update(said):

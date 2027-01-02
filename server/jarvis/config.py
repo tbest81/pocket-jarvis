@@ -1,4 +1,5 @@
 """Paths, settings and secrets locations. Everything configurable lives here."""
+import datetime
 import os
 import re
 from zoneinfo import ZoneInfo
@@ -47,6 +48,8 @@ TRADERS = _traders(os.environ.get("JARVIS_TRADERS"))
 TRADERS_SET = bool(TRADERS)
 TRADERS = TRADERS or {"Alfa": "alfa", "Beta": "beta"}
 
+# How he is addressed in Turkish: "sir" as in English (13 Nov: in every reply, like in the films), or JARVIS_TITLE_TR=efendim
+TITLE_TR = "efendim" if os.environ.get("JARVIS_TITLE_TR", "sir").strip().lower() == "efendim" else "sir"
 URGENT = "\U0001F6A8 "   # leads every message that needs him now: money moved, a position hit stop/liquidation,
                           # a price alert; quiet news, reminders and digests never carry it
 
@@ -80,3 +83,10 @@ def secret_path(name):
 
 def data_path(name):
     return os.path.join(DATA, name)
+
+DAY_BEGINS = 5            # o'clock: he goes to bed at three, and what he does until then still belongs to the day before
+
+
+def his_day(t):
+    """The date of the day he would say it was."""
+    return (datetime.datetime.fromtimestamp(t, TZ) - datetime.timedelta(hours=DAY_BEGINS)).date().isoformat()

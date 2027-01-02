@@ -35,13 +35,16 @@ A skill is a plain module that may define:
 | `LIVE` | questions that must be answered with a tool (prices, my alerts ...) |
 | `INSTEAD` | does it by code when the model has twice only said that it is doing it |
 | `AHEAD` | `(fn(text), tool)`: a tool that is run before the model is asked, when the question needs it for sure; it may return a picture |
+| `READS` | tools that only look something up: after them alone nothing was "added" or "set" |
+| `BESIDE` | something to be put next to his message (what Jarvis asked him by himself a while ago) |
 | `SHOWS` | tools that put his screen before the model, so that the answer may describe what is on it |
 | `ROUTES` / `STATUS` | extra HTTP endpoints / fields of `GET /status` |
 | `start(ctx)` | starts a background job; `ctx.notify(text)` sends him a WhatsApp message (False = not taken), `ctx.sure(text)` keeps trying for 6 h (used for money) |
 
 Mail sending is a command, not a tool: `draft_mail` only stores a draft; "send"/"gönder" from him sends it.
 
-Skills: reminders, school, activity, weather, market, bingx, news, web, mail, pc, screen, browser, voice, scribe, docs, quiz, trader_words, copytrade,
+Skills: reminders, school, activity, where, shopping, manners, mind, coach, foresight, spending, welcome, phone, errand, life, weather,
+market, bingx, news, web, mail, pc, screen, browser, voice, scribe, docs, quiz, trader_words, copytrade,
 autotrade, telegram_watch, usage, health, briefing, window, update.
 
 **"Give me an update".** `update` collects the facts by code (open trades, the next exam and the hours studied, tasks, weather, the
@@ -49,9 +52,12 @@ number of unread mails), all at once and for 3 seconds at most, and a quick mode
 thing. If one of its numbers is in no fact, or it is slow, the code's own sentences are said instead. A last question that offers what
 he cannot or may not do ("shall I clear your inbox?") is left out.
 
-**What the boxes of the window show.** `window` adds three fields to `/status`: `today` (hours studied and at the laptop, questions to
-Jarvis, weather, unread mails), `curve` (his balance over the last week: written down every ten minutes, and before that worked out
-from what BingX has booked; money he moves in or out is no step in it, or taking it out would look like losing it all) and `lines` (the last day of every price, 24 numbers
+**What the boxes of the window show.** `window` adds three fields to `/status`: `today` (at home or out since when, hours slept, steps, what
+to buy, hours studied and at the
+laptop, weather, unread mails; a row that is not known for sure is left out), `curve` (his balance over the last week: written down every
+ten minutes, and before that worked out
+from what BingX has booked; money he moves in or out is no step in it, or taking it out would look like losing it all) and `lines` (the last
+day of every price, 24 numbers
 from 0 to 99). They are read every 10 to 30 minutes in a thread of its own.
 
 **Speed.** A question that needs his BingX account for sure (`AHEAD` of a skill) has it read before the model is asked, from what the
@@ -149,10 +155,12 @@ that concerns everything else: the model has no order tool, only code sends orde
    Every model step is raced (`HEDGE_AFTER` 2.5 s) and limited (`MODEL_WAIT` 25 s); the whole answer has 45 s.
 4. Honesty check: an action claimed without its tool, or a live-data answer without any tool, is retried once
    with a note; a false action claim that survives becomes an honest "I could not do that". "Right away, sir" with no tool called is such a
-   claim too. Saying that
+   claim too. "I've added it to your tasks" needs a tool that adds one; having read the list is not
+   enough (`claims.did`, `READS`). Saying that
    it changed its own rules or settings is always such a false claim: no tool does that.
 5. WhatsApp and the laptop use the same `/ask`, history, memory and commands, also the exact `trade ...` ones; `via` says where it
-   came from (`pc` typed on the laptop, `pc-voice` spoken there, `wa-voice` a voice note, `call` said on the phone, none typed on WhatsApp). On the laptop
+   came from (`pc` typed on the laptop, `pc-voice` spoken there, `wa-voice` a voice note, `call` said on the phone, none typed on WhatsApp).
+   On the laptop
    the answer is short and speakable. Notices (cards, closes) are read with `recent_alerts` on both.
 6. The answer and question are kept in the history (and an archive that the nightly learning reads when `JARVIS_AUTO_MEMORY=1`; it is off by default).
 
@@ -174,15 +182,22 @@ different until 29 Dec, and is not any more:
 `[start, end, kind, name]`. The kind (study, jarvis, trading, video, game, chat, ...) is judged on the laptop from the window
 title. No title ever leaves the laptop: a study page is told by the words that made it one ("lecture, chemistry"), any other page
 by its kind, an unknown one as "a web page". Adult pages are not recorded at all. A private tab cannot be told from others by its
-title, which is why the rule is the same for all. No keys, no pictures. Once a minute the spans go to `POST /activity`; the answer says whether the server wants them (`takibi durdur`) and
+title, which is why the rule is the same for all. No keys, no pictures. Once a minute the spans go to `POST /activity`; the answer says
+whether the server wants them (`takibi durdur`) and
 gives his subjects (from the saved exams, his plan and `ders kelimeleri`). Until the server says so nothing is looked at.
 
 `skills/activity.py` keeps two weeks and makes of it: one line in every prompt (kinds and minutes, no titles), the tool
-`pc_activity`, the answer to "bugün ne yaptım" (code, no model), a summary at `EVENING_TIME` (22:30) and at most three nudges a
-day, 90 minutes apart, between 9 and 23 h, only while he is there: something else in an hour of his own study plan, two hours of
-something else before an exam, praise after 90 minutes of study, a break after two and a half hours. Claude shows no topic in
+`pc_activity`, the answer to "bugün ne yaptım" (code, no model), a word in the evening from `EVENING_TIME` (22:30) on,
+in one message with the coach's question, and nudges: something else in an hour of his own study plan, two hours of something else before an
+exam, praise when he stops after 90 minutes of study, a break after two and a half hours. All of them pass `manners.py`. Claude shows no topic in
 its window, so that time is given to study or Jarvis by what he said ("ders çalışıyorum"), what was open around it, or his plan;
 otherwise it stays "topic unknown" and is never held against him.
+
+**What counts.** A day begins at five: he goes to bed at three. A film is counted while it is to be heard, without a touch, for up to three
+hours; a silent one has been stopped after a quarter of an hour; a page without a known name that plays something while he sits still is a
+film too. On YouTube an exam word alone ("sınav") is no study, a subject is. Overlapping spans do not count twice, the last minute is sent
+when he quits, and the time with the lid closed counts as seen (`since`: when the app was started). Music behind a page of exercises keeps
+nobody there.
 
 ### Loud music
 
@@ -207,7 +222,8 @@ room, 940 artificial and 60 real other voices: his calls are 0.75-0.92 alike, ov
 most 1 in 100 above the limit. In the trial with the app's own code 84 calls of strangers between his were all refused, and because they
 are, a weaker call is enough for him: all 21 of the recording are heard, instead of 19. From the other end of the room or beside a loud
 fan his own stay above 0.5. A voice changes from day to day (an hour after the recording a call of his was 0.63), so every answered call
-from 0.55 on is learned from; the 40 newest count as much as the recording. It is no lock: a very similar voice or a recording of him gets in. "Only my
+from 0.55 on is learned from; the 40 newest count as much as the recording. It is no lock: a very similar voice or a recording of him gets
+in. "Only my
 voice" in the menu of the window, or "listen to everyone" / "herkesi dinle" and "only listen to me" / "sadece beni dinle", switches it; when
 it fails or nothing has been recorded, everybody can call. The laptop tells the server with everything it sends whom it listens to, so
 that Jarvis can answer the question.
@@ -216,7 +232,8 @@ that Jarvis can answer the question.
 
 The "hey jarvis" detector on the laptop is small and the microphone quiet: real calls score 0.11-0.98, most of them 0.3-0.5, and on 29
 Dec talk in the room scored 0.35 and 0.49, so a weak score alone does not tell them apart. Jarvis wakes at 0.15, or at 0.10
-where the owner's voice is known, and takes the best score of the next frames. The two seconds that woke him are sent along with the command. From a score of 0.6 on (`SURE` in
+where the owner's voice is known, and takes the best score of the next frames. The two seconds that woke him are sent along with the
+command. From a score of 0.6 on (`SURE` in
 `audio.py`) he is believed. Below it the server looks for the name
 (`transcribe(..., wake=True)`): the model only writes down what it hears (`WAKE_PROMPT` in `skills/voice.py`), and `CALLED` finds
 the name, also as his accent makes it sound ("Carvis"), at the start, after "hey" or after a full stop. Without it the answer is
@@ -239,8 +256,9 @@ market (prices every 1 s, alerts every 5 s), bingx (positions every 2 s; a close
 stop, the target, a liquidation or the bot itself, and its result is read again after 1, 5 and 30 minutes, because BingX books it a little
 later), telegram_watch (the chosen chats, at once), trader_words (what is no trade, not at night), autotrade (every 30 s:
 entries that broke off, closes that failed, copies against BingX), reminders, school countdowns, mail alerts, usage warnings, health (every
-5 min; also asks whether BingX still takes the trading key), heartbeat (every 2 min, below), briefing (morning brief and nightly
-learning). Messages that cannot be delivered because WhatsApp is down are retried.
+5 min; also asks whether BingX still takes the trading key), heartbeat (every 2 min, below), briefing (the morning brief once he is up, at
+the latest at 12:30, and nightly
+learning), mind, foresight, shopping (each about once a minute). Messages that cannot be delivered because WhatsApp is down are retried.
 
 ### When the server itself is down
 
@@ -301,7 +319,8 @@ How it behaves:
   another one he heard Jarvis and nothing of his came back (1 Jan). `library/own_relay.go` adds it, as whatsapp-rust does (#1098).
   Should a line still carry only one way, Jarvis says after a few seconds that he cannot hear him and rings once more by himself.
 - "Yes, Jarvis" does not wake the laptop: the detector takes it for a call, but then the written words are looked at (`speech_text.call_only`),
-  and without "hey" before the name it was none. While he is on the phone nothing wakes it at all: `GET /status` has `on_call`, and the window asks every second.
+  and without "hey" before the name it was none. While he is on the phone nothing wakes it at all: `GET /status` has `on_call`, and the
+  window asks every second.
 - After "goodbye" he listens a moment longer: one more thing keeps the line open.
 - When WhatsApp unlinks it, the service stays down (exit code 3) instead of trying again and again; `deploy.sh call` links it anew.
 
@@ -313,6 +332,15 @@ How it behaves:
   more slowly, and after the fourth time the text is written.
 - The time the model gives is held against his own words (`_not_what_he_said`): "in a minute" is `+1`, and a reminder that would only come
   22 to 24 hours later although he named no day is not set but asked about. On 31 Dec one like that rang a day late.
+- "Tomorrow at nine", said at half past one at night by a man who has not slept yet, is the morning that comes now, not the one after it
+  (`reminders.a_day_late`, `where.still_up`). A model that looks at the calendar takes the wrong day, so the code puts it right, for
+  reminders and for dates; the model that reads along (`mind.py`) is told the same.
+- A call that would wake him after something that has its hour that morning is set, but he is told (`_too_late_for`).
+- "Every day", "her sabah", "hafta içi", "every Monday" repeat (`set_reminder(repeat=)`; when the model forgets it, his own words decide).
+  The next one is written down when one has gone out, at the same hour by the clock on the wall; cancelling that one ends it. A daily one is
+  not followed by a call when he has not seen it, unless he asked to be called.
+- "No, make it ten" (`reminders._stands`): what he set in the last half hour about the same thing is taken out, and the same reminder at the
+  same time is not set twice. `spending.spent` does the same with "not 12, it was 10".
 - Any other reminder that he has not seen after four minutes is followed by a call, once more six minutes later, then never. Not between
   midnight and 7, and not after "don't call me" / "beni arama" (`phone_off.txt`; "you can call me" allows it again).
 
@@ -332,11 +360,47 @@ way for a program to call somebody on WhatsApp, so an update on their side can b
 
 Before every answer the model sees `HIS LIFE`: how he slept, where he was, what he did at the laptop, the calls, what Jarvis wrote to him by
 himself, what he said since yesterday morning that is no longer among the last twelve exchanges, and what lies ahead (reminders, alarm,
-appointments, exams, tasks, study hours, the weather outside). Nothing is collected for it; each skill keeps its part and `life.py` puts them
+appointments, exams with what is done for them, tasks, study hours, what he said in passing, the weather outside). Nothing is collected for
+it; each skill keeps its part and `life.py` puts them
 side by side. A broken part is left out. Questions about his day go to a strong model, "thanks" to none at all.
 
 His time at the laptop is only known while the Jarvis app is open there. `activity.seen()` says how long that was; when it was less than
 60 % of the time since he first opened it, no time is named anywhere (1 Jan: a whole evening at the laptop had become "2 minutes").
+He opens the app himself, sometimes an hour after the laptop, so every sum says from when on it was measured (`activity.from_when()`: "Laptop
+since 11:05" in the Today box, the same for the model), and "at least" when the app was closed again for more than a tenth of that time.
+
+## Speaking up by himself
+
+**The gate** (`skills/manners.py`). `say(send, kind, text)` is the only way for anything he was not asked for; it returns False when this is
+not the moment, and the caller tries again later. Not between 23 and 9 h, until 14 h only when he is surely up (four minutes of phone in the
+last forty, or the laptop, or he spoke; where the phone tells nothing, from noon on), not while he studies or is on the phone, not within
+two minutes of a talk,
+at most four a day and 75 minutes apart, and two with more distance when the last two were left without a word. What was said goes to the end
+of the last answer in the history, and next to his next message (`BESIDE`), so "it went well" is understood. `be_quiet` and `speak_again` are
+tools: he says it in his own words. What concerns his money cannot be silenced. Reminders, calls, trades, alerts and mails do not pass the gate.
+
+**What he says in passing** (`skills/mind.py`). Two and a half minutes after a talk a small model reads what he said and gives back JSON: what is
+ahead of him, when, whether one would ask about it later and with which words, and which known things are settled. Code checks every field.
+At most 40 readings a day; commands and very short messages are not read. Nothing is said about it. It stands in `HIS LIFE`, is asked about once, and
+is gone three days after it is over. `memory.py` is something else: only what he asked to be remembered.
+
+**What he sees coming** (`skills/foresight.py`), by code: an exam or appointment before noon tomorrow without an alarm or a call, a nearly empty
+phone that has to wake him, things on the shopping list before a public holiday (`holidays.py`: by the time zone, only for Italy so far), an
+exam that is over. And `oversleeps`: when an exam begins in 75 to 20 minutes and his phone says that he is at
+home and has not got up, he is rung out of bed, asked or not. **The coach** (`skills/coach.py`): topics of each exam, done or to be repeated (with several exams ahead
+"I finished redox" goes where that topic stands, or the model is asked which exam it belongs to, never simply to the next one); what is left is
+divided by the days that are left, the last day is for repeating. What he has learned goes over to the next exam of the same course, and a
+date with nothing but the name of a course is its exam. **Spending** (`skills/spending.py`): what he says, and mails of his bank that
+are clearly a payment with one single amount; the same amount said and mailed within two days is one payment. **When he comes back**
+(`skills/welcome.py`): `/status` has a line for the window once after 45 minutes away; told aloud only when he asks.
+
+**Small deeds** (`words.py`). After a reminder, a thing for the shop, a task or a payment the answer is written in the code and goes out at
+once, without asking the model again: quicker, in everyday words, and it can only say what was done. Only for a short message that asks for
+one thing. `words.natural` takes "Certainly, sir." from the beginning and "Let me know if ..." from the end of what a small model writes.
+`words.title` addresses him in one way in Turkish, whoever wrote the sentence: "sir", or "efendim" with `JARVIS_TITLE_TR=efendim`.
+
+"I'm studying" keeps him quiet for two hours. A message about a break brings the cup of coffee onto the stage of the window
+(`scene.Stage.told`), without a sound.
 
 ## Where he is (`home/`, `skills/where.py`)
 
@@ -357,13 +421,22 @@ phone app --https--> Tailscale Funnel --> tailscaled --> 127.0.0.1:8123 Home Ass
 
 `where.py` keeps the last position, when he was where (two weeks, no track), and when the screen was on (two days). A place is one he has
 named: "this is home", "burası okul", or `name_this_place`. Arriving takes being within 120 m, leaving 240 m, so a jumping position does not
-send him out. Three positions at the same spot outside the 120 m, after he has walked, count as leaving too: his supermarket is 190 m away. His sleep is the longest time of at least three hours from the evening on in which neither phone nor laptop was used; a look at
-the clock does not count. What is known stands in every prompt (`NOW`), questions about it read `his_phone` ahead, and the Today box of the
+send him out. Three positions at the same spot outside the 120 m, after he has walked, count as leaving too: his supermarket is 190 m away.
+His sleep is read from the long times in which neither phone nor laptop was used: the one with most hours between 23 and 10, together
+with what belongs to it when he was up once in between ("7 h 41 min in all, up for 23 min at 07:58"). A look at the clock does not count,
+one within an hour of the last use in the evening does (he was still awake), a lecture is no sleep, and coming home late is no getting up.
+"I slept from two to
+ten" (`i_slept`) goes before all that. What is known stands in every prompt (`NOW`), questions about it read `his_phone` ahead, and the
+Today box of the
 window shows it. The street is asked of OpenStreetMap, only when he asks where he is. "Don't follow my phone" stops it and deletes it.
 
 A place is first remembered from one position, which can be a street off. Every position that comes while he has stayed there for twenty
 minutes moves it towards where it really is (`_settle`; exact ones count more). And when he is back at a place within five minutes, he was
-never away: his position had jumped.
+never away: his position had jumped. A position that leaps away faster than anybody walks, while the phone notices neither a step nor a
+ride, is not believed for twenty minutes.
+
+Only an alarm of a clock app is his alarm: Android names the next wake-up of any app, and on 1 Jan "your alarm at 01:06" was some app's own.
+The steps are added up for each day, over a restart of the phone too.
 
 **When he gets home** (`reminders.remind_at`): a reminder can hang on a place he has named instead of a time, for coming or leaving. Being
 there already does not count. From then on it is a reminder like every other one, with the call when he has not seen it.

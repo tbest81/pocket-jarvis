@@ -55,11 +55,13 @@ def _cmd_add(text, m):
         return "İsim en fazla 5 kelime olabilir, sir."
     names = [n for n in _added() if n.lower() != name.lower()] + [name]
     storage.write_text(NAMES, "\n".join(names[-200:]))
-    return "Tamam, sir. Artık “%s” dediğinde öyle yazacağım." % name
+    return "Tamam, sir. Artık “%s” dediğinizde öyle yazacağım." % name
 
 
 def _cmd_list(text, m):
-    return "Öğrettiğin isimler: %s." % ", ".join(_added()) if _added() else "Henüz isim öğretmedin, sir. Örnek: *isim ekle Mertcan Bahar*"
+    if not _added():
+        return "Henüz isim öğretmediniz, sir. Örnek: *isim ekle Mertcan Bahar*"
+    return "Öğrettiğiniz isimler: %s." % ", ".join(_added())
 
 
 COMMANDS = [(re.compile(r"^\W*(?:isim ekle|add (?:the )?name)\b[:\s]+(\S.*)$", re.I | re.S), _cmd_add),

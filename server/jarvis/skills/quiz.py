@@ -172,6 +172,7 @@ def quiz_history(topic: str = "") -> str:
 
 
 TOOLS = [quiz_history]
+READS = {"quiz_history"}
 RULE = ("QUIZ: he starts a study quiz by writing \"quiz me on <topic>\"; it is run by commands, not by you. If he "
         "asks for a quiz in other words, tell him to write \"quiz me on <topic>\" (with his slides sent first if "
         "he wants it from them).")

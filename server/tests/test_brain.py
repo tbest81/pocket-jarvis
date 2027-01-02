@@ -343,6 +343,16 @@ def test_whether_the_tools_did_it_is_noticed(monkeypatch):
         False, True, False, False, True]
 
 
+def test_a_look_at_the_list_does_not_make_it_done():
+    """cancel_reminder found nothing, list_reminders worked, and the model said "Cancelled, sir."."""
+    def res(reply, *did):
+        return llm.Result(reply, ["list_reminders", "cancel_reminder"], "m", False, did)
+    assert brain._hides_a_failure(res("Cancelled, sir.", "list_reminders"))
+    assert not brain._hides_a_failure(res("There is none at that time, sir.", "list_reminders"))
+    assert not brain._hides_a_failure(res("Cancelled, sir.", "list_reminders", "cancel_reminder"))
+    assert not brain._hides_a_failure(llm.Result("At nine, sir.", ["list_reminders"], "m", False, ["list_reminders"]))
+
+
 @pytest.mark.parametrize("text, home", [
     ("Bugün hava nasıl?", True), ("what's the weather today", True), ("hava nasil", True), ("yarın yağmur yağacak mı", True),
     ("dışarıda hava nasıl", True), ("how cold is it outside", True), ("weather in London", True), ("London'da hava nasıl", True),

@@ -22,7 +22,6 @@ from backdrop import Backdrop
 from cards import DIM, INK, col, face
 from common import log
 from holo import REACH, Holo
-from notices import URGENT
 
 DATA = os.path.join(os.path.expanduser("~"), "jarvis-data")
 HUD_FILE = os.path.join(DATA, "hud_state.json")
@@ -194,7 +193,7 @@ class HUD(QWidget):
         self.trial, self.awake, self.drawing = 0.0, time.time(), 0.0
         self.free, self.laid, self.wire, self.wired = QRegion(), (None, []), 0.0, None
         self.spent, self.frames, self.told, self.slow, self.odd, self.inside = 0.0, 0, 0.0, 0, False, QRegion()
-        self.notices.on_push = lambda text: text.startswith(URGENT) and self.stage.alert(text.lstrip(URGENT + " "), time.time())
+        self.notices.on_push = lambda text: self.stage.told(text, time.time())
 
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)

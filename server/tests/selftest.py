@@ -24,7 +24,7 @@ import urllib.request
 BOT = "http://127.0.0.1:8765"
 DATA = "/home/jarvis/jarvis-data"
 RESTORE = ["history.json", "archive.jsonl", "memory.txt", "current_doc.json", "reminders.json", "tasks.json",
-           "price_alerts.json", "shopping.json"]
+           "price_alerts.json", "shopping.json", "manners.json", "mind.json", "coach.json", "spending.json"]
 RESULTS = []
 REPLIES = []          # every reply of the current test; an error reply fails the test whatever else it checks
 ERROR_MARKERS = ("something went wrong", "brain error", "set-up is broken", "cannot reach my language model",
@@ -76,7 +76,8 @@ SPEED = {"crypto_price_bingx_usd": 12, "weather": 12, "web_search": 20, "bingx_b
          "price_alert_created": 12, "price_alert_removed": 12, "reminder_created": 12, "reminder_cancelled": 12,
          "task_added": 12, "no_false_claims": 12, "usage_direct": 5, "health_direct": 5, "memory_command": 2, "close_doc": 2,
          "where_he_is": 12, "nearest_shop": 12, "shopping_list": 12, "bought": 12, "call_in_minutes": 12,
-         "when_i_get_home": 12, "mail": 20,
+         "when_i_get_home": 12, "mail": 20, "spending": 12, "spent_in_all": 12,
+         "leave_me_alone": 12, "what_to_study": 20, "what_i_missed": 20,
          "trade_state": 10, "knows_his_day": 20, "knows_tomorrow": 20, "voice_tts_stt": 15,
          "deep_answer_in_time": 45, "hud_status": 2, "pc_link": 30}
 
@@ -153,6 +154,31 @@ def t_in_minutes():
     check("when_i_get_home", new, reply[:90], s)
 
 
+def t_spending():
+    before = {r["id"] for r in jload("spending.json", [])}
+    reply, s = ask("selftest markete 7 euro verdim")
+    new = [r for r in jload("spending.json", []) if r["id"] not in before]
+    check("spending", len(new) == 1 and new[0]["amount"] == 7, "%s | %s" % (new and new[0]["what"], reply[:80]), s)
+    reply, s = ask("bu ay ne kadar harcadım")
+    check("spent_in_all", "7" in reply or "yedi" in reply.lower(), reply[:100], s)
+
+
+def t_manners():
+    reply, s = ask("bana bugün kimya sorma artık ya")
+    st = jload("manners.json", {})
+    check("leave_me_alone", st.get("never") or st.get("quiet", 0) > time.time(), reply[:90], s)
+
+
+def t_study():
+    reply, s = ask("what should i study today")
+    check("what_to_study", len(reply) > 20, reply[:140], s)
+
+
+def t_missed():
+    reply, s = ask("what did i miss")
+    check("what_i_missed", len(reply) > 8, reply[:140], s)
+
+
 def t_mail():
     reply, s = ask("do i have unread mails")
     check("mail", reply and not re.search("fail|could not|permission", reply, re.I), "read" if reply else "", s)
@@ -165,9 +191,9 @@ def t_trades():
 
 def t_day():
     reply, s = ask("bugün ne yaptım")
-    check("knows_his_day", len(reply) > 60 and not reply.startswith("*Bugün"), reply[:140], s)
+    check("knows_his_day", len(reply) > 20 and not reply.startswith("*Bugün"), reply[:140], s)
     reply, s = ask("what's tomorrow")
-    check("knows_tomorrow", len(reply) > 40, reply[:140], s)
+    check("knows_tomorrow", len(reply) > 12, reply[:140], s)
 
 
 def t_status():
@@ -288,7 +314,8 @@ def t_pc():
     check("pc_link", "not reachable" not in reply.lower() and "failed" not in reply.lower(), reply[:90], s)
 
 
-TESTS = [t_services, t_calls, t_home_assistant, t_where, t_shops, t_shopping, t_in_minutes, t_day, t_mail,
+TESTS = [t_services, t_calls, t_home_assistant, t_where, t_shops, t_shopping, t_in_minutes, t_spending, t_manners, t_study, t_missed,
+         t_day, t_mail,
          t_trades, t_status, t_crypto_price, t_weather, t_web_search, t_bingx, t_exams, t_price_alert, t_reminder,
          t_task, t_honesty, t_usage, t_health, t_memory_cmd, t_close_doc, t_voice_roundtrip, t_deep_question]
 

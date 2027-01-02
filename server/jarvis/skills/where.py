@@ -29,6 +29,7 @@ ROUGH = 50                       # he is told when a place is remembered less ex
 BLURRED = 400                    # a fix less exact than this says nothing about where he is
 KEEP_VISITS, KEEP_SCREEN = 14 * 86400, 2 * 86400
 AGAIN = 300                      # seconds: back at a place after less than this, he was never away (his position had jumped)
+DOUBT = 20 * 60                  # so long a leap of his position is not believed when his phone notices no movement
 SETTLED = 20 * 60                # so long in one spot, and the position tells more exactly where the place he is at really is
 SILENT = 3 * 3600                # after so long without a word what the phone said is no longer "now"
 MOVES = {"still": "still", "walking": "walking", "on_foot": "walking", "running": "running", "on_bicycle": "on a bicycle",
@@ -36,13 +37,19 @@ MOVES = {"still": "still", "walking": "walking", "on_foot": "walking", "running"
 PLACES = {"ev": "home", "evim": "home", "yurt": "home", "yurdum": "home", "dorm": "home", "okul": "school", "okulum": "school",
           "uni": "school", "university": "school",
           "üniversite": "school", "salon": "gym", "spor salonu": "gym", "kütüphane": "library", "iş": "work"}
+_SAID = (("home", r"ev(?:e|de|den|im\w*|imiz\w*)?|yur[td]\w*|dorm\w*|house|home|my place"), ("work",
+        r"i[şs](?:e|te|ten|im|yer\w*)?|work|office|ofis\w*"),
+         ("school", r"okul\w*|uni|[üu]ni(?:ye|de|den|versit\w*)?|campus|kamp[üu]s\w*|school|fak[üu]lte\w*"), ("gym", r"gym|(?:spor "
+                 r")?salon\w*"),
+         ("library", r"k[üu]t[üu]phane\w*|library"))
 NAMED = "home|school|gym|library|work|" + "|".join(PLACES)
 
 
 def _load():
     st = storage.load(STATE, {})
     for key, empty in (("on", True), ("fix", None), ("at", None), ("visits", []), ("places", []), ("phone", {}), ("screen", []),
-                       ("stay", None), ("left", None)):
+                       ("stay", None), ("left", None), ("doubt", None), ("steps", {}), ("slept", None),
+                       ("moves", [])):
         st.setdefault(key, empty)
     return st
 
@@ -61,8 +68,8 @@ def _metres(a, b):
     return 12742000 * math.asin(math.sqrt(min(1, h)))
 
 
-def _clock(t):
-    d, today = datetime.datetime.fromtimestamp(t, config.TZ), datetime.datetime.now(config.TZ)
+def _clock(t, now=None):
+    d, today = datetime.datetime.fromtimestamp(t, config.TZ), datetime.datetime.fromtimestamp(now or time.time(), config.TZ)
     return d.strftime("%H:%M" if d.date() == today.date() else "%a %H:%M")
 
 
@@ -87,9 +94,11 @@ def hear(req, now=None):
     more = more if isinstance(more, dict) else {}
     t = min(now, _number(req.get("changed"), now - 86400, now + 60) or now)
     kind, _, name = entity.partition(".")
-    if state in ("unknown", "unavailable", "None", "") and "latitude" not in more:
-        return
     if not _load()["on"]:
+        return
+    if name.endswith("_next_alarm"):
+        return _change(lambda st: _alarm(st, state, more, t))
+    if state in ("unknown", "unavailable", "None", "") and "latitude" not in more:
         return
     if kind == "device_tracker":
         lat, lon = _number(more.get("latitude"), -90, 90), _number(more.get("longitude"), -180, 180)
@@ -100,13 +109,44 @@ def hear(req, now=None):
         _change(lambda st: _screen(st, state == "on", t))
     else:
         for end, key, value in (("_detected_activity", "move", MOVES.get(state)), ("_battery_level", "battery", _number(state, 0, 100)),
-                                ("_next_alarm", "alarm", _time(state)), ("_steps_sensor", "steps", _number(state, 0, 1e8)),
-                                ("_steps", "steps", _number(state, 0, 1e8)),
+                                ("_steps_sensor", "steps", _number(state, 0, 1e8)), ("_steps", "steps", _number(state, 0, 1e8)),
                                 ("_ringer_mode", "ringer", state if state in ("normal", "vibrate", "silent") else None),
                                 ("_is_charging", "charging", {"on": True, "off": False}.get(state))):
             if name.endswith(end) and value is not None:
-                new = {key: [value, t], **({"walked": [True, t]} if value in ("walking", "running") else {})}
-                _change(lambda st: st["phone"].update(new))
+                _change(lambda st: _notices(st, key, value, t))
+
+
+def _notices(st, key, value, t):
+    ph = st["phone"]
+    if key == "steps":                                              # it counts from the last start of the phone on
+        before, day = ph.get("steps"), config.his_day(t)
+        more = 0 if not before else value - before[0] if value >= before[0] else value
+        st["steps"] = dict(sorted({**st["steps"], day: st["steps"].get(day, 0) + more}.items())[-14:])
+        if more >= 30:
+            ph["moved"] = [True, t]
+        if more >= 150:
+            st["moves"] = st["moves"][-200:] + [t]
+    if key == "move" and value != "still":
+        ph["moved"] = [True, t]
+        st["moves"] = st["moves"][-200:] + [t]
+        if value in ("walking", "running"):
+            ph["walked"] = [True, t]
+    ph[key] = [value, t]
+
+
+CLOCKS = re.compile(r"clock|alarm", re.I)
+
+
+def _alarm(st, state, more, t):
+    """Android names the next wake-up of any app, and only that one. 1 Jan: "your alarm at 01:06", which some app had set for itself. His
+    own come from a clock app. Another app's hides his, but his cannot be earlier than that."""
+    ph, when = st["phone"], _time(state)
+    if "Package" in more and not more.get("Time in Milliseconds"):
+        ph.pop("alarm", None)                                       # no alarm is set at all
+    elif when is not None and ("Package" not in more or CLOCKS.search(str(more["Package"]))):
+        ph["alarm"] = [when, t]
+    elif when is not None and "alarm" in ph and t < ph["alarm"][0] < when:
+        ph.pop("alarm")                                             # it would have been the next one: he has switched it off
 
 
 def _time(text):
@@ -144,20 +184,44 @@ def _moved(st, fix):
     if at and at["name"] and here != at["name"] and _place(st, fix, 2.0) == at["name"] and not _gone(st, at["name"]):
         here = at["name"]
     if at and at["name"] == here and (here or _metres(at, fix) <= NEAR + min(fix["acc"], 150)):
-        at["to"] = fix["t"]
+        at["to"], st["doubt"] = fix["t"], None
         if here:
             _settle(st, here, fix)
         return
+    if _jumped(st, last, fix, here):
+        return
     left = st["left"]
-    if here and left and left["name"] == here and fix["t"] - left["t"] < AGAIN:
+    if here and left and left["name"] == here and fix["t"] - left["t"] < (AGAIN if _has_moved(st, left["t"]) else 2 * DOUBT):
         st["at"], st["left"] = dict(left["at"], to=fix["t"]), None
         st["visits"] = [v for v in st["visits"] if v["since"] < st["at"]["since"]]
         return
+    since = st["doubt"]["t"] if st["doubt"] else fix["t"]
+    st["doubt"] = None
     if at and at["name"]:
-        st["left"] = {"name": at["name"], "t": fix["t"], "at": at}
-    if at and (fix["t"] if at["name"] else at["to"]) - at["since"] >= 300:
+        st["left"] = {"name": at["name"], "t": since, "at": at}
+    if at and (since if at["name"] else at["to"]) - at["since"] >= 300:
         st["visits"] = [v for v in st["visits"] if v["to"] > fix["t"] - KEEP_VISITS] + [at]
-    st["at"] = {"name": here, "since": fix["t"], "to": fix["t"], "lat": fix["lat"], "lon": fix["lon"]}
+    st["at"] = {"name": here, "since": since, "to": fix["t"], "lat": fix["lat"], "lon": fix["lon"]}
+
+
+def _has_moved(st, since):
+    """Has he moved after that moment? True as well when his phone never tells."""
+    ph = st["phone"]
+    return (not ("move" in ph or "steps" in ph) or ph.get("move", ["still"])[0] != "still"
+            or ph.get("moved", [None, 0])[1] > since - 900)
+
+
+def _jumped(st, last, fix, here):
+    """A position that leaps away from a place he is at, faster than anybody walks, while his phone notices neither a step nor a ride: for a
+    while it is not believed. What the phone notices can come a quarter of an hour late; then the leaving counts from the first leap."""
+    at = st["at"]
+    if not at or not at["name"] or here or not last:
+        return False
+    first = st["doubt"] or ({"t": fix["t"]} if _metres(last, fix) / max(30, fix["t"] - last["t"]) > 3.5 else None)
+    if not first or _has_moved(st, at["to"]) or fix["t"] - first["t"] > DOUBT:
+        return False
+    st["doubt"] = first
+    return True
 
 
 def _stands(st, fix):
@@ -197,10 +261,17 @@ def _settle(st, name, fix):
 
 # ---------------------------------------------------------------- what other skills ask
 def known(name):
-    """The place he means, as it is remembered, or None."""
-    name = re.sub(r"^(?:my|the|benim) ", "", " ".join(str(name).split()).lower())
-    name = PLACES.get(name, name)
-    return name if any(p["name"] == name for p in _load()["places"]) else None
+    """The place he means, as it is remembered, or None. A small model gives it with its ending: "eve", "yurda", "at home", "barışlara"."""
+    name, own = _plain_place(name), [p["name"] for p in _load()["places"]]
+    return name if name in own else next((p for p in sorted(own, key=len, reverse=True) if len(p) > 2 and re.fullmatch(
+        r"%s['’]?\w{1,5}" % re.escape(p), name)), None)
+
+
+def _plain_place(name):
+    name = " ".join(str(name).replace("İ", "i").split()).lower()
+    name = re.sub(r"^(?:(?:back|at|to|from|the|in|my(?! place)|benim) )+|(?:'?m)? (?:gelince|var[ıi]nca|d[öo]n[üu]nce|[çc][ıi]k[ıi]nca)$",
+            "", name)
+    return next((x for x, rx in _SAID if re.fullmatch(rx, name)), name)
 
 
 def came(name, since):
@@ -224,20 +295,121 @@ def away_from(spot, metres=80):
 
 
 # ---------------------------------------------------------------- his night
-def night(st=None, now=None):
-    """(from, to) of his last sleep: the longest time from the evening on in which neither the phone nor the laptop was used, where a look
-    at the clock does not count. None when there was none, or it is long over."""
+GLANCE, TOGETHER = 180, 600       # uses of the phone within ten minutes that make less than three are a look at the clock
+REST = 60 * 60                   # so long without a phone or a laptop may be sleep
+AWAKE = 90 * 60                  # up for less than this in the night, and then he slept on
+
+
+def sleep(st=None, now=None):
+    """{"from", "to", "asleep": seconds, "up": [[from, to] when he was up in between]} of his last night, or None. It is read from the phone
+    and the laptop: the long times in which neither was used. 1 Jan: 03:07 to 11:11, up for 23 minutes at eight."""
     from . import activity
     st, now = st or _load(), now or time.time()
-    rows = [r for r in st["screen"] if r[1] is None or r[1] - r[0] >= 180 or r is st["screen"][-1]]
+    if st["slept"] and now - st["slept"]["to"] < 20 * 3600:
+        return st["slept"]                                          # he has said it himself
+    uses = [[a, now if b is None else b] for a, b in st["screen"]]
     laptop = [[s, e] for d in (now - 86400, now) for s, e, *_ in activity._load()["days"].get(activity._day(d), []) if e - s >= 60]
-    used = sorted([[a, now if b is None else b] for a, b in rows] + laptop)
-    best = None
-    for (_, a), (b, _) in zip(_joined(used), _joined(used)[1:]):
-        hour = datetime.datetime.fromtimestamp(a, config.TZ).hour
-        if b - a >= 3 * 3600 and (hour >= 20 or hour < 9) and now - b < 20 * 3600 and (best is None or b - a > best[1] - best[0]):
-            best = (a, b)
-    return best
+    awake = []
+    for a, b in _joined(sorted(uses)):
+        if awake and a - awake[-1][1] <= TOGETHER:
+            awake[-1] = [awake[-1][0], b, awake[-1][2] + b - a]
+        else:
+            awake.append([a, b, b - a])
+    glances = [a for a, b, used in awake if used < GLANCE]
+    often = [[g, h] for g, h in zip(glances, glances[1:]) if h - g <= 45 * 60 and 7 <= _hour(g) < 22]       # by day two of them make one up
+    awake = _joined(sorted([[a, b] for a, b, used in awake if used >= GLANCE] + laptop + often))
+    rests = []
+    for (_, a), (b, _) in zip(awake, awake[1:]):
+        a = max([a] + [v["since"] for v in st["visits"] + [st["at"]] if v and v["name"] == "home" and a < v["since"] < min(b,
+                a + 3 * 3600)])
+        for g in glances if _hour(a) >= 20 or _hour(a) < 5 else ():          # a short look at it soon after the last use: still awake
+            a = g if a < g <= a + 65 * 60 and g < b - 4 * 3600 else a
+        b = min([g for g in glances if max(a, b - 35 * 60) < g < b] + [b])            # the look at the clock after which he got up
+        b = _got_up(st, a, b)
+        if b - a >= REST and not _elsewhere(st, a, b):
+            rests.append([a, b])
+    rests = [r for r in rests if now - r[1] < 20 * 3600]
+    main = max((r for r in rests if r[1] - r[0] >= 2 * 3600 and _dark(*r) >= 2 * 3600), key=lambda r: _dark(*r), default=None)
+    if not main:
+        return None
+    k, chain = rests.index(main), [main]
+    for c, d in reversed(rests[:k]):                                # he had been up once in the middle of the night
+        up = chain[0][0] - d
+        if not (d - c >= 2 * 3600 and up <= 20 * 60 or d - c >= 3 * 3600 and up <= AWAKE) or 10 <= _hour(c) < 22.5:
+            break                                                   # the evening before, in which he just had the phone aside, is no sleep
+        chain.insert(0, [c, d])
+    for c, d in rests[k + 1:]:                                      # he had been up in the morning and slept on
+        if c - chain[-1][1] > 3600 or d - c < 3600 or not 3 <= _hour(c) < 11:
+            break
+        chain.append([c, d])
+    asleep = sum(d - c for c, d in chain)
+    short = asleep < (2 if 5 <= _hour(chain[-1][1]) < 12 else 3) * 3600         # two hours before midnight are an evening without the phone
+    return None if short else {
+        "from": chain[0][0], "to": chain[-1][1], "asleep": asleep, "up": [[p[1], q[0]] for p, q in zip(chain, chain[1:])]}
+
+
+def _hour(t):
+    d = datetime.datetime.fromtimestamp(t, config.TZ)
+    return d.hour + d.minute / 60
+
+
+def _dark(a, b):
+    """Seconds of it between eleven at night and ten in the morning."""
+    return sum(600 for t in range(int(a), int(b), 600) if not 10 <= _hour(t) < 23)
+
+
+def _got_up(st, a, b):
+    """The end of a time without the phone: when he went out before he took it up, he had been up half an hour before that. At night he may
+    walk to the kitchen."""
+    went = [v["since"] for v in st["visits"] + [st["at"]] if v and v["name"] != "home"] + [t for t in st["moves"] if 6 <= _hour(t) < 23]
+    return min([b] + [max(a, t - 1800) for t in went if a + 1200 < t < b])
+
+
+def _elsewhere(st, a, b):
+    """In a lecture a phone lies still for hours too: was he at school or on his way most of that time, by day?"""
+    rows = [v for v in st["visits"] + [st["at"]] if v and v["name"] != "home"]
+    away = sum(max(0, min(b, v["to"]) - max(a, v["since"])) for v in rows)
+    return 7 <= _hour((a + b) / 2) < 23 and away > (b - a) / 2
+
+
+def still_up(now=None):
+    """After midnight, and he has not slept yet: for him it is still the day before, and his "tomorrow" is the date of today."""
+    now = now or time.time()
+    d = datetime.datetime.fromtimestamp(now, config.TZ)
+    if d.hour >= config.DAY_BEGINS:
+        return False
+    got = sleep(None, now)
+    return not got or got["to"] < d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+def night(st=None, now=None):
+    """(from, to) of his last sleep, or None."""
+    got = sleep(st, now)
+    return (got["from"], got["to"]) if got else None
+
+
+def about_sleep(now=None, st=None):
+    """In words, for the prompt."""
+    got = sleep(st, now)
+    if not got:
+        return ""
+    up = "; up in between for %s at %s" % (", ".join(_long(b - a) for a, b in got["up"]), ", ".join(_clock(a, now) for a, b in got["up"])) \
+        if got["up"] else ""
+    return "He slept %s%s to %s, %s in all%s." % ("" if got.get("said") else "about ", _clock(got["from"], now), _clock(got["to"], now),
+                                                  _long(got["asleep"]), up)
+
+
+def i_slept(start: str, end: str) -> str:
+    """He tells or corrects when he slept: "I went to bed at one", "saat 10'da kalktım", "no, I slept until nine". start and end:
+    YYYY-MM-DDTHH:MM; take what he does not say from what is known of his night."""
+    try:
+        a, b = (datetime.datetime.fromisoformat(x.strip()).replace(tzinfo=config.TZ).timestamp() for x in (start, end))
+    except ValueError:
+        return "Error: use YYYY-MM-DDTHH:MM for both."
+    if not 600 <= b - a <= 18 * 3600 or not time.time() - 36 * 3600 < b <= time.time() + 60:
+        return "Error: that cannot be his last night. Ask him once more."
+    _change(lambda st: st.update(slept={"from": a, "to": b, "asleep": b - a, "up": [], "said": True}))
+    return "Noted: " + about_sleep()
 
 
 def _joined(rows):
@@ -255,13 +427,13 @@ def _now_line(st, now):
     fix, at, ph = st["fix"], st["at"], st["phone"]
     if not fix:
         return ""
-    old = now - max([fix["t"]] + [v[1] for v in ph.values()]) > SILENT
+    old = now - _heard(st) > SILENT
     move = ph.get("move", [None, 0])
     move = move[0] if now - move[1] < 1800 and move[0] not in (None, "still") else None
     where = ("at %s since %s" % (at["name"], _clock(at["since"])) if at["name"] else
              "out, %s" % move if move else "out, in the same place since %s" % _clock(at["since"]))
     if old:
-        return "not heard of since %s; then he was %s" % (_clock(max([fix["t"]] + [v[1] for v in ph.values()])), where)
+        return "not heard of since %s; then he was %s" % (_clock(_heard(st)), where)
     out = [where + (" (%s)" % move if at["name"] and move else "")]
     if "battery" in ph:
         out.append("battery %d %%%s" % (ph["battery"][0], ", charging" if ph.get("charging", [False])[0] else ""))
@@ -277,21 +449,28 @@ def NOW():
     line = _now_line(st, now) if st["on"] else ""
     if not line:
         return ""
-    slept = night(st, now)
-    return "HIS PHONE (so this is where he is): %s.%s" % (line, " He slept about %s to %s, %s." % (
-        _clock(slept[0]), _clock(slept[1]), _long(slept[1] - slept[0])) if slept else "")
+    slept = about_sleep(now, st)
+    return "HIS PHONE (so this is where he is): %s.%s" % (line, " " + slept if slept else "")
+
+
+def _heard(st):
+    """When his phone last told anything. At home its position does not change for hours."""
+    return max([st["fix"]["t"]] + [v[1] for v in st["phone"].values()])
 
 
 def rows():
     """For the Today box of his window."""
     st, out = _load(), []
-    if not st["on"] or not st["fix"] or time.time() - st["fix"]["t"] > 12 * 3600:
+    if not st["on"] or not st["fix"] or time.time() - _heard(st) > 12 * 3600:
         return []
     at = st["at"]
     out.append(("At %s since" % at["name"] if at["name"] else "Out since", _clock(at["since"] if at["name"] else _left(st))))
-    slept = night(st)
+    slept = sleep(st)
     if slept:
-        out.append(("Slept", "about %g h" % (round((slept[1] - slept[0]) / 1800) / 2)))      # it is told by screens, not by him
+        out.append(("Slept", "%s%g h" % ("" if slept.get("said") else "about ", round(slept["asleep"] / 1800) / 2)))
+    steps = st["steps"].get(config.his_day(time.time()), 0)
+    if steps >= 100:
+        out.append(("Walked", "%s steps" % format(int(round(steps, -1)), ",")))
     return out
 
 
@@ -324,11 +503,13 @@ def his_phone() -> str:
         out.append("The street: %s (within %d m)." % (_street(st["fix"]), max(10, st["fix"]["acc"])))
     except Exception as e:
         log("where", "no street:", repr(e)[:100])
-    today = datetime.datetime.fromtimestamp(now, config.TZ).date()
-    seen = [v for v in st["visits"] if datetime.datetime.fromtimestamp(v["to"], config.TZ).date() == today][-12:]
+    seen = [v for v in st["visits"] if config.his_day(v["to"]) == config.his_day(now)][-12:]
     if seen:
         out.append("Before that today: %s." % "; ".join(
             "%s to %s %s" % (_clock(v["since"]), _clock(v["to"]), v["name"] or "a place without a name") for v in seen))
+    steps = st["steps"].get(config.his_day(now), 0)
+    if steps >= 100:
+        out.append("He has walked about %d steps today." % round(steps, -1))
     out.append("Places he has named: %s." % (
         ", ".join(p["name"] for p in st["places"]) or "none; he can write \"this is home\" when he is there"))
     return "\n".join(out)
@@ -337,7 +518,7 @@ def his_phone() -> str:
 def name_this_place(name: str) -> str:
     """Remember the place where he is right now under a name (home, school, gym, his friend's name ...), when he says what this place is."""
     name = " ".join(re.sub(r"[^\w' -]", " ", str(name)).split())[:40].lower()
-    name = PLACES.get(name, name)
+    name = _plain_place(name)
     if not name:
         return "Error: no name."
 
@@ -359,7 +540,7 @@ def name_this_place(name: str) -> str:
 
 def forget_place(name: str) -> str:
     """Forget a place he has named."""
-    name = PLACES.get(str(name).strip().lower(), str(name).strip().lower())
+    name = known(name) or _plain_place(name)
 
     def drop(st):
         n = len(st["places"])
@@ -376,7 +557,8 @@ def _tr(text):
 def _cmd_here(text, m):
     said, tr = name_this_place(m.group("name")), _tr(text)
     if said.startswith("Error"):
-        return ("Telefonundan henüz yeterince net konum almadım efendim. Home Assistant uygulamasını bir kere açıp tekrar yaz." if tr else
+        return ("Telefonunuzdan henüz yeterince net konum almadım efendim. Home Assistant uygulamasını bir kere açıp "
+                "tekrar yazın." if tr else
                 "I have no exact position from your phone yet, sir. Please open the Home Assistant app for a moment and tell me again.")
     rough = re.search(r"about (\d+) m;", said)
     if tr:
@@ -388,17 +570,18 @@ def _cmd_here(text, m):
 
 def _cmd_off(text, m):
     def off(st):
-        st.update(on=False, fix=None, at=None, visits=[], phone={}, screen=[], stay=None, left=None)
+        st.update(on=False, fix=None, at=None, visits=[], phone={}, screen=[], stay=None, left=None, doubt=None, steps={},
+                  slept=None, moves=[])
     _change(off)
     from . import shopping                                          # it asks this module where he is
     shopping.forget()
-    return "Tamam efendim, telefonunu artık takip etmiyorum. Nerede olduğuna dair her şeyi sildim." if _tr(text) else \
+    return "Tamam efendim, telefonunuzu artık takip etmiyorum. Nerede olduğunuza dair her şeyi sildim." if _tr(text) else \
         "Very well, sir. I no longer follow your phone, and I have deleted where you were."
 
 
 def _cmd_on(text, m):
     _change(lambda st: st.update(on=True))
-    return "Tamam efendim, telefonunu takip ediyorum." if _tr(text) else "Very well, sir. I follow your phone again."
+    return "Tamam efendim, telefonunuzu takip ediyorum." if _tr(text) else "Very well, sir. I follow your phone again."
 
 
 _HEY = r"^\W*(?:(?:hey |ok(?:ay)? )?jarvis\W+)?"
@@ -408,7 +591,7 @@ COMMANDS = [
                 r"(?:telefonumu|beni|konumumu) (?:takip etme|izleme)|konum(?:u)? kapat)\W*$", re.I), _cmd_off),
     (re.compile(_HEY + r"(?:(?:follow|track) (?:my phone|me)(?: again)?|(?:telefonumu|beni|konumumu) (?:tekrar )?(?:takip et|izle)|"
                 r"konum(?:u)? a[çc])\W*$", re.I), _cmd_on)]
-TOOLS = [his_phone, name_this_place, forget_place]
+TOOLS = [his_phone, name_this_place, forget_place, i_slept]
 _ASKS = re.compile(r"\bwhere (?:am i|was i|have i been)\b|\bam i (?:at )?(?:home|school)\b|"
                    r"\b(?:when|what time) did i (?:get|come|arrive|leave|go) \w+|"
                    r"\bhow (?:long|much|well) (?:did|have) i (?:sle\w+|been (?:out|here|home))|\b(?:my )?phone'?s? battery\b|"

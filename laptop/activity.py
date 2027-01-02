@@ -9,12 +9,14 @@ import re
 import sys
 import time
 
+import echo
 import voice_id
 from common import log
-from server_link import server_call
+from server_link import port_open, server_call
 
 EVERY, SEND = 5, 60
 IDLE = {"video": 45 * 60, "game": 20 * 60, "study": 10 * 60, "document": 10 * 60, "claude": 10 * 60}     # else 5 minutes
+FILM, PAUSED = 180 * 60, 15 * 60       # a film needs no touch for so long while it is to be heard; one that is silent has been stopped
 BROWSERS = ("brave", "chrome", "msedge", "firefox", "opera", "vivaldi")
 BROWSER_NAME = re.compile(r"\s+[-\u2013\u2014]\s+(?:Brave|Google Chrome|Microsoft\W*Edge|Mozilla Firefox|Opera|Vivaldi)\b.*$", re.I)
 UNREAD = re.compile(r"^\s*\(\d+\+?\)\s*")
@@ -54,6 +56,8 @@ PAPERS = {"acrobat": "a PDF", "acrord32": "a PDF", "sumatrapdf": "a PDF", "foxit
 ADULT = re.compile(r"porn|xvideos|xnxx|xhamster|redtube|youporn|tube8|spankbang|onlyfans|chaturbate|stripchat|brazzers|hentai|rule ?34|"
                    r"\b(?:xxx|nsfw|sex|sexy|seks|nudes?|milf|erotic\w*|erotik\w*|camgirls?|escorts?)\b|(?<!\w)\+?18\+", re.I)
 AWAY = ("lockapp", "logonui", "")
+WEB = ("web", "a web page")
+SHOWN = re.compile(r"youtube|lecture|video|panopto|zoom|teams|konu anlat|webinar", re.I)       # study that is watched, not read
 
 
 def kind(program, title, words=()):
@@ -82,10 +86,15 @@ def kind(program, title, words=()):
         return found if found and found[0] in ("study", "jarvis", "trading") else ("claude", "Claude, a named chat" if chat else "Claude")
     if p in BROWSERS:
         page = BROWSER_NAME.sub("", t)
-        return _page(page, words) or (("document", "a PDF") if page.lower().endswith(".pdf") else ("web", "a web page"))
+        return _page(page, words) or (("document", "a PDF") if page.lower().endswith(".pdf") else WEB)
     if p == "applicationframehost":                    # Store apps all have this name
         return _page(t, words) or ("other", "an app")
     return "other", "Windows" if p in ("explorer", "searchhost", "shellexperiencehost", "startmenuexperiencehost") else p[:30]
+
+
+# on YouTube a word like "sınav" is in the title of every second funny video (31 Dec: five minutes of them counted as study)
+SUBJECT = _rx(r"lectures?|moodle|chemistry|kimya|chimica|mathematic\w*|matemat\w*|calculus|analisi|t[üu]rev\w*|derivatives?|integrals?|"
+              r"python (?:tutorial|lesson|course|ders\w*)|konu anlat[ıi]m\w*|[çc][öo]z[üu]ml[üu]")
 
 
 def _page(title, words=()):
@@ -93,6 +102,9 @@ def _page(title, words=()):
         if rx.search(title):
             return k, name
     found = _rx(STUDY + "".join("|" + re.escape(w) for w in words)).findall(title)
+    if found and re.search(r"\byoutube\b", title, re.I) and not SUBJECT.search(title) and not (words and _rx(
+            "|".join(re.escape(w) for w in words)).search(title)):
+        found = []
     if found:
         return "study", ", ".join(dict.fromkeys(w.lower() for w in found))[:60]      # the words, not the title
     for k, name, rx in AFTER:
@@ -158,17 +170,23 @@ class Watch:
     """Turns the looks into spans [start, end, kind, name]."""
 
     def __init__(self):
-        self.done, self.now, self.seen = [], None, 0.0
-        self.words = ()
+        self.done, self.now, self.seen, self.there = [], None, 0.0, 0.0
+        self.words, self.title, self.titled, self.films = (), "", 0.0, set()
 
-    def look(self, t, program, title, idle):
-        found = kind(program, title, self.words)
+    def look(self, t, program, title, idle, sound=None):
+        """idle: seconds since he last touched it. sound: does the laptop play something (None: nobody can tell)?"""
+        found = self._film(t, kind(program, title, self.words), title, idle, sound)
         if self.now and t - self.seen > 60:            # the laptop slept
             self._close(self.now[1])
-        self.seen = t
-        if found and idle > IDLE.get(found[0], 5 * 60):
+        self.seen, touched = t, t - idle
+        watches = bool(found) and sound is not None and (found[0] == "video" or found[0] == "study" and bool(SHOWN.search(title)))
+        self.there = max(self.there, t if watches and sound and idle < FILM else touched)          # the last sign that he is there
+        if watches and sound and idle >= FILM:                   # three hours without a touch: he fell asleep over it
+            self.there = touched + 45 * 60
+        limit = PAUSED if watches else IDLE.get(found[0], 5 * 60) if found else 0
+        if found and t - self.there > limit:
             if self.now:
-                self._close(max(self.now[0], min(self.now[1], t - idle)))      # he left when he last touched it
+                self._close(max(self.now[0], min(self.now[1], self.there)))
             return
         if self.now and (found is None or [*found] != self.now[2:]):
             self._close(t)
@@ -176,6 +194,20 @@ class Watch:
             self.now = [t, t, *found]
         elif found:
             self.now[1] = t
+
+    def _film(self, t, found, title, idle, sound):
+        """A page without a name that plays something while he sits there and touches nothing is a film, from its beginning on."""
+        if found == WEB and sound and idle > 120:
+            self.films = {*list(self.films)[-20:], title}
+        if found == WEB and title in self.films:
+            found = ("video", "a film or series")
+            if self.now and self.now[2:] == [*WEB] and self.title == title:
+                begun, end = max(self.now[0], self.titled), self.now[1]
+                self._close(begun)
+                self.now = [begun, end, *found]
+        if title != self.title:
+            self.title, self.titled = title, t
+        return found
 
     def _close(self, end):
         self.now[1] = end
@@ -190,6 +222,18 @@ class Watch:
         return self.done + ([self.now] if self.now and self.now[1] > self.now[0] else [])
 
 
+_watch, BEGAN = [], time.time()
+
+
+def farewell():
+    """The last minute is told before the app goes: until 1 Jan up to sixty seconds of every sitting were lost."""
+    try:
+        if _watch and _watch[0].spans() and port_open():                 # without a line he must not wait for one
+            server_call("/activity", {"spans": _watch[0].spans(), "hears": voice_id.who(), "since": BEGAN}, timeout=2)
+    except Exception as e:
+        log("activity: the last minute was not told:", repr(e)[:100])
+
+
 def loop():
     if sys.platform == "win32":
         try:
@@ -197,6 +241,7 @@ def loop():
         except Exception as e:
             log("activity: no crash trace:", str(e)[:80])
     watch, on, sent, failed, looked = Watch(), False, 0.0, 0, False
+    _watch[:] = [watch]
     while True:
         try:
             t = time.time()
@@ -205,16 +250,17 @@ def loop():
                 if not looked:
                     looked = True
                     log("activity: first look:", kind(*seen[:2], watch.words) or "nothing recorded")
-                watch.look(t, *seen)
+                watch.look(t, *seen, echo.playing())
             if t - sent >= SEND * min(5, 1 + failed):
                 sent, n = t, len(watch.done)
-                got = server_call("/activity", {"spans": watch.spans(), "hears": voice_id.who()}, timeout=20)
+                got = server_call("/activity", {"spans": watch.spans(), "hears": voice_id.who(), "since": BEGAN}, timeout=20)
                 del watch.done[:n]
                 failed = 0
                 if bool(got.get("on")) != on:
                     on = bool(got.get("on"))
                     log("activity:", "watching" if on else "off")
                     watch = Watch()
+                    _watch[:] = [watch]
                 watch.words = tuple(got.get("words") or ())
         except Exception as e:
             failed += 1

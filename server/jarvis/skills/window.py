@@ -6,7 +6,7 @@ import urllib.parse
 
 from .. import storage
 from ..log import log
-from . import activity, bingx, mail, market, shopping, weather, where
+from . import activity, bingx, mail, market, shopping, spending, weather, where
 
 EQUITY = "equity.json"           # his equity every ten minutes, a week of it: [[time, dollars], ...]
 WEEK, POINTS = 7 * 86400, 72
@@ -139,20 +139,40 @@ def _long(seconds):
     return "%d min" % m if m < 60 else "%d h %02d min" % divmod(m, 60)
 
 
-def _day():
-    """[(name, value)] for the Today box."""
-    tot, out = activity.totals(activity.spans()), where.rows() + shopping.rows()
-    if activity._load()["on"] and activity.seen()[1]:                  # never a time that was only seen in part (1 Jan: "2 min")
-        out += [("Studied", _long(tot.get("study", 0))), ("At the laptop", _long(sum(tot.values())))]
-        fun = sum(tot.get(k, 0) for k in ("video", "game", "social"))
-        if fun >= 600:
-            out.append(("Videos and games", _long(fun)))
+def _laptop():
+    if not activity._load()["on"] or not activity.seen()[1]:           # never a time that was only seen in part (1 Jan: "2 min")
+        return []
+    tot = activity.totals(activity.spans())
+    fun = sum(tot.get(k, 0) for k in ("video", "game", "social"))
+    since, partly = activity.from_when()
+    least = "over " * partly
+    return [("Studied", least * bool(tot.get("study", 0) >= 60) + _long(tot.get("study", 0))),
+            ("Laptop since " + since if since else "At the laptop", least + _long(sum(tot.values())))] + (
+        [("Videos and games", least + _long(fun))] if fun >= 600 else [])
+
+
+def _spent():
+    return [("Spent", spending.today())] if spending.today() else []
+
+
+def _sky():
     t, now = _got["outside"]
-    if now and time.time() - t < 7200:
-        out.append(("Outside", "%d°, %s" % now[:2]))
+    return [("Outside", "%d°, %s" % now[:2])] if now and time.time() - t < 7200 else []
+
+
+def _mails():
     t, n = _got["mail"]
-    if n is not None and time.time() - t < 7200:
-        out.append(("Unread mails", "%d%s" % (n, "+" if n >= mail.MOST else "")))
+    return [("Unread mails", "%d%s" % (n, "+" if n >= mail.MOST else ""))] if n is not None and time.time() - t < 7200 else []
+
+
+def _day():
+    """[(name, value)] for the Today box. A part that is broken is left out, the others stay."""
+    out = []
+    for part in (where.rows, shopping.rows, _laptop, _spent, _sky, _mails):
+        try:
+            out += part()
+        except Exception as e:
+            log("window", "without", part.__module__, part.__name__, repr(e)[:100])
     return out
 
 

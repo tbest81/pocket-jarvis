@@ -65,9 +65,11 @@ class Loopback(threading.Thread):
     def __init__(self):
         super().__init__(daemon=True, name="loopback")
         self.ring, self.total, self.ready = np.zeros(8 * SR, dtype="float32"), 0, False
-        self.lock = threading.Lock()
+        self.lock, self.sounded = threading.Lock(), 0.0                       # when something was last to be heard
 
     def add(self, chunk):
+        if len(chunk) and float(np.max(np.abs(chunk))) > 10 * QUIET:
+            self.sounded = time.time()
         chunk = chunk[-len(self.ring):]
         with self.lock:
             at = (self.total + np.arange(len(chunk))) % len(self.ring)
@@ -161,6 +163,11 @@ class CleanStream:
 
 
 _loop = None
+
+
+def playing(within=30):
+    """Has the laptop played something in the last half minute? None: nobody listens, so nobody can tell."""
+    return time.time() - _loop.sounded < within if _loop is not None and _loop.ready else None
 
 
 def wrap(mic):

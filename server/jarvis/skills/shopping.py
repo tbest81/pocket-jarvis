@@ -15,8 +15,8 @@ import time
 import urllib.parse
 import urllib.request
 
-from .. import brain, storage
-from ..claims import claim
+from .. import holidays, storage, words
+from ..claims import did, sentences, state
 from ..log import log
 from . import reminders, where
 
@@ -53,8 +53,39 @@ def _low(text):
 
 
 def _split(things):
-    out = [" ".join(re.sub(r"[*_`<>\[\]{}|]", " ", x).split())[:LONGEST] for x in re.split(r"[,;\n]+", str(things))]
+    out = [" ".join(re.sub(r"[*_`<>\[\]{}|]", " ", x).split())[:LONGEST] for x in re.split(r"[,;\n]+| (?:and|ve) ", str(things))]
     return [x for x in out if _low(x)][:20]
+
+
+_FILL = re.compile(r"\d\w*|the|some|our|my|a|of|bir|biraz|litre|liters?|litres?|kilo|kg|paket|adet|[şs]i[şs]e|bottles?|packs?|dozen|"
+                   r"d[üu]zine")
+_END = re.compile(r"(?:l[ae]r)?(?:[yns]?[iuü])?(?:m|n|n[iu])?|e?s")            # süt-ü, yumurta-lar-ı, su-yu, egg-s
+_SOFT = {"k": "ğ", "p": "b", "t": "d", "ç": "c"}                                # ekmek, ekmeğ-i
+
+
+def _words(text):
+    some = _low(text).split()
+    return [w for w in some if not _FILL.fullmatch(w)] or some
+
+
+def _alike(a, b):
+    a, b = sorted((a, b), key=len)
+    return a == b or any(b.startswith(x) and _END.fullmatch(b[len(x):]) for x in (a, a[:-1] + _SOFT.get(a[-1], a[-1])))
+
+
+def _on_it(items, thing):
+    """What he means of the list: first by its very words, then with another ending ("sütü aldım", "got the eggs")."""
+    want = _words(thing)
+
+    def inside(one, two, same):
+        return all(any(same(x, y) for y in two) for x in one)
+    for whole in (True, False):                                                 # "milk" is the milk, and only without one the whole milk
+        for same in (str.__eq__, _alike):
+            hits = [i for i in items for has in [_words(i["text"])] for a, b in [(inside(want, has, same), inside(has, want, same))]
+                    if (a and b if whole else a or b)]
+            if hits:
+                return hits
+    return []
 
 
 def _names(st=None):
@@ -69,16 +100,23 @@ def need_to_buy(things: str) -> str:
     if not new:
         return "Error: name the things."
 
+    new = list({_low(x): x for x in new}.values())
+
     def add(st):
         have = {_low(i["text"]) for i in st["items"]}
         for x in new:
             if _low(x) not in have and len(st["items"]) < MOST:
                 have.add(_low(x))
                 st["items"].append({"text": x, "t": time.time()})
-        st["tr"] = brain.in_turkish("%s %s" % (brain.CURRENT.get("text", "") or "", " ".join(new)))
+        st["tr"] = words.turkish()
         return "On his shopping list now: %s.%s" % (", ".join(_names(st)), "" if where._load()["fix"] else (
             " (His phone does not tell where he is right now, so you cannot remind him at the shop.)"))
-    return _change(add)
+    said, what = _change(add), words.and_(x[:1].lower() + x[1:] for x in new)
+    if not where._load()["fix"]:
+        return words.done(said, ["Aklımda efendim: %s." % what], ["I'll keep it in mind, sir: %s." % what])
+    return words.done(said, ["Markete girince hatırlatırım efendim: %s." % what, "Aklımda efendim: %s. Marketteyken söylerim." % what],
+                      [words.up("%s. I'll remind you at the shop, sir." % what),
+                              "I'll bring up the %s when you're at the shop, sir." % what])
 
 
 def bought(things: str) -> str:
@@ -90,15 +128,21 @@ def bought(things: str) -> str:
         if [_low(x) for x in gone] in (["all"], ["everything"], ["hepsi"], ["hepsini"]):
             off = st["items"]
         else:
-            want = [set(_low(x).split()) for x in gone]
-            off = [i for i in st["items"] for has in [set(_low(i["text"]).split())] if any(w <= has or has <= w for w in want)]
+            off = [i for x in gone for i in _on_it(st["items"], x)]
         st["items"] = [i for i in st["items"] if i not in off]
         if st["told"]:
             st["told"]["asked"] = True                       # he has said it himself
         left = ", ".join(_names(st)) or "nothing"
-        return "Crossed off: %s. Still on the list: %s." % (", ".join(i["text"] for i in off), left) if off else \
+        return "Crossed off: %s. Still on the list: %s." % (", ".join(dict.fromkeys(i["text"] for i in off)), left) if off else \
             "Nothing like that is on his shopping list. On it: %s." % left
-    return _change(drop)
+    said = _change(drop)
+    left = _names()
+    if not said.startswith("Crossed"):
+        return said
+    if not left:
+        return words.done(said, ["Güzel, listede bir şey kalmadı efendim.", "Tamamdır efendim, hepsi alındı."],
+                          ["Then that's everything, sir.", "Good, nothing left to buy, sir."])
+    return words.done(said, ["Güzel. Geriye %s kaldı efendim." % words.and_(left)], ["Good. That leaves %s, sir." % words.and_(left)])
 
 
 def shopping_list() -> str:
@@ -192,7 +236,9 @@ def nearest_shops() -> str:
         return "No supermarket is known near him right now (the map service did not answer, or there is none)."
     out = ["%s, %d m%s, %s" % (_called(r), max(10, round(m, -1)), ", " + r["street"] if r["street"] else "",
                                "open %s" % r["hours"] if r["hours"] else "opening hours unknown") for m, r in near]
-    b = near[0][1]["box"]
+    b, free = near[0][1]["box"], holidays.soon(time.time(), 1)
+    if free:
+        out.append("TODAY IS A PUBLIC HOLIDAY (%s): these hours may not hold, say so." % free[0][2])
     return ("Tell him the nearest one and whether it is open at this hour of this day (a public holiday may change it). From "
             "OpenStreetMap, nearest first:\n%s\nMap of the first, only "
             "for a written answer: https://www.google.com/maps/search/?api=1&query=%.5f,%.5f" % (
@@ -330,8 +376,20 @@ _SHOP = re.compile(r"\b(?:nearest|closest|nearby)\b[^.?!]{0,30}\b(?:super ?marke
                    r"\bmarket\w*\b[^.?!]{0,20}\b(?:a[çc][ıi]k|kapal[ıi])\b", re.I)
 AHEAD = [(lambda text: bool(_LIST.search(text)), shopping_list), (lambda text: bool(_SHOP.search(text)), nearest_shops)]
 RULE = ("SHOPPING: food, drink and household things that he is out of or has to buy go on his shopping list with need_to_buy at once, "
-        "also when he only mentions it, and not into the tasks or a reminder. What no supermarket sells does not belong there. When he "
-        "has bought something, cross it off with bought. You tell him about the list by yourself when he stands in a supermarket.")
-CLAIMS = [(re.compile(r"\b(?:listeye|listene|listenize|listede)\b|\bon (?:the|your) (?:shopping )?list\b", re.I),
+        "also when he only mentions it; a task or a reminder only when he calls it that. What no supermarket sells does not belong there. "
+        "When he has bought something, cross it off with bought. You tell him about the list by yourself when he stands in a supermarket.")
+
+
+class _OnTheList:
+    """"It is on your list" is no lie when it stands there: he may say what he sees in his own notes ("markete gidiyorum")."""
+    words = re.compile(r"\b(?:listeye|listene|listenize|listede|listenizde)\b|\bon (?:the|your) (?:shopping )?list\b", re.I)
+
+    def search(self, text):
+        there = [_low(x) for x in _names(_load())]
+        return any(self.words.search(s) and not any(x in _low(s) for x in there) for s in sentences(text))
+
+
+CLAIMS = [(_OnTheList(),
            {"need_to_buy", "bought", "shopping_list", "add_task", "list_tasks", "complete_task"}),
-          claim(r"shopping list|al[ıi][şs]veri[şs] liste\w*", {"need_to_buy", "bought", "shopping_list"})]
+          state(r"shopping list|al[ıi][şs]veri[şs] liste\w*", {"need_to_buy", "bought", "shopping_list"}),
+          did(r"shopping list|al[ıi][şs]veri[şs] liste\w*", {"need_to_buy", "bought"})]

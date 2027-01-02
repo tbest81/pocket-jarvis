@@ -32,6 +32,22 @@ def no_internet(monkeypatch):
     assert not asked, "this test asked the real internet: %s" % asked
 
 
+REAL = (8123, 8765, 8767, 8768, 8771, 8772)       # Home Assistant, Jarvis himself, WhatsApp, the laptop, the phone, his phone's door
+
+
+@pytest.fixture(autouse=True)
+def not_the_real_one(monkeypatch):
+    """On the server the real Jarvis runs beside the tests. They must not knock at his doors: not ask whether he is on the phone, and
+    never send anything to the laptop."""
+    connect = socket.socket.connect
+
+    def guarded(self, address):
+        if isinstance(address, tuple) and str(address[0]).startswith(("127.", "localhost", "::1")) and address[1] in REAL:
+            raise ConnectionRefusedError("the real Jarvis is not asked: port %s" % address[1])
+        return connect(self, address)
+    monkeypatch.setattr(socket.socket, "connect", guarded)
+
+
 @pytest.fixture(autouse=True)
 def quiet_comments(monkeypatch, request):
     """The comment on a new trade comes from a thread of its own; only the tests about it (marked "comments") have it."""
@@ -52,8 +68,46 @@ def fresh_bingx():
     """What bingx.py remembers between two looks must not travel from one test to the next."""
     from jarvis.skills import bingx
     bingx._busy[0], bingx._status_cache["t"], bingx._status_cache["v"] = 0.0, 0.0, None
-    for kept in (bingx._last, bingx._levels, bingx._refused, bingx._asked):
+    for kept in (bingx._last, bingx._levels, bingx._refused, bingx._asked, bingx._turns):       # (_turns: times of a clock that was ahead)
         kept.clear()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def no_open_question():
+    """A "yes" in one test must not answer what was asked in another, and his sentence there is not his sentence here."""
+    from jarvis import brain, spoken
+    brain.CURRENT.__dict__.update(text="", via=None)
+    from jarvis.skills import browser, pc
+    for kept in (browser._asked, pc._pending, spoken._asked, spoken._twice):
+        kept.clear()
+    yield
+
+
+@pytest.fixture
+def own_words():
+    """For the tests about the answers that are written in the code (words.py)."""
+
+
+@pytest.fixture(autouse=True)
+def tools_answer_the_model(monkeypatch, request):
+    """All other tests look at what the tools tell the model."""
+    from jarvis import words
+    if "own_words" not in request.fixturenames:
+        monkeypatch.setattr(words, "simple", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def no_past():
+    """Nor what he was asked or told by himself, what is on his mind, what he has spent or learned in the test before."""
+    from jarvis import brain, config
+    from jarvis.skills import coach, foresight, manners, mind, spending, welcome
+    for name in (manners.STATE, mind.STATE, coach.STATE, coach.ASKED, foresight.STATE, foresight.SEEN, spending.BOOK, brain.HIST,
+                 brain.ARCHIVE):
+        if os.path.exists(config.data_path(name)):
+            os.remove(config.data_path(name))
+    manners._last_why.clear()
+    welcome._shown.update(start=None, line=None)
     yield
 
 

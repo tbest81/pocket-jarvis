@@ -157,11 +157,17 @@ def test_the_money_is_written_down(box, monkeypatch):
 # ---------------------------------------------------------------- his day
 def test_his_day(box, monkeypatch):
     monkeypatch.setattr(activity, "_load", lambda: {"on": True})
+    monkeypatch.setattr(activity, "from_when", lambda *a: ("", False))
     monkeypatch.setattr(activity, "seen", lambda *a: (9600, True))
     monkeypatch.setattr(activity, "spans", lambda *a: [(0, 7500, "study", "x"), (7500, 9000, "video", "y"), (9000, 9600, "game", "z")])
     box["outside"], box["mail"] = (time.time(), (5, "clear sky", 15)), (time.time(), 4)
     assert window._day() == [("Studied", "2 h 05 min"), ("At the laptop", "2 h 40 min"), ("Videos and games", "35 min"),
                              ("Outside", "5°, clear sky"), ("Unread mails", "4")]
+    monkeypatch.setattr(activity, "from_when", lambda *a: ("11:05", False))           # he opened the app at five past eleven
+    assert window._day()[1] == ("Laptop since 11:05", "2 h 40 min")
+    monkeypatch.setattr(activity, "from_when", lambda *a: ("11:05", True))            # and it was closed for a while
+    assert window._day()[:2] == [("Studied", "over 2 h 05 min"), ("Laptop since 11:05", "over 2 h 40 min")]
+    monkeypatch.setattr(activity, "from_when", lambda *a: ("", False))
     box["mail"] = (time.time(), mail.MOST)
     assert window._day()[-1] == ("Unread mails", "30+")
     box["outside"], box["mail"] = (time.time() - 9000, (5, "clear sky", 15)), (time.time() - 9000, 4)

@@ -68,6 +68,7 @@ def wants(text):
             return "newest", asked(t), full
         m = FIRST.fullmatch(t)
         what = m and next(filter(None, m.groupdict().values())).strip(" ,")
+        what = what and re.sub(r"^youtube ?['’]?(?:da|de|dan|den)\s+", "", what, flags=re.I)        # "youtube da redox videosu aç"
         if what and not _MORE.search(what):
             return "first", what, full
     return None

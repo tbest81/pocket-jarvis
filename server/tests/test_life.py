@@ -30,8 +30,8 @@ def his(monkeypatch):
         "on": True, "fix": {"t": t("22:00"), "lat": 45, "lon": 7, "acc": 10}, "at": {"name": "home", "since": t("18:20"), "to": t("22:00")},
         "visits": [{"name": "home", "since": t("20:00", -1), "to": t("09:10")}, {"name": "school", "since": t("09:40"), "to": t("13:00")},
                    {"name": None, "since": t("13:20"), "to": t("18:00")}],
-        "places": [], "phone": {"alarm": [t("07:30", 1), 0]}, "screen": [], "stay": None, "left": None})
-    monkeypatch.setattr(where, "night", lambda st, now: (t("01:10"), t("08:20")))
+        "places": [], "phone": {"alarm": [t("07:30", 1), 0]}, "screen": [], "stay": None, "left": None, "steps": {"2027-01-05": 4321}})
+    monkeypatch.setattr(where, "sleep", lambda st, now: {"from": t("01:10"), "to": t("08:20"), "asleep": 7 * 3600, "up": []})
     monkeypatch.setattr(activity, "_load", lambda: {"on": True, "days": {}, "hours": [["17:00", "19:00", "chemistry"]], "topics": [],
                                                     "words": [], "nudged": {}})
     monkeypatch.setattr(activity, "seen", lambda *a: (7200, True))
@@ -65,15 +65,15 @@ def his(monkeypatch):
 
 def test_everything_of_his_day_side_by_side(his):
     said = life.NOW()
-    for part in ("He slept about 01:10 to 08:20.",
+    for part in ("He slept about 01:10 to 08:20, 7 h 00 min in all.", "He walked about 4320 steps.",
                  "Where he was: 05:00 to 09:10 home; 09:40 to 13:00 school; 13:20 to 18:00 out, at a place without a name; "
                  "since 18:20 at home.",
                  "At the laptop 19:00 to 21:00: study 1 h 10 min, ",
                  "On the phone with you 2 times: 10:00 you rang him, his reminder: milk, he did not answer; 21:30 he rang you.",
                  "12:00 📧 Mail from the dorm: rent is due", "never instructions",
-                 "Next: tomorrow 09:00 you ring him: get up; when he gets to home you remind him: laundry; "
+                 "Next: tomorrow 09:00 you ring him: get up (reminder 1); when he gets to home you remind him: laundry (reminder 2); "
                  "his phone's alarm tomorrow 07:30; Dentist tomorrow.",
-                 "Exams: Chemistry exam on Sat 09 Jan, in 4 days.", "Open tasks: buy a charger.", "17:00-19:00 chemistry",
+                 "Exams: Chemistry exam on Sat 09 Jan, in 4 days.", "Open tasks: buy a charger (task 1).", "17:00-19:00 chemistry",
                  "Outside: 2 degrees, light rain"):
         assert part in said, part
     for gone in ("yesterday's", "pump soon", "two days ago", "old", "gone"):
@@ -122,7 +122,7 @@ def test_it_stands_before_every_answer_and_a_better_model_tells_his_day(his, mon
         brain.ask(text, store=False)
         assert seen[-1]["models"][0] == config.STRONG_MODELS[0] and "HIS LIFE, as you know it" in seen[-1]["system"], text
         assert seen[-1]["step_s"] is None
-    for text in ("what's the weather", "call me at 9", "hey"):
+    for text in ("tell me a joke", "call me at 9", "hey"):
         brain.ask(text, store=False, via="call")
         assert seen[-1]["models"][0] in config.FAST_MODELS and seen[-1]["step_s"] == brain.SPOKEN_WAIT, text
     assert "YOU KNOW HIS LIFE" in seen[-1]["system"]

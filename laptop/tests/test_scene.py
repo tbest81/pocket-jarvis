@@ -45,7 +45,7 @@ def test_what_belongs_to_a_sentence(said, figure, card, number, tone, text):
     assert (got["figure"], got["card"], got["number"], got["tone"], got["text"]) == (figure, card, number, tone, text)
 
 
-@pytest.mark.parametrize("said", ["Good evening, sir.", "Tamam, sir.", "Of course.", "I am at your service.", "Bunu yapamam.", ""])
+@pytest.mark.parametrize("said", ["Good evening, sir.", "Tamam efendim.", "Of course.", "I am at your service.", "Bunu yapamam.", ""])
 def test_a_sentence_without_a_figure(said):
     assert scene.about(said, DATA) is None
 
@@ -184,6 +184,20 @@ def test_what_needs_him_is_amber():
     s = scene.Stage()                                             # as soon as he speaks to Jarvis it is seen
     seen = play(s, {1: lambda st, now: s.alert("DOGE is close to its stop.", now), 3: lambda st, now: st.update(ui="listening")}, 5)
     assert at(seen, 2)[3] == "warn" and at(seen, 4)[1:] == ("ball", "", "listening", "")
+
+
+def test_a_cup_of_coffee_when_he_should_get_up():
+    s = scene.Stage()
+    text = "☕ You have been sitting there for 3 h without a pause, sir. Five minutes on your feet and a glass of water."
+    seen = play(s, {1: lambda st, now: s.told(text, now)}, 20)
+    assert at(seen, 2)[1] == "cup" and at(seen, 2)[3] == "rest" and at(seen, 2)[4].startswith("You have been sitting")
+    assert at(seen, 19)[1:] == ("ball", "", "idle", "")
+    s = scene.Stage()
+    seen = play(s, {1: lambda st, now: s.told("New mail: Shop", now), 2: lambda st, now: s.told("\U0001F6A8 DOGE closed", now)}, 5)
+    assert at(seen, 1.5)[1] == "ball" and at(seen, 3)[3] == "warn"
+    s = scene.Stage()                                             # while he speaks nothing comes in between
+    seen = play(s, {.5: speak("The exam is in 5 days, sir.", 4.0), 1: lambda st, now: s.told(text, now)}, 4)
+    assert at(seen, 2)[1] == "book"
 
 
 def test_every_half_hour_the_light_shows_the_time(monkeypatch):

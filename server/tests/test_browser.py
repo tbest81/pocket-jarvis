@@ -181,7 +181,7 @@ def test_english_with_a_turkish_name_in_it_stays_english(lap, text):
 
 
 @pytest.mark.parametrize("reply, wrong", [
-    ("Hatırlatıcıyı kurdum, sir.", True), ("Spotify'ı açtım, sir.", True), ("Bunu not aldım, sir.", True),
+    ("Hatırlatıcıyı kurdum, sir.", True), ("Spotify'ı açtım, sir.", True), ("Kaydettim, sir.", True),
     ("Yarın sana hatırlatacağım.", True),
     ("Kulüp 1905'te kuruldu, sir.", False), ("İşte yazdım: Yarın geliyorum.", False), ("Hava bulutlu, sir.", False)])
 def test_the_honesty_check_understands_turkish_too(lap, monkeypatch, reply, wrong):

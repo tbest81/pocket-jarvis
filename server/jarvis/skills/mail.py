@@ -21,6 +21,7 @@ import urllib.request
 from .. import config, storage
 from ..claims import claim, live
 from ..log import log
+from . import manners, spending
 
 TOKEN_FILE = config.data_path("google_token.json")
 STATE = "google_mail_state.json"
@@ -358,6 +359,22 @@ def _bank_line(it):
     return (config.URGENT + "UniCredit: " + what + ". If this was not you, block the card in the UniCredit app now, sir.")
 
 
+def _paid(it):
+    """A note of what he paid. It must never keep the mail from being ticked off: he would be told of it every minute."""
+    try:
+        spending.from_mail(it["subject"], html.unescape(it.get("snippet", "")))
+    except Exception as e:
+        log("mail", "the payment was not noted:", repr(e)[:120])
+
+
+def _wants_mail():
+    try:
+        return not manners.unwanted("mail")
+    except Exception as e:
+        log("mail", "told anyway:", repr(e)[:120])
+        return True
+
+
 def _poll(notify):
     """One check (every minute): a WhatsApp alert for unread mail not seen before; a single warning if the
     Gmail permission has expired. Quiet at night; the very first check only records what is already there."""
@@ -374,12 +391,13 @@ def _poll(notify):
         bank = [it for it in new if BANK_SENDER.search(it["from"])]   # newsletters come from @news.unicredit.it
         for it in bank:
             notify(_bank_line(it))
+            _paid(it)
         if quiet:                                           # at night only bank mails; the rest waits for morning
             st["seen"] = (seen + [it["id"] for it in bank])[-300:]
             _save_state(st)
         else:
             new = [it for it in new if it not in bank]
-            if new:
+            if new and _wants_mail():
                 lines = ["- " + _name(it["from"]) + ": " + it["subject"] for it in new[:5]]
                 if len(new) > 5:
                     lines.append("(+" + str(len(new) - 5) + " more)")
@@ -409,6 +427,7 @@ def start(ctx):
 
 
 TOOLS = [check_mail, search_mail, read_mail, calendar_events, draft_mail]
+READS = {"check_mail", "search_mail", "read_mail", "calendar_events"}
 RULE = ("MAIL: you can read his Gmail (check_mail, search_mail, read_mail) and calendar (calendar_events). Give "
         "sender and subject; never read out message ids, codes or reset links. To write an email, use draft_mail "
         "and show him the draft exactly; you can never send mail yourself and must never say a mail was sent - "

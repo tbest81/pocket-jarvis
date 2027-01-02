@@ -426,7 +426,7 @@ def test_a_short_yes_to_his_question_is_heard():
 
 
 # ---------------------------------------------------------------- was he really called?
-def _loop(m, waves, answers, gap=130, score=0.49):
+def _loop(m, waves, answers, gap=130, score=0.49, says="It is noon, sir."):
     """Runs the listening loop: waves are what the microphone catches one after the other, answers what the server makes of it.
     Returns (what was sent, what was asked of the server)."""
     import numpy as np
@@ -449,7 +449,7 @@ def _loop(m, waves, answers, gap=130, score=0.49):
     m.STATE.update(listening=True, busy=False, follow=False)
     sent, asked = [], []
     m.transcribe = lambda audio, wake=False: sent.append((audio, wake)) or answers.pop(0)
-    m.think = lambda text, spoken=False: asked.append(text) or "It is noon, sir."
+    m.think = lambda text, spoken=False: asked.append(text) or says
     m.say = lambda text: None
     m.lc.handle = lambda text: None
     m.lc._spotify = lambda *a: {"is_playing": False}
@@ -530,6 +530,14 @@ def test_after_a_thank_you_he_waits_to_be_called_again(thanks):
     # (this detector is woken by any loud sound; what counts is that the third one had to wake him, it was no follow-up)
     assert [wake for _, wake in sent] == [True, False, True]
     assert asked == ["what time is it?"] and noted == [thanks]
+
+
+@pytest.mark.parametrize("says, answered", [("What did you get done today, sir?", True), ("It is noon, sir.", False)])
+def test_one_word_is_an_answer_to_his_question(says, answered):
+    """To "What did you get done?" one says "Redox." Without a question a single word is most often a noise of the room."""
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_one_word")
+    sent, asked = _loop(m, [CALL + GAP + WORDS, WORDS], ["Jarvis, help me with the exam", "Redox.", ""], gap=40, says=says)
+    assert asked == ["help me with the exam"] + ["Redox."] * answered and [wake for _, wake in sent][:2] == [True, False]
 
 
 def test_a_no_thanks_to_his_question_still_reaches_the_server():

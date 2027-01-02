@@ -16,7 +16,7 @@ import threading
 import time
 import urllib.request
 
-from .. import brain, config, storage
+from .. import brain, config, notify, storage
 from ..log import log
 from . import where
 
@@ -45,7 +45,7 @@ def _write(row):
 def ring(say, why):
     """Rings him and says this when he answers. why: the reason, in English, as Jarvis will remember it. (answered, why not, did his
     phone ring at all); comes back when he has answered or will not."""
-    t0 = time.time()
+    t0, say = time.time(), notify._addressed(say)
     try:
         req = urllib.request.Request(URL + "/call", data=json.dumps({"say": say}).encode("utf-8"),
                                      headers={"Content-Type": "application/json"})
@@ -149,8 +149,8 @@ def next_ring(item, now):
     asked, tries, sent = bool(item.get("call")), item.get("rung", 0), item["sent_at"]
     if item.get("spot") and where.away_from(item["spot"]) is not False:
         return "over"                                     # he has left the shop
-    if now - sent > OVER or tries >= TRIES[asked]:
-        return "over"
+    if now - sent > OVER or tries >= TRIES[asked] or item.get("repeat") and not asked:
+        return "over"                                     # (the glass of water of every day is no reason to ring)
     failed = item.get("failed", 0)
     if failed and now - item["failed_at"] < SOON * 2 ** min(max(failed - 3, 0), 4):         # 15 seconds three times, then slower
         return None
@@ -164,9 +164,40 @@ def next_ring(item, now):
     return "ring" if now - (item["rang_at"] if tries else sent) >= (AGAIN[asked] if tries else item.get("wait", UNSEEN)) else None
 
 
+WAKE = re.compile(r"\bwake|\bget up|uyan|\bkalk", re.I)
+
+
+_WAKE_ONLY = re.compile(r"\b(?:wak\w+|get "
+                        r"up|up|time|to|it'?s|is|me|him|uyan\w*|kalk\w*|vakti|zaman[ıi]|saati|beni|sizi|alarm\w*|call)\b|[,.:;!]",
+                        re.I)
+
+
+def _good_morning(text, tr):
+    """Who is rung out of bed hears the hour, what else he wanted to be told, and what the day wants from him."""
+    from . import school
+    now = datetime.datetime.now(config.TZ)
+    try:
+        ahead = [e for e in school.upcoming(True) + school.upcoming(False) if e["days"] == 0 and not school.over(e)]
+    except Exception:
+        ahead = []
+    what = ", ".join("%s%s" % (e["title"], " " + datetime.datetime.fromtimestamp(e["ts"],
+            config.TZ).strftime("%H:%M") if e.get("timed") else "")
+                     for e in ahead[:2])
+    more = " ".join(_WAKE_ONLY.sub(" ", text).split())
+    more = " %s%s." % (more[:1].upper(), more[1:]) if len(more.split()) > 1 else ""
+    clock, morning = now.strftime("%H:%M").lstrip("0") if now.hour else now.strftime("%H:%M"), 4 <= now.hour < 12
+    if tr:
+        return ("Günaydın efendim. Saat %s, kalkma vakti." if morning else "Kalkma vakti efendim, saat %s.") % clock + more + (
+            " Bugün: %s." % what if what else "")
+    return ("Good morning, sir. It is %s, time to get up." if morning else "Time to get up, sir, it is %s.") % clock + more + (
+        " Today: %s." % what if what else "")
+
+
 def words(item):
     """What he says when he is answered."""
-    text, tr = item["text"].strip().rstrip("."), brain.in_turkish(item["text"])
+    text, tr = item["text"].strip().rstrip("."), item["tr"] if "tr" in item else brain.in_turkish(item["text"])
+    if item.get("call") and WAKE.search(text):
+        return _good_morning(text, tr)
     if item.get("call"):
         return ("Efendim, bu saatte aramamı istemiştiniz: %s." if tr else "Sir, you asked me to call you now: %s.") % text
     return ("Efendim, mesajımı görmediniz, o yüzden arıyorum: %s." if tr else
@@ -204,13 +235,13 @@ def _cmd_call(text, m):
     if now.get("calling"):
         return "Zaten telefondayız efendim." if tr else "We are on the phone already, sir."
     if not now.get("connected"):
-        return "Aramalar için şu an bağlı değilim efendim, birazdan tekrar dene." if tr else \
+        return "Aramalar için şu an bağlı değilim efendim, birazdan tekrar deneyin." if tr else \
             "I am not connected for calls right now, sir. Try again in a minute."
 
     def job():
         answered, why, rang = ring(_greeting(tr), "he had asked you to")
         if not rang and "call already" not in why and _notify[0]:
-            _notify[0](("Seni arayamadım efendim: %s" if tr else "I could not call you, sir: %s") % why)
+            _notify[0](("Sizi arayamadım efendim: %s" if tr else "I could not call you, sir: %s") % why)
     threading.Thread(target=job, daemon=True).start()
     return "Arıyorum efendim." if tr else "Calling you, sir."
 

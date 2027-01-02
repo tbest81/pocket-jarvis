@@ -224,8 +224,13 @@ class Answer(str):
 
 
 class Result:
-    def __init__(self, text, called, model, failed=False):
+    def __init__(self, text, called, model, failed=False, did=None):
         self.text, self.called, self.model, self.failed = text, called, model, failed      # failed: tools ran, and none of them did it
+        self.did = set(called if did is None else did)                                     # the names of those that did something
+
+
+# how a tool begins that has done nothing (save_memory's "NOT SAVED" is none: small models call it at every word, and answer to the word)
+DID_NOTHING = ("FAILED", "TOOL FAILED", "Error", "ALERT NOT SET")
 
 
 def run(contents, *, models, deadline_s, system, tools, max_calls=10, hedge_after=None, step_s=None):
@@ -240,7 +245,7 @@ def run(contents, *, models, deadline_s, system, tools, max_calls=10, hedge_afte
         system_instruction=system, tools=list(tools),
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
     contents = list(contents)
-    called, asked, worked, model = [], False, False, None
+    called, asked, did, model = [], False, set(), None
     for _ in range(max_calls + 1):
         left = end - time.monotonic()
         if left < 1.5:
@@ -251,7 +256,7 @@ def run(contents, *, models, deadline_s, system, tools, max_calls=10, hedge_afte
         resp, model = race(contents, models=chain, deadline_s=min(left, step_s), config_obj=cfg, hedge_after=hedge_after)
         calls = _function_calls(resp)
         if not calls:
-            return Result(text_of(resp), called, model, asked and not worked)
+            return Result(text_of(resp), called, model, asked and not did, did)
         contents.append(resp.candidates[0].content)          # keeps the model's own call (and thought signature)
         parts, out, asked = [], None, True
         for fc in calls:
@@ -264,7 +269,8 @@ def run(contents, *, models, deadline_s, system, tools, max_calls=10, hedge_afte
                     out = fn(**dict(fc.args or {}))
                 except TypeError as e:
                     out = "TOOL FAILED (%s): wrong arguments: %s" % (fc.name, str(e)[:120])
-            worked = worked or not str(out).startswith(("FAILED", "TOOL FAILED"))
+            if not str(out).startswith(DID_NOTHING):
+                did.add(fc.name)
             parts.append(_tool_result_part(fc, out))
         if len(calls) == 1 and isinstance(out, Answer):
             return Result(str(out), called, model)

@@ -75,7 +75,7 @@ def town(phone, monkeypatch):                               # noqa: F811
     monkeypatch.setattr(calls, "_get", lambda: {"connected": True, "read": t.read})
     monkeypatch.setattr(calls, "ring", lambda say, why: t.rang.append(say) or (True, "", True))
     monkeypatch.setattr(brain, "talk", lambda n=10: [])
-    monkeypatch.setitem(brain.CURRENT.__dict__, "text", "")
+    monkeypatch.setitem(brain.CURRENT.__dict__, "text", "we need this")
     for f in (shopping.LIST, shopping.SHOPS, reminders.REM, calls.OFF):
         storage.save(f, {} if f != reminders.REM else []) if f != calls.OFF else storage.write_text(f, "")
     shopping._next_try.clear()
@@ -295,6 +295,7 @@ def test_when_i_get_home(town, phone):                                          
 
 
 def test_when_i_leave(town, phone):                                                        # noqa: F811
+    brain.CURRENT["text"] = "evden çıkınca beni ara"
     said = reminders.remind_at("ev", "anahtarını unutma", True, True)
     assert said == "Reminder 1 set for when he leaves home. His phone will ring then."
     phone.clock("09:00").fix(HOUSE, 500)
@@ -304,6 +305,7 @@ def test_when_i_leave(town, phone):                                             
     phone.clock("10:00").fix(HOUSE, 500)
     phone.clock("10:01").fix(HOUSE, 700)
     assert town.look() == [] and town.rang == ["Efendim, bu saatte aramamı istemiştiniz: anahtarını unutma."]
+    brain.CURRENT["text"] = "remind me of the key when I go out"
     reminders.remind_at("home", "the key", leaving=True)                                   # he is out: the next time then
     phone.clock("10:05").fix(HOUSE, 900)
     assert town.look() == []
@@ -405,3 +407,35 @@ def test_a_position_that_is_wrong_for_long_is_no_walk(phone):                   
     phone.clock("20:01").says("sensor.phone_detected_activity", "still")
     for minute in range(10):
         assert phone.clock("23:%02d" % (10 + minute)).fix(HOUSE, 170, 30)["name"] == "home"
+
+
+def test_what_stands_on_the_list_may_be_said(town):
+    said = "Listede süt var, sir, geçerken alırsınız."
+    assert brain._violation("markete gidiyorum", said, []) and brain._violation("sütüm bitti", "Listeye ekledim, sir.", [])
+    shopping.need_to_buy("süt")
+    assert not brain._violation("markete gidiyorum", said, []) and brain._violation("ekmek bitti", "Ekmek de listede, sir.", [])
+    assert not brain._violation("going to the shop", "Süt is on your list, sir.", [])
+
+
+def test_whatsapp_comes_back_when_he_has_left_the_shop(town, phone, monkeypatch):           # noqa: F811
+    for gone in (False, True):
+        storage.save(reminders.REM, [])
+        reminders.say_now("you are at the shop", "You are at the shop, sir.", 120, {"lat": 1, "lon": 1})
+        monkeypatch.setattr(where, "away_from", lambda spot, metres=80, gone=gone: gone)
+        town.sent = []
+        reminders._tick(town)
+        assert town.sent == ([] if gone else ["You are at the shop, sir."])
+        row = storage.load(reminders.REM, [])[0]
+        assert row["sent"] and bool(row.get("over")) is gone
+        reminders._tick(town)
+        assert len(town.sent) == (not gone)
+    town.sent = []
+
+
+def test_the_same_wish_twice_is_one_reminder(town):
+    storage.save(reminders.REM, [])
+    assert "set for when he leaves home" in reminders.remind_at("home", "take the key", leaving=True)
+    assert "stands already" in reminders.remind_at("home", "Take the key!", leaving=True)
+    assert "set for" in reminders.remind_at("home", "take the key") and "set for" in reminders.remind_at("home", "call mum", leaving=True)
+    assert len(storage.load(reminders.REM, [])) == 3
+    storage.save(reminders.REM, [])

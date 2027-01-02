@@ -11,8 +11,8 @@ import time
 import urllib.parse
 import urllib.request
 
-from .. import config, storage
-from ..claims import claim, live
+from .. import config, storage, words
+from ..claims import claim, did, live
 from ..log import log
 
 ALL_TICKERS = "https://open-api.bingx.com/openApi/swap/v2/quote/ticker"
@@ -153,7 +153,7 @@ def set_price_alert(symbol: str, condition: str, value: float) -> str:
     value: the price or the percent."""
     cond = condition.strip().lower()
     if cond not in ("above", "below", "moves_percent"):
-        return "condition must be above, below or moves_percent"
+        return "Error: condition must be above, below or moves_percent"
     try:
         q = quote(symbol)
     except Exception as e:
@@ -162,7 +162,7 @@ def set_price_alert(symbol: str, condition: str, value: float) -> str:
         items = storage.load(ALERTS, [])
         nid = max([i["id"] for i in items] + [0]) + 1
         items.append({"id": nid, "symbol": symbol.strip(), "cond": cond, "value": float(value), "base": q["price"],
-                      "done": False})
+                      "done": False, "tr": words.turkish()})
         storage.save(ALERTS, items)
     return "Alert %d set: %s %s %s. Price now: %s" % (nid, q["symbol"], cond.replace("_", " "), value, _fmt(q))
 
@@ -181,7 +181,20 @@ def remove_price_alert(alert_id: int) -> str:
         items = storage.load(ALERTS, [])
         keep = [i for i in items if i["id"] != aid]
         storage.save(ALERTS, keep)
-    return "Alert %d removed." % aid if len(keep) != len(items) else "No alert with that number."
+    return "Alert %d removed." % aid if len(keep) != len(items) else (
+        "FAILED - no alert with that number. There are:\n" + list_price_alerts())
+
+
+def _alert(it, q):
+    """"BTC is above 90,000 now, sir: 90,012.40 USD (+1.20% in 24h)", in the language in which he asked for it."""
+    tr, level = it.get("tr"), "%g" % it["value"] if it["cond"] == "moves_percent" else fmt_price(it["value"]).removesuffix(".00")
+    say = {"above": ("%s, %s seviyesinin üstüne çıktı efendim", "%s is above %s now, sir"),
+           "below": ("%s, %s seviyesinin altına indi efendim", "%s is below %s now, sir"),
+           "moves_percent": ("%s yüzde %s oynadı efendim", "%s has moved %s percent, sir")}[it["cond"]][not tr]
+    swap = str.maketrans(",.", ".,") if tr else {}                              # 90.012,40
+    return config.URGENT + "%s: %s %s (%s%% %s)." % (say % (q["symbol"], level.translate(swap)), fmt_price(q["price"]).translate(swap),
+            q["currency"],
+                                                     ("%+.2f" % q["change"]).translate(swap), "24 saatte" if tr else "in 24h")
 
 
 def _check_alerts(ctx):
@@ -198,8 +211,7 @@ def _check_alerts(ctx):
             hits.append((it, q))
     # an alert is finished only once WhatsApp took the message; otherwise it is tried again
     ids = {it["id"] for it, q in hits
-           if ctx.notify(config.URGENT + "Price alert %d, sir: %s (%s %s)" % (it["id"], _fmt(q), it["cond"].replace("_", " "),
-                                                               it["value"])) is not False}
+           if ctx.notify(_alert(it, q)) is not False}
     if not ids:
         return
     with storage.lock(ALERTS):
@@ -261,7 +273,11 @@ TOOLS = [get_crypto_price, get_stock_price, market_overview, set_price_alert, li
 STATUS = {"market": market_board}
 RULE = ("PRICES: for crypto use get_crypto_price (BingX, USD); for stocks, indices, FX and gold use get_stock_price; "
         "for a broad picture use market_overview. Mention once, briefly, that stock data may be delayed.")
-CLAIMS = [claim(r"(?:price )?alerts?", {"set_price_alert", "remove_price_alert", "list_price_alerts"})]
+CLAIMS = [claim(r"(?:price )?alerts?", {"set_price_alert", "remove_price_alert", "list_price_alerts"}),
+          did(r"(?:price )?alerts?|alarm\w*", {"set_price_alert", "remove_price_alert", "set_reminder", "remind_at", "cancel_reminder"})]
+READS = {"get_crypto_price", "get_stock_price", "market_overview", "list_price_alerts"}
 ASSETS = r"(?:btc|eth|sol|xrp|doge|bitcoin|ethereum|crypto|coins?|stocks?|nasdaq|s&p|bist|gold|dollar|euro|lira)"
 LIVE = live(r"\b(?:%s\b.{0,25}\bprices?|prices?\b.{0,25}\b%s|price of|trading at|fiyat\w*|exchange rate|döviz|(?:dolar|euro) kur\w*|"
-            r"kur\b|my (?:price )?alerts?)" % (ASSETS, ASSETS))
+            r"kur\b|my (?:price )?alerts?|%s\b.{0,12}\b(?:ka[çc]\b|ne kadar|ne durumda|now\b)|(?:how much is|where is|how(?:'s| is)) "
+            r"(?:the )?%s)" % (
+                (ASSETS,) * 4))

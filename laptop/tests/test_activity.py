@@ -22,6 +22,10 @@ def m():
     ("brave.exe", "(15) WhatsApp - Brave", ("chat", "WhatsApp")),
     ("brave.exe", "ABCUSDT Perpetual Futures 0.0142 | BingX - Brave", ("trading", "BingX")),
     ("brave.exe", "Some funny video - YouTube - Brave", ("video", "YouTube")),
+    ("brave.exe", "Sınava 1 gün kala ben - YouTube - Brave", ("video", "YouTube")),
+    ("brave.exe", "Exam season in a nutshell - YouTube - Brave", ("video", "YouTube")),
+    ("brave.exe", "Lecture 5: derivatives - YouTube - Brave", ("study", "lecture, derivatives")),
+    ("brave.exe", "TYT Kimya konu anlatımı - YouTube - Brave", ("study", "kimya")),
     ("brave.exe", "Actions - someone/project - GitHub - Brave", ("jarvis", "code")),
     ("chrome.exe", "Home / X - Google Chrome", ("social", "X")),
     ("Claude.exe", "Claude", ("claude", "Claude")),
@@ -117,6 +121,83 @@ def test_a_video_needs_no_hands(m):
     for t in range(0, 1800, 5):
         w.look(t, "brave.exe", "a - YouTube - Brave", t)
     assert w.spans() == [[0, 1795, "video", "YouTube"]]
+
+
+def _film(w, start, minutes, idle=0, sound=True, title="Scarface izle - film - Brave"):
+    """He looks at it for so many minutes without touching anything; idle: since when already."""
+    for t in range(start, start + 60 * minutes, 5):
+        w.look(t, "brave.exe", title, idle + t - start, sound)
+    return start + 60 * minutes
+
+
+def test_a_long_film(m):
+    """170 minutes without a touch, then it is over and silent. Until 1 Jan nothing of it was counted from the 45th minute on."""
+    w = m.Watch()
+    end = _film(w, 0, 170)
+    _film(w, end, 30, idle=end, sound=False)
+    assert w.spans() == [[0, pytest.approx(170 * 60, abs=10), "video", "a film or series"]]
+
+
+def test_a_film_on_a_page_that_does_not_say_so(m):
+    w, title = m.Watch(), "Scarface 1983 1080p - some site - Brave"
+    w.look(0, "brave.exe", "some site - Brave", 0, False)
+    w.look(60, "brave.exe", title, 0, False)
+    end = _film(w, 65, 120, title=title)
+    w.look(end, "brave.exe", title, 0, True)                                     # he makes it louder: still the same film
+    assert w.spans()[-1] == [60, end, "video", "a film or series"] and w.spans()[0][2] == "web"
+    w.look(end + 5, "brave.exe", "some site - Brave", 0, True)
+    assert w.now[2] == "web"
+
+
+def test_a_paper_is_not_read_by_the_music(m):
+    """Music plays, the exercises are in front, and he is in the kitchen."""
+    w = m.Watch()
+    for t in range(0, 3600, 5):
+        w.look(t, "brave.exe", "Exercises 4 | Moodle - Brave", t, True)
+    assert not w.spans() or w.spans()[0][1] <= 600
+
+
+def test_a_film_that_was_stopped(m):
+    w = m.Watch()
+    end = _film(w, 0, 20)
+    _film(w, end, 60, idle=end, sound=False)                                     # he has stopped it and gone to eat
+    assert w.spans()[0][1] == pytest.approx(20 * 60, abs=10) and len(w.spans()) == 1
+    w.look(end + 3600, "brave.exe", "Scarface izle - film - Brave", 0, True)
+    w.look(end + 3605, "brave.exe", "Scarface izle - film - Brave", 0, True)
+    assert w.spans()[1][:2] == [end + 3600, end + 3605]
+
+
+def test_asleep_over_a_series(m):
+    w = m.Watch()
+    _film(w, 0, 400)
+    assert len(w.spans()) == 1 and w.spans()[0][1] <= 180 * 60 and w.now is None
+
+
+def test_music_behind_another_window_keeps_nobody_there(m):
+    w = m.Watch()
+    for t in range(0, 3600, 5):
+        w.look(t, "powershell.exe", "x", t, True)
+    assert w.spans() == [[0, pytest.approx(0, abs=6), "jarvis", "code"]] or not w.spans()
+
+
+def test_the_last_minute_is_told_before_he_quits(m, monkeypatch):
+    sent, w = [], m.Watch()
+    monkeypatch.setattr(m, "port_open", lambda: True)
+    monkeypatch.setattr(m, "server_call", lambda path, body, timeout: sent.append((path, body["spans"], timeout, body["since"] > 0)))
+    m._watch[:] = [w]
+    m.farewell()
+    assert not sent
+    w.look(0, "powershell.exe", "x", 0)
+    w.look(40, "powershell.exe", "x", 0)
+    m.farewell()
+    assert sent == [("/activity", [[0, 40, "jarvis", "code"]], 2, True)]
+    monkeypatch.setattr(m, "server_call", lambda *a, **k: 1 / 0)
+    m.farewell()
+    assert any("was not told" in x for x in m.lines)
+    monkeypatch.setattr(m, "port_open", lambda: False)
+    monkeypatch.setattr(m, "server_call", lambda *a, **k: sent.append("waited"))
+    m.farewell()
+    assert sent[-1] != "waited"
 
 
 def test_sleep_and_the_lock_screen_are_no_time(m):

@@ -5,6 +5,8 @@ Every sentence is looked at by itself (about), so an answer about several things
 import re
 import time
 
+from notices import URGENT
+
 NAMES = {"bitcoin": "BTC", "ethereum": "ETH", "ether": "ETH", "solana": "SOL", "dogecoin": "DOGE", "ripple": "XRP"}
 # (topic, what it is recognised by, figure, card); the first that fits counts
 TOPICS = [(t, re.compile(rx, re.I), figure, card) for t, rx, figure, card in (
@@ -156,6 +158,15 @@ class Stage:
         got = about(text) or {}
         self._begin([(now, now + 9, p) for p in pages(text)[:1]], now, dict(got, figure="ball", text=""))
         self.quick = 1.0
+
+    def told(self, text, now):
+        """A message that slides in at the top: one with a siren needs him, and with a break the cup of coffee comes onto the stage."""
+        if text.startswith(URGENT):
+            self.alert(text.lstrip(URGENT + " "), now)
+        elif text[:1] in ("☕", "👏") and now >= self.end:
+            each = 7.0
+            self._begin([(now + i * each, now + (i + 1) * each, p) for i, p in enumerate(pages(text[1:].strip())[:2])], now,
+                        {"figure": "cup"})
 
     def _begin(self, lines, now, got=None):
         self.lines, self.end, self.gone, self.fixed, self.quick = lines, lines[-1][1] if lines else now, 0.0, got, None

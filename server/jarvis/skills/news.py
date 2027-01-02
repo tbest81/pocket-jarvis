@@ -102,6 +102,7 @@ def search_news(query: str, country: str = "US", max_items: int = 6, with_links:
 
 
 TOOLS = [get_news, search_news]
+READS = {"get_news", "search_news"}
 RULE = ("NEWS: use get_news or search_news for headlines. Present Turkish news (topics turkey, turkey_markets or "
         "country TR) in Turkish. For 'what is going on with a market' give the price and the latest headlines.")
 LIVE = live(r"\b(?:news|headlines?|haber\w*|gündem)\b")

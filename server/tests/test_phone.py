@@ -16,7 +16,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from jarvis import brain, config, llm, registry, spoken, storage  # noqa: E402
-from jarvis.skills import phone, reminders, voice  # noqa: E402
+from jarvis.skills import phone, reminders, school, voice  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CALL = next((p for p in (os.path.join(HERE, "..", "call"), os.path.join(HERE, "..", "..", "call")) if os.path.isdir(p)), None)
@@ -75,8 +75,8 @@ def _soon(check):
                                   "jarvis beni bi ara", "beni arasana kanka"])
 def test_call_me(line, text):
     reply = brain.ask(text, store=False)
-    assert reply in ("Calling you, sir.", "Arıyorum efendim.") and _soon(lambda: line.said), reply
-    assert (reply == "Arıyorum efendim.") == ("beni" in text.lower()) == ("efendim" in line.said[0]) and not line.told
+    assert reply in ("Calling you, sir.", "Arıyorum, sir.") and _soon(lambda: line.said), reply
+    assert (reply == "Arıyorum, sir.") == ("beni" in text.lower()) == (", sir" in line.said[0] and "ı" in line.said[0]) and not line.told
 
 
 @pytest.mark.parametrize("text", ["call me at five", "call me sir", "call me when the trade closes", "who called me", "beni aradı mı",
@@ -351,6 +351,21 @@ def _set(monkeypatch, clock, said, when, call=True):
     return out, (datetime.datetime.fromisoformat(items[0]["when"]) - now).total_seconds() if items else None
 
 
+def test_he_is_rung_out_of_bed(monkeypatch):
+    class Nine(datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 1, 6, 9, 0, tzinfo=tz)
+    monkeypatch.setattr(phone.datetime, "datetime", Nine)
+    exam = {"title": "Chemistry exam", "days": 0, "timed": True, "ts": datetime.datetime(2027, 1, 6, 11, 30, tzinfo=config.TZ).timestamp()}
+    monkeypatch.setattr(school, "upcoming", lambda exams: [exam] if exams else [])
+    monkeypatch.setattr(school.time, "time", lambda: exam["ts"] - 9000)
+    assert phone.words({"text": "uyandırma", "call": True}) == "Günaydın efendim. Saat 9:00, kalkma vakti. Bugün: Chemistry exam 11:30."
+    monkeypatch.setattr(school, "upcoming", lambda exams: 1 / 0)
+    assert phone.words({"text": "Wake up", "call": True}) == "Good morning, sir. It is 9:00, time to get up."
+    assert phone.words({"text": "x", "call": True, "tr": True}) == "Efendim, bu saatte aramamı istemiştiniz: x."
+
+
 def test_in_a_minute_is_not_tomorrow(monkeypatch):
     """31 Dec, 21:28: he asked on the laptop to be called in a minute, nothing rang, and the call came on 1 Jan at 21:28."""
     out, away = _set(monkeypatch, "21:28:04", "call me in a minute and say buy milk", "2026-12-31T21:28")
@@ -361,7 +376,7 @@ def test_in_a_minute_is_not_tomorrow(monkeypatch):
         assert away is None and "Call this again with when=\"+" in out, said
     assert _set(monkeypatch, "21:28:04", "call me in two minutes", "+2")[1] == 120
     out, away = _set(monkeypatch, "23:30:00", "call me in an hour", "+60")
-    assert away == 3600 and "(TOMORROW, say so, 60 min from now)" in out
+    assert away == 3600 and "(the coming night, 60 min from now)" in out
     for said in ("call me at 21:28", "21:28 de ara"):
         out, away = _set(monkeypatch, "21:28:04", said, "2027-01-01T21:28")
         assert away is None and "ask him whether he means tomorrow" in out
@@ -414,7 +429,7 @@ def test_what_is_long_past_does_not_ring(day):
 
 def test_wake_me_up(day, line, monkeypatch):
     day.item(call=True, text="uyanma vakti, kimya çalışacaksın")
-    assert day.at(0) == 1 and day.rings == ["Efendim, bu saatte aramamı istemiştiniz: uyanma vakti, kimya çalışacaksın."]
+    assert day.at(0) == 1 and day.rings[0].endswith(" Kimya çalışacaksın.") and "kalkma vakti" in day.rings[0].lower()
     assert [day.at(m) for m in (2, 3.1, 5, 6.3, 10, 20)] == [1, 2, 2, 3, 3, 3]                   # three times, every three minutes
     day.item(call=True)
     day.rings.clear()

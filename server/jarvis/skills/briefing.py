@@ -8,8 +8,10 @@ import time
 
 from .. import config, llm, memory, prompt, registry, storage
 from ..log import log
+from . import manners
 
-MORNING = os.environ.get("MORNING_TIME", "08:30")
+MORNING = os.environ.get("MORNING_TIME", "08:30")      # or when he is up, if that is later
+LATEST, STATE = "12:30", "briefing.json"
 LEARN = os.environ.get("LEARN_TIME", "03:30")
 AUTO_MEMORY = os.environ.get("JARVIS_AUTO_MEMORY", "0") == "1"      # 28 Dec: "it saves things by itself all the time"
 BRIEF_DEADLINE = 120
@@ -67,11 +69,25 @@ def _at(hhmm):
     return int(h), int(m)
 
 
+def _is_time(now):
+    """He gets it when he is up, not at half past eight into his sleep. Where nothing can tell whether he is, at MORNING sharp."""
+    st, clock = storage.load(STATE, None), (now.hour, now.minute)
+    if st is None and clock > _at(MORNING):                 # the first start after an update, later in the day: he has had it already
+        st = {"sent": now.date().isoformat()}
+        storage.save(STATE, st)
+    if not _at(MORNING) <= clock <= _at(LATEST) or (st or {}).get("sent") == now.date().isoformat():
+        return False
+    if manners.unwanted("morning"):
+        return False
+    up = manners.is_up(now.timestamp())
+    return bool(up) or clock == _at(LATEST if up is False else MORNING)
+
+
 def _tick(ctx, st, now):
-    """One look at the clock (every 20 s): the briefing once at MORNING, learning once in the 30 minutes after
+    """One look at the clock (every 20 s): the briefing once in the morning, learning once in the 30 minutes after
     LEARN (at most 3 tries if it fails), only with JARVIS_AUTO_MEMORY=1. st keeps what was done today."""
-    if (now.hour, now.minute) == _at(MORNING) and st["sent"] != now.date():
-        st["sent"] = now.date()
+    if _is_time(now):
+        storage.save(STATE, {"sent": now.date().isoformat()})
         try:
             getattr(ctx, "sure", ctx.notify)(_brief())
         except Exception as e:
@@ -94,7 +110,7 @@ def _tick(ctx, st, now):
 
 
 def _loop(ctx):
-    st = {"sent": None, "learned": None, "tries": 0}
+    st = {"learned": None, "tries": 0}
     while True:
         _tick(ctx, st, datetime.datetime.now(config.TZ))
         time.sleep(20)

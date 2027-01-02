@@ -315,5 +315,6 @@ def start(ctx):
 
 
 TOOLS = [server_status]
+READS = {"server_status"}
 COMMANDS = [(re.compile(r"^\W*(?:health|sa[gğ]l[iı]k|self[- ]?check|check yourself|are you ok)\W*$", re.I),
              _cmd_health)]

@@ -472,14 +472,14 @@ def _go(job, first):
     while True:
         if job.steps >= MOST or time.time() - job.t0 - job.waited > LONGEST:
             return job.say("I did not get to the end of it, sir. What I have so far is on your screen.",
-                           "Sonuna kadar gidemedim, sir. Geldiğim yer ekranında açık.")
+                           "Sonuna kadar gidemedim, sir. Geldiğim yer ekranınızda açık.")
         job.steps += 1
         if look.get("failed"):
             job.did("(that did nothing: %s)" % look["failed"])
             job.behind += "to the front" in look["failed"]
             if job.behind > 1:
                 return job.say("I cannot get your browser to the front, sir. Is the laptop locked?",
-                               "Tarayıcını öne getiremiyorum, sir. Laptop kilitli olabilir mi?")
+                               "Tarayıcınızı öne getiremiyorum, sir. Laptop kilitli olabilir mi?")
         try:
             step = _compared(job, look) if job.compare and look.get("jpg_b64") else None
             if step:
@@ -517,7 +517,7 @@ def _go(job, first):
             job.refused += 1
             if job.refused > 4:
                 return job.say("I do not see how to go on there, sir. It is open on your screen.",
-                               "Orada nasıl devam edeceğimi bulamadım, sir. Ekranında açık.")
+                               "Orada nasıl devam edeceğimi bulamadım, sir. Ekranınızda açık.")
             look = {k: v for k, v in look.items() if k != "failed"}
             continue
         job.refused = 0
@@ -535,7 +535,7 @@ def _go(job, first):
                 job.did("he said NO to “%s”: never do that, go on without it" % what)
                 if len(job.never) > 2:
                     return job.say("Then I cannot get any further there, sir. It is open on your screen.",
-                                   "O zaman daha ileri gidemiyorum, sir. Ekranında açık.")
+                                   "O zaman daha ileri gidemiyorum, sir. Ekranınızda açık.")
             look = _lap(job, {})                                  # the page may have moved while he thought about it
             continue
         if what:
@@ -564,9 +564,9 @@ def _work(job, first):
     except Exception as e:
         if str(e) == "money":
             text = job.say("Money moves on that page, sir, so I do nothing there. That one is yours.",
-                           "O sayfada para işleniyor, sir, orada bir şey yapmıyorum. Orası sende.")
+                           "O sayfada para işleniyor, sir, orada bir şey yapmıyorum. Orası sizde.")
         elif str(e) == "his hands":
-            text = job.say("You are using the mouse, sir, so I stopped.", "Fareyi kullanıyorsun, sir, o yüzden bıraktım.")
+            text = job.say("You are using the mouse, sir, so I stopped.", "Fareyi kullanıyorsunuz, sir, o yüzden bıraktım.")
         else:
             log("errand", "crashed:", repr(e)[:200])
             events.record("bug", "browser job: " + repr(e)[:150])

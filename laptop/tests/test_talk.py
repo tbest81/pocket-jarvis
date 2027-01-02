@@ -97,6 +97,16 @@ def test_an_alert_missed_while_the_line_was_down_comes_later(m):
     assert len(notices.items) == 1
 
 
+def test_he_is_greeted_once_without_a_sound(m):
+    chat, seen, back = List(), {}, {"t": 5.0, "text": "Welcome back, sir. While you were away (2 h): *3 mails*."}
+    for _ in range(3):
+        m.talk.show(chat, List(), {"talk": [], "welcome": back}, seen)
+        m.talk.show(chat, List(), {"talk": [], "welcome": None}, seen)
+    assert [x.split("Jarvis: ")[-1] for x in chat.items] == ["Welcome back, sir. While you were away (2 h): 3 mails."]
+    m.talk.show(chat, List(), {"talk": [], "welcome": dict(back, t=9.0)}, seen)
+    assert len(chat.items) == 2
+
+
 def test_an_older_server_or_none_is_no_trouble(m):
     chat, seen = List(), {}
     m.talk.show(chat, chat, None, seen)

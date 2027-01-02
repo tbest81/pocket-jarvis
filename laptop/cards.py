@@ -155,9 +155,15 @@ class DayCard(Card):
     TITLE, HIGH = "Today", 34
 
     def body(self, p, w, h):
-        for (name, value), y in self.rows(p, TOP - 2, self.HIGH):
-            self.write(p, value, SIDE + (w - 2 * SIDE) * .4, y, (w - 2 * SIDE) * .6, self.HIGH, 15, INK, right=True)
-            self.write(p, name, SIDE, y, w - 2 * SIDE - wide(value, 15) - 14, self.HIGH, 15, DIM)
+        """A full day moves together, so that he sees all of it without the wheel."""
+        high = max(19, min(self.HIGH, int((h - TOP - 6) / len(self.items))))
+        size, room = 15 if high > 28 else 14 if high > 24 else 13 if high > 20 else 12, w - 2 * SIDE - 12
+        while size > 11 and any(wide(n, size) + wide(v, size) > room for n, v in self.items if wide(v, size) < .6 * room):
+            size -= 1                                            # "Laptop since 11:05" is read whole; a long shopping list may be cut
+        for (name, value), y in self.rows(p, TOP - 2, high):
+            room = min(wide(value, size) + 2, (w - 2 * SIDE) * .68)
+            self.write(p, value, w - SIDE - room, y, room, high, size, INK, right=True)
+            self.write(p, name, SIDE, y, w - 2 * SIDE - room - 10, high, size, DIM)
 
 
 class ExamCard(Card):

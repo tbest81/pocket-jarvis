@@ -15,7 +15,7 @@ import re
 import threading
 import time
 
-from . import config, events, llm, memory, prompt, registry, spoken, storage
+from . import claims, config, events, llm, memory, prompt, registry, spoken, storage
 from .log import log
 
 HIST = "history.json"
@@ -40,28 +40,32 @@ class _Current(threading.local):
 CURRENT = _Current()
 
 DEEP = re.compile(
-    r"\b(?:strateg\w*|plan(?:s|ning)?|analy[sz]\w*|compar\w*|pros and cons|trade-?offs?|should i|"
+    r"\b(?:strateg\w*|plan(?:s|ning)?|(?<!mathematical )analy[sz]\w*(?! "
+    r"(?:\d|exams?|tests?|finals?|lectures?|topics?|slides?)\b)|compar\w*|pros and cons|trade-?offs?|should i(?! "
+    r"(?:(?:take|bring) (?:an?|my) |(?:wear|eat|cook|sleep|wake|get up|go)\b))|"
     r"what would you do|which (?:one )?is better|worth it|recommend\w*|advi[cs]e|explain why|"
     r"why (?:does|did|is|are|would)|how (?:should|can) (?:i|we)|think (?:about|through|it)|decid\w*|"
-    r"invest\w*|portfolio|risk|budget|long[- ]term|solve\w*|çöz\w*|strateji|analiz|karşılaştır|sence|düşün\w*|tavsiye|yatırım\w*)\b",
+    r"invest\w*|portfolio|risk|budget|long[- ]term|solve\w*|çöz\w*|strateji|analiz (?:et|yap)\w*|(?:piyasa|market|teknik|btc|coin) "
+    r"analiz\w*|karşılaştır|sence|düşün\w*|tavsiye|yatırım\w*)\b",
     re.I)
 SIMPLE = re.compile(r"^\W*(?:remind|set|cancel|open|play|close|what(?:'s| is) the (?:weather|time|price)|hi|hello|"
                     r"hey|thanks?)\b", re.I)
 
 # Questions about the market and his money are worth waiting for: the strong models get their time, aloud as well (he set it so)
 MARKET = re.compile(
-    r"\b(?:market\w*|borsa\w*|piyasa\w*|bist\w*|nasdaq|stocks?|hisse\w*|crypto\w*|kripto\w*|(?:alt)?coin\w*|btc\w*|bitcoin\w*|eth|"
+    r"\b(?:market\w*|borsa\w*|piyasa\w*|bist\w*|nasdaq|stocks?|hisse(?!d|t)\w*|crypto\w*|kripto\w*|(?:alt)?coin\w*|btc\w*|bitcoin\w*|eth|"
     r"ethereum\w*|trad(?:e|es|ing)|positions?|pozisyon\w*|i[şs]lem\w*|invest\w*|yat[ıi]r[ıi]m\w*|portf\w*|leverage|kald[ıi]ra[çc]\w*|"
-    r"faiz\w*|dolar\w*|alt[ıi]n\w*|gold|economy|ekonomi\w*|money|para\w*|budget|b[üu]t[çc]e\w*)\b", re.I)
+    r"faiz\w*|dolar\w*|alt[ıi]n\w*|gold|economy|ekonomi\w*|money|"
+    r"para(?!gra|l?lel|[şs][üu]t|met|no|bol|chut|dox)\w*|budget|b[üu]t[çc]e\w*)\b", re.I)
 
 # ... and "market" is also the shop he buys his milk in
 GROCERY = re.compile(r"\b(?:nearest|closest) (?:super ?)?market\b|\bi(?:'m| am| was) (?:at|in) the (?:super ?)?market\b|\bsuper ?market\w*|"
                      r"\bmarket(?:e|te\w*|ten)\b|\ben yak[ıi]n market\w*", re.I)
 
 HONEST_FAIL = "I am sorry, sir, I could not actually do that just now. Please ask me again in a moment."
-HONEST_FAIL_TR = "Kusura bakma, sir, bunu şu an yapamadım. Birazdan tekrar söyler misin?"
+HONEST_FAIL_TR = "Kusura bakmayın, sir, bunu şu an yapamadım. Birazdan tekrar söyler misiniz?"
 BRAIN_DOWN = "Forgive me, sir, Google is not answering me just now. Ask me again in a minute."
-BRAIN_DOWN_TR = "Kusura bakmayın efendim, Google şu an bana cevap vermiyor. Bir dakika sonra tekrar sorun."
+BRAIN_DOWN_TR = "Kusura bakmayın, sir, Google şu an bana cevap vermiyor. Bir dakika sonra tekrar sorun."
 
 
 def needs_thinking(text):
@@ -94,6 +98,15 @@ def note(user_text, reply, via=None):
     """Something he said that was answered without ask() (a music command on the laptop, a photo): kept in the same memory."""
     if user_text.strip() and reply.strip():
         _remember(user_text.strip()[:1000], reply.strip()[:2000], via)
+
+
+def said_by_himself(text):
+    """He wrote this unasked (see manners.py). It goes to the end of the last thing he said, so that an answer to it is understood."""
+    with storage.lock(HIST):
+        h = _history()
+        if h and h[-1][0] == "model":
+            h[-1][1] = "%s\n\n%s" % (h[-1][1], text.strip())
+            storage.save(HIST, h)
 
 
 _talk = {"at": None, "rows": []}
@@ -137,10 +150,16 @@ def _contents(text, doc_part=None):
 # ---------------------------------------------------------------- honesty checks
 _I_DID = re.compile(r"\bI(?:'ve)?\b|^\W*(?:done|all set)\b", re.I)
 # The skills' claims are English. In Turkish "kurdum", "sildim" need some tool behind them; "yazdım" may be the text itself and "kuruldu"
-# history, so they are not among them.
+# history, so they are not among them. Nor is "not aldım": what he says in passing is kept without a tool (mind.py), and where it is about a
+# task or a payment, claims.did wants the right one.
 _YAPTIM = re.compile(r"\b(?:kurdum|ayarlad[ıi]m|ekledim|kaydettim|sildim|iptal ettim|g[öo]nderdim|a[çc]t[ıi]m|kapatt[ıi]m|ba[şs]latt[ıi]m|"
-                     r"durdurdum|olu[şs]turdum|i[şs]aretledim|not ald[ıi]m|not ettim|akl[ıi]mda tutaca[ğg][ıi]m|hat[ıi]rlataca[ğg][ıi]m|"
+                     r"durdurdum|olu[şs]turdum|i[şs]aretledim|hat[ıi]rlataca[ğg][ıi]m|"
                      r"t[ıi]klad[ıi]m|de[ğg]i[şs]tirdim|tamamlad[ıi]m)\b", re.I)
+# ... but when he asked for it to be written down, it has to be
+_KEPT = re.compile(r"\b(?:not (?:ald[ıi]m|ettim)|akl[ıi]mda tutaca[ğg][ıi]m|"
+                   r"i(?:['’]ve| have)? (?:just )?(?:noted|written|made a note))\b", re.I)
+_TO_KEEP = re.compile(r"\bnot (?:al|et|d[üu][şs])\w*|\b(?:kaydet|yaz)\b|\bnote (?:this|that|it|down)|"
+                      r"\bwrite (?:this|that|it) down|\bmake a note", re.I)
 # "I will let you know when it is done" with nothing started: he would wait for ever. ("... when he opens a trade" is true, though.)
 _LATER = re.compile(r"\bI(?:'m| am) on it\b|^\W*on it\b|\bI(?:'ll| will) (?:let you know|tell you|report back|get back to you) "
                     r"(?:when|once|as soon as) (?:it is|it'?s|I(?:'m| am|'ve| have)) (?:done|finished|ready|found)\b|"
@@ -162,6 +181,14 @@ _ASKS_TO = re.compile(
     r"gider|girer|bak|bakar|yap|yapar|yapsana|se[çc]\w*|kar[şs][ıi]la[şs]t[ıi]r\w*|durdur\w*|getir\w*|yaz|yazar)\b", re.I)
 _ASKS_WHAT = re.compile(r"^\W*(?:(?:hey|jarvis|so|and|but|ok|okay)\W+)*(?:are|do|does|did|is|was|were|have|has|had|why|what\w*|how|when|"
                         r"who|which|where)\b|yor ?mu|\b(?:neden|niye|nas[ıi]l)\b", re.I)
+
+
+_A_QUESTION = re.compile(r"\?\s*$|\b(?:ne|neler|neyim|ka[çc]\w*|hangi\w*|kim|nerede\w*|var m[ıi])\b|what(?:'s| is)|"
+                         r"^\W*(?:good morning|g[üu]nayd[ıi]n|i'?m back|ben geldim|geldim|selam|naber|hi|hello)\b", re.I)
+_A_REQUEST = re.compile(r"\b(?:can|could|will|would) you\b|\bplease\b|\bl[üu]tfen\b|\w+[ae]?[ıiuü]?r m[ıiuü]s[ıiuü]n",
+        re.I)     # "can you wake me?"
+_BARE = re.compile(r"^\W*(?:(?:very well|certainly|of course|tamam|sir)\W+)*(?:added|opened|cancel+ed|removed|deleted|sent|saved|set|"
+                   r"closed|booked|scheduled|paused|resumed|muted|unmuted|played|locked)(?: it)?(?: now)?\W*(?:sir)?\W*$", re.I)
 
 
 def asks_what(text):
@@ -188,13 +215,20 @@ def _violation(question, reply, called):
     called = set(called)
     if called & registry.SHOWS:                   # what is on his screen may well be "set" or "playing": only what Jarvis did counts
         reply = " ".join(s for s in re.split(r"(?<=[.!?])\s+|\n+", reply) if _I_DID.search(s) and not _I_SEE.search(s))
+    asked = (asks_what(question) or bool(_A_QUESTION.search(question))) and not _A_REQUEST.search(question)
     for rx, tools in registry.CLAIMS:
+        if asked and getattr(rx, "state", False):
+            continue
         if rx.search(reply) and not (called & tools):
             return "claim", "claims an action without calling " + "/".join(sorted(tools)) if tools else (
                 "says you changed how you work, which nothing in this chat can do")
+    if not called - registry.READS and any(_YAPTIM.search(s) and not claims.LONG_AGO.search(s) for s in claims.sentences(reply)):
+        return "claim", "says in Turkish that something was done, without calling a tool that does it"
+    if not called - registry.READS and _KEPT.search(reply) and (_TO_KEEP.search(question) or memory.ASKED.search(question)):
+        return "claim", "says that it was written down, without calling a tool that does it"
     if not called:
-        if _YAPTIM.search(reply):
-            return "claim", "says in Turkish that something was done, without calling any tool"
+        if _BARE.search(reply):
+            return "claim", "says that it is done, but no tool was called, so nothing happened"
         if _LATER.search(reply):
             return "claim", "promises to do something later, without calling any tool"
         if len(reply.split()) <= 12 and _AT_IT.search(reply) and _ASKS_TO.search(question) and not asks_what(question):
@@ -206,7 +240,9 @@ def _violation(question, reply, called):
 
 
 def _hides_a_failure(res):
-    if res.failed and not _ADMITS.search(res.text):
+    """"Cancelled, sir." when cancel_reminder found nothing to cancel, also when a list was looked up besides."""
+    acts = set(res.called) - registry.READS
+    if (res.failed or acts and not acts & res.did) and not _ADMITS.search(res.text):
         return "claim", "sounds as if it was done, but the tool said FAILED: nothing was done"
     return None
 
@@ -261,12 +297,17 @@ _TR = set("bir bi bu su ve ne neden niye nasil nasilsin kac kim nerede var yok m
           "selam naber gunaydin iyi hava saat sonra kadar lazim ac kapat goster yap soyle oku yaz acikla anlat tikla hangi olur olsun oldu "
           "ile daha gibi sey bak abi knk suan suanki okmu dimi yada zaten artik kendi hicbir hicbisi hersey buyur al napiyon napiyorsun "
           "noldu nolur ise uzun kisa karda zararda acik kapali degil bulundu buldum actim bul ara gir gel peki eski yeni kur sil hadi "
-          "gonder getir durdur baslat".split())
-_TR_END = re.compile(r"\w{2,}(?:larim|lerim|[iu]yor\w*|[iu]yo[mn]|mak|mek|misin|imda|imde|dim|madi|medi|acak|ecek|[iu]n[iu]z)$|"
+          "gonder getir durdur baslat bitti gitti geldi aldi verdi dedi kesti kaldi nedir nerde nereye nereden aferin iptal bozuk soru sor "
+          "listeye ekle temizle yapma etme olma atma yazma arama olunca haber ver sessiz geri dur devam yarim aksam sabah gece "
+          "miyim muyum miyiz muyuz midir mudur miydi muydu efendim".split())
+_TR_END = re.compile(r"\w{2,}(?:larim|lerim|[iu]yor\w*|[iu]yo[mn]|mak|mek|misin|imda|imde|dim|dum|(?<!c)tim|(?<=[st])tum|"
+                     r"madi|medi|acak|ecek|[iu]n[iu]z|"
+                     r"[dt][ae]y[iu]m|[iu]c[ae]m|[lrnpt]c[ae]k)$|"
                      r"\w{2,}'(?:[ae]|y[aeiu]|[dt][ae](?:n|ki)?|n?[iu]n?|y?l[ae]|n[ae])$")              # "Amazon'a", "Spotify'da"
 _EN = set("the is are am was what what's how who why when where which do does did you your my me i i'm it to of on in for and can could "
           "would should please open close show tell this that there have has now today about with any play a an not no yes thanks thank "
-          "hello next price more see know think want need help good great sorry they we our from if then them these those her his".split())
+          "hello next price more see know think want need help good great sorry they we our from if then them these those her his just got "
+          "out buy bought add remind make give take find let be been will going after before finished speak until".split())
 
 
 def _signs(text):
@@ -323,6 +364,8 @@ def _plain(reply, text=""):
     """The small ticks of a machine that no instruction drives out of the small models."""
     if len(reply) > 900 or OTHER.search(text):
         return reply
+    from . import words
+    reply = words.natural(reply)
     reply = re.sub(r"\b(you|it|is|are|am|\w+['’](?:s|re|m)) currently\b", r"\1", reply, flags=re.I)
     return _one_sir(reply, text)
 
@@ -352,6 +395,7 @@ def answer(text, doc_part=None, deep=None, via=None):
     note = {"pc": TYPED_NOTE, "pc-voice": PC_NOTE, "call": CALL_NOTE}.get(via)
     if note:
         contents[-1].parts.append(llm.part_text(note))
+    contents[-1].parts.extend(llm.part_text(x) for x in registry.notes())
     ahead = registry.ahead(text)
     for name, said in ahead:
         contents[-1].parts.extend([llm.part_text(AHEAD_NOTE % (name, said))] if isinstance(said, str) else said)
@@ -387,6 +431,16 @@ BEFORE_TRADE = re.compile(r"^\W*(?:(?:hey|hadi|ok|okay|tamam|l[üu]tfen|please|k
 
 def ask(text, store=True, doc_part=None, via=None):
     """Full handling of one user message. Never raises; always returns something to say."""
+    from . import words
+    reply = _ask(text, store, doc_part, via)
+    try:
+        return reply if OTHER.search(text or "") else words.title(reply)           # (a letter in Turkish may hold a word of its own)
+    except Exception as e:
+        log("brain", "left as it was:", repr(e)[:100])
+        return reply
+
+
+def _ask(text, store, doc_part, via):
     text = (text or "").strip()
     if not text:
         return "I did not catch that, sir."

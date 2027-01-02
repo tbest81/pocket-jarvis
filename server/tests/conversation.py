@@ -3,32 +3,50 @@
 
 Run on the server as root:   bash deploy.sh try
 Nothing of it stays: the chat, the memory, the lists are put back, and the reminders it has set are taken out again. Nobody is called, no
-message is sent, and neither trades nor the laptop are touched. While it runs (three minutes) he should be left alone."""
+message is sent, and neither trades nor the laptop are touched. While it runs (five minutes) he should be left alone."""
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 import time
 import urllib.request
 
 BOT = "http://127.0.0.1:8765"
 DATA = "/home/jarvis/jarvis-data"
-KEEP = ["history.json", "archive.jsonl", "memory.txt", "tasks.json", "shopping.json"]
+KEEP = ["history.json", "archive.jsonl", "memory.txt", "tasks.json", "shopping.json", "manners.json", "mind.json", "coach.json",
+        "spending.json"]
 SAYS = [  # (where, what): None typed on WhatsApp, "pc-voice" aloud at the laptop, "call" on the phone
     (None, "selam naber"), (None, "where am i"), (None, "where is the nearest market, is it open now"),
     (None, "sütüm bitmiş ekmek de lazım"), (None, "what do i need to buy"), (None, "ekmeği aldım"),
     (None, "call me in 90 minutes and say test"), (None, "yarın 9 da beni uyandır"),
     (None, "remind me to do the laundry when i get home"),
-    (None, "what are my reminders"), (None, "hatırlatmaların hepsini iptal et"),
+    (None, "her gün 10 da su içmeyi hatırlat"), (None, "what are my reminders"), (None, "hatırlatmaların hepsini iptal et"),
     (None, "thanks"), (None, "bugün ne yaptım"), (None, "what's tomorrow"), (None, "how is the weather tomorrow"), (None, "i'm bored"),
+    (None, "add a task: call the dentist"), (None, "markete 12 euro verdim"), (None, "bu ay ne kadar harcadım"),
+    (None, "yarın akşam arkadaşlarla sinemaya gidiyoruz"), (None, "ben geldim"), (None, "napıyon"), (None, "sen kimsin aslında"),
+    (None, "redox konusunu bitirdim ama bufferlar hala oturmadı"), (None, "bana bugün bi şey sorma ya"),
     ("pc-voice", "what should i study tonight"), ("pc-voice", "how long until my next exam"), ("pc-voice", "çok yoruldum ya"),
-    ("call", "what's the weather"), ("call", "did you call me today"), ("call", "yarın ne var"), ("call", "okay thank you")]
+    ("call", "what's the weather"), ("call", "did you call me today"), ("call", "yarın ne var"), ("call", "okay thank you"), (None,
+            "ben yatıyorum iyi geceler")]
 
 
 def ask(text, via):
     req = urllib.request.Request(BOT + "/ask", data=json.dumps({"text": text, "via": via}).encode(),
                                  headers={"Content-Type": "application/json"})
     return json.loads(urllib.request.urlopen(req, timeout=90).read().decode("utf-8")).get("reply", "")
+
+
+def used(since):
+    """Which tools he took for it, from the log: a wrong answer begins there."""
+    try:
+        log = subprocess.run(["journalctl", "-u", "jarvis", "--since", "@%d" % since, "--no-pager", "-o", "cat"], capture_output=True,
+                             text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    odd = [x for x in ("untrustworthy", "wrong language", "still claims") if x in log]
+    return " ".join(re.findall(r"^\[tool\] (\w+)", log, re.M) + ["(%s)" % x for x in odd])
 
 
 def reminders(change=None):
@@ -60,8 +78,8 @@ def main():
                 reply = "### " + str(e)[:150]
             took.append(time.time() - t0)
             time.sleep(3)                                     # Google counts the questions of a minute: he would never ask that fast
-            print("%-5s %s\n %4.1fs  %s\n" % ({"pc-voice": "PC", "call": "TEL"}.get(via, "WA"), text, took[-1],
-                                                reply.replace("\n", "\n        ")), flush=True)
+            print("%-5s %s\n %4.1fs  %s\n        [%s]\n" % ({"pc-voice": "PC", "call": "TEL"}.get(via, "WA"), text, took[-1],
+                                                          reply.replace("\n", "\n        "), used(t0)), flush=True)
     finally:
         for n in KEEP:
             path = os.path.join(DATA, n)

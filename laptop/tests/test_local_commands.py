@@ -437,3 +437,17 @@ def test_when_he_does_not_press_it_is_asked_again_and_when_spotify_never_tells_h
 
 def test_the_permission_names_what_he_listens_to():
     assert "user-top-read" in load(NEW, "lc_scope")[0].SCOPES.split()
+
+
+def test_what_is_no_song_is_not_looked_for_on_youtube():
+    lc, calls = load(NEW, "lc_things")
+    for said in ("open my mail", "open the list", "open my tasks", "takvimi aç", "alarmı aç", "listeyi aç", "ışığı aç", "karnım aç",
+            "ben aç",
+                 "çok aç", "open the door", "play a quiz with me", "notlarımı aç", "telefonu aç", "moodle aç", "şunu çal",
+                         "bunu çalar mısın"):
+        assert run(lc, calls, said) == (None, []), said
+    for said, what in (("open the weeknd", "the weeknd"), ("Mertcan Bahar aç", "Mertcan Bahar"),
+                       ("open gmail", "gmail"), ("open spotify", "spotify")):
+        assert run(lc, calls, said)[1] == [("open", what)], said
+    assert run(lc, calls, "youtube da redox videosu aç")[1] == [("youtube", "redox")]
+    assert run(lc, calls, "play game of thrones theme")[1] == [("spotify", "game of thrones theme")]

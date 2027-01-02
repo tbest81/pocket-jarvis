@@ -5,8 +5,8 @@ import re
 import threading
 import time
 
-from .. import config, storage
-from ..claims import claim, live
+from .. import config, storage, words
+from ..claims import did, live, sentences, state
 from ..log import log
 
 REM, TASKS = "reminders.json", "tasks.json"
@@ -16,28 +16,71 @@ def _now():
     return datetime.datetime.now(config.TZ)
 
 
-def set_reminder(when: str, text: str, call: bool = False) -> str:
+_SPAN = re.compile(r"\+ ?(\d+(?:\.\d+)?) ?(m|min|minutes?|dk|dakika|h|hours?|saat)?", re.I)
+
+
+def _time(when, now):
+    """What the small models write for a time: "+5", "+5 minutes", "2027-01-03 09:00", and "09:00" for the next nine o'clock."""
+    m = _SPAN.fullmatch(when)
+    if m:
+        return now + datetime.timedelta(minutes=min(float(m[1]) * (60 if (m[2] or "m")[0].lower() in "hs" else 1), 400 * 1440))
+    if re.fullmatch(r"\d{1,2}:\d\d", when):
+        dt = now.replace(hour=int(when.split(":")[0]), minute=int(when[-2:]), second=0, microsecond=0)
+        return dt if dt > now else dt + datetime.timedelta(days=1)
+    return datetime.datetime.fromisoformat(when)
+
+
+def set_reminder(when: str, text: str, call: bool = False, repeat: str = "") -> str:
     """Schedule a reminder. when: "+N" for "in N minutes" (in an hour: "+60"), otherwise the local date and time YYYY-MM-DDTHH:MM (work
     it out from the current local time in the prompt). text: what to remind him about, in his language. call: true only when he wants to be
-    called, phoned or woken up at that time; then his phone rings."""
-    now, when = _now(), str(when).strip()
+    called, phoned or woken up at that time; then his phone rings. repeat: "day", "weekday" (Monday to Friday) or "week" when he wants it
+    again and again ("her gün", "every morning", "every Monday"); when is the first time."""
+    from . import phone
+    now, when, text, repeat = _now(), str(when).strip(), str(text), _again(repeat)
     try:
-        dt = now + datetime.timedelta(minutes=float(when[1:])) if when[:1] == "+" else datetime.datetime.fromisoformat(when)
+        dt = _time(when, now)
     except (ValueError, OverflowError):
         return "Error: use +N for in N minutes, or the format YYYY-MM-DDTHH:MM."
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=config.TZ)
-    wrong = _not_what_he_said(dt, now)
+    if dt.astimezone(config.TZ).hour >= config.DAY_BEGINS and a_day_late(dt.astimezone(config.TZ).date(), now):
+        dt -= datetime.timedelta(days=1)
+    if repeat and dt <= now:                    # "every day at nine", said at ten: from tomorrow on
+        dt = datetime.datetime.fromisoformat(_next_time({"when": dt.isoformat(), "repeat": repeat}, now))
+    wrong = "" if repeat else _not_what_he_said(dt, now)
     if wrong:
         return wrong
     if dt <= now - datetime.timedelta(minutes=2):
         return "FAILED - not set: that time is in the past. Do not take another day by yourself: ask him when he wants it."
     dt = max(dt, now)                           # "in a minute", said at 21:27:55, was 21:28 and over before it was set
-    nid = _add({"when": dt.isoformat(), "text": text.strip(), **({"call": True} if call else {})})
+    same, old = _stands(text, call, dt, repeat)
+    if same:
+        return "Reminder %d for that stands already at this time, so it was not set twice. Tell him that it is set." % same["id"]
+    nid = _add({"when": dt.isoformat(), "text": text.strip(), **({"call": True} if call else {}), **({"repeat": repeat} if repeat else {})})
+    if old:
+        cancel_reminder(old["id"])
     days = (dt.astimezone(config.TZ).date() - now.date()).days
-    return "Reminder %d set for %s (%s, %s from now).%s" % (
-        nid, dt.strftime("%Y-%m-%d %H:%M"), {0: "today", 1: "TOMORROW, say so"}.get(days, dt.strftime("%A")),
-        _how_long((dt - now).total_seconds()), " His phone will ring then." if call else "")
+    said = "Reminder %d set for %s (%s, %s from now)%s.%s" % (
+        nid, dt.strftime("%Y-%m-%d %H:%M"), {0: "today",
+                1: "TOMORROW, say so" if dt.hour >= config.DAY_BEGINS else "the coming night"}.get(days, dt.strftime("%A")),
+        _how_long((dt - now).total_seconds()),
+                " and then %s at the same time, until he wants no more of it" % EACH[repeat] if repeat else "",
+        " His phone will ring then." if call else "")
+    if old:
+        said += " The one for %s (number %d) was taken out, because he changed his mind about it." % (_at(old), old["id"])
+    late = _too_late_for(dt) if call and phone.WAKE.search(text) else ""
+    said += late
+    if repeat or old or late:
+        return said                             # this needs a word more, so the model says it
+    tr, en = (words.when(dt.astimezone(config.TZ), now, x) for x in (True, False))
+    if call and phone.WAKE.search(text):
+        return words.done(said, [words.up("%s uyandırırım efendim." % tr), words.up("%s arayıp sizi kaldırırım efendim." % tr)],
+                          ["I'll wake you %s, sir." % en, "I'll ring you out of bed %s, sir." % en])
+    if call:
+        return words.done(said, [words.up("%s arıyorum efendim." % tr), words.up("%s ararım efendim." % tr)],
+                          ["I'll ring you %s, sir." % en, words.up("%s, sir. I'll ring you." % en)])
+    return words.done(said, [words.up("%s hatırlatırım efendim." % tr), words.up("%s aklınıza getiririm efendim." % tr)],
+                      ["I'll remind you %s, sir." % en, words.up("%s, sir. I'll remind you." % en)])
 
 
 _ONES = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
@@ -47,6 +90,9 @@ _N = r"(\d+(?:[.,]\d+)?|%s)" % "|".join(_ONES)
 _IN = re.compile(r"\bin (?:about |like )?%s ?(min|hour|hr)\w*|"
                  r"\b%s ?(dk|dakika|saat|sa)(?: ?(?:sonra|i[çc]inde)|['’]?ya\b)" % (_N, _N), re.I)
 _HALF = re.compile(r"\bin half an hour\b|\byar[ıi]m saat (?:sonra|i[çc]inde)", re.I)
+_TOMORROW = re.compile(r"\b(?:tomorrow|tmrw|yar[ıi]n\w*|sabah\w*|morning|ak[şs]am\w*|evening)\b", re.I)
+_OTHER_DAY = re.compile(r"day after|g[üu]n sonra|in \w+ days|[öo]b[üu]r|(?:mon|tues|wednes|thurs|fri|satur|sun)day|pazartesi|"
+                        r"sal[ıi]\b|[çc]ar[şs]amba|per[şs]embe|\bcuma|\bpazar\b|\d/\d|\d\.\d{1,2}\.\d", re.I)
 _DAY = re.compile(r"tomorrow|tmrw|\bnext\b|\bday\b|daily|every|(?:mon|tues|wednes|thurs|fri|satur|sun)day|morning|yar[ıi]n|[öo]b[üu]r|"
                   r"\bg[üu]n|ertesi|haftaya|pazartesi|sal[ıi]|[çc]ar[şs]amba|per[şs]embe|cuma|pazar|sabah|\d{1,2}[./]\d{1,2}[./]|"
                   r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|ocak|[şs]ubat|mart|nisan|may[ıi]s|haziran|temmuz|"
@@ -68,6 +114,71 @@ def _in_minutes(text):
     n, unit = hits[0]
     n = float(n.replace(",", ".")) if n[0].isdigit() else _ONES.get(n.lower())
     return n and n * (1 if unit.lower() in ("min", "dk", "dakika") else 60)
+
+
+def _stands(text, call, dt, repeat):
+    """(the same one that is set already, the one he wants in another place): "wake me at nine" - "no, make it ten" are one call and not
+    two. Only what was set in the last half hour and is about the same thing is taken out."""
+    from .. import brain
+    from . import manners, phone
+    words_of, same, old = manners.stems(text), None, None
+    for i in storage.load(REM, []):
+        if i["sent"] or "when" not in i or bool(i.get("call")) != bool(call) or i.get("whole"):
+            continue
+        theirs = manners.stems(i["text"])
+        if not (call and phone.WAKE.search(text) and phone.WAKE.search(i["text"]) or words_of == theirs
+                or len(words_of & theirs) * 2 > min(len(words_of), len(theirs)) > 0):
+            continue
+        if abs((datetime.datetime.fromisoformat(i["when"]) - dt).total_seconds()) < 90 and i.get("repeat", "") == repeat:
+            same = i
+        elif time.time() - i.get("made", 0) < 1800 and words.changed(brain.CURRENT.get("text", "") or ""):
+            old = i
+    return same, old
+
+
+EACH = {"day": "every day", "weekday": "every day from Monday to Friday", "week": "every week"}
+_EACH = (("weekday", re.compile(r"\b(?:every|each) (?:week|working )day|\bon (?:weekdays|working days)|hafta i[çc]i", re.I)),
+         ("week", re.compile(r"\b(?:every|each) (?:week\b|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|\bweekly\b|"
+                             r"\bher (?:hafta|pazar|sal[ıi]|[çc]ar[şs]amba|per[şs]embe|cuma)", re.I)),
+         ("day", re.compile(r"\b(?:every|each) (?:day|morning|evening|night|noon)|\bdaily\b|"
+                            r"\bher (?:g[üu]n|sabah|ak[şs]am|gece|[öo][ğg]len)", re.I)))
+
+
+def _again(repeat):
+    """What the model says, or else what he said himself: "every day" must not become a single time."""
+    from .. import brain
+    said = {"daily": "day", "weekdays": "weekday", "weekly": "week"}.get(str(repeat).strip().lower(), str(repeat).strip().lower())
+    return said if said in EACH else next((k for k, rx in _EACH if rx.search(brain.CURRENT.get("text", "") or "")), "")
+
+
+def _next_time(item, now):
+    """When a repeated one comes again: the same hour by the clock on the wall, on the next day that is ahead."""
+    t = datetime.datetime.fromisoformat(item["when"]).astimezone(config.TZ)
+    for n in range(1, 400):
+        d = t.date() + datetime.timedelta(days=n * (7 if item["repeat"] == "week" else 1))
+        at = datetime.datetime(d.year, d.month, d.day, t.hour, t.minute, tzinfo=config.TZ)
+        if at > now and (item["repeat"] != "weekday" or d.weekday() < 5):
+            return at.isoformat()
+
+
+def _too_late_for(dt):
+    """He wants to be woken at nine, and his exam begins at half past eight: he is told."""
+    from . import school
+    for e in school.upcoming(True) + school.upcoming(False):
+        if e.get("timed") and e["ts"] and dt.timestamp() - 5 * 3600 < e["ts"] < dt.timestamp() + 45 * 60:
+            at = datetime.datetime.fromtimestamp(e["ts"], config.TZ).strftime("%H:%M")
+            return " BUT that is too late for what he has that day: %s at %s. Tell him so, and offer an earlier time." % (e["title"], at)
+    return ""
+
+
+def a_day_late(day, now):
+    """01:30 on Saturday: "wake me up at nine tomorrow" is said of the morning that comes now, and a model that looks at the calendar takes
+    Sunday. So it is when he has not slept yet, said tomorrow and named no other day."""
+    from .. import brain
+    from . import where
+    text = brain.CURRENT.get("text", "") or ""
+    return ((day - now.date()).days == 1 and bool(_TOMORROW.search(text)) and not _OTHER_DAY.search(text)
+            and where.still_up(now.timestamp()))
 
 
 def _not_what_he_said(dt, now):
@@ -99,17 +210,33 @@ def remind_at(place: str, text: str, leaving: bool = False, call: bool = False) 
     if not name:
         return "Error: he has not named that place. When he is there he can write \"this is %s\". The places he has named: %s." % (
             str(place)[:40], ", ".join(p["name"] for p in st["places"]) or "none")
+    from . import manners
+    for i in storage.load(REM, []):
+        if not i["sent"] and i.get("place") == name and "when" not in i and i.get("leaving", False) == bool(leaving) and (
+                manners.stems(i["text"]) == manners.stems(text) and bool(i.get("call")) == bool(call)):
+            return "Reminder %d for that stands already, so it was not set twice. Tell him that it is set." % i["id"]
     nid = _add({"place": name, "leaving": bool(leaving), "set": time.time(), "text": text.strip(), **({"call": True} if call else {})})
-    return "Reminder %d set for when he %s %s%s.%s" % (
-        nid, "leaves" if leaving else "gets to", name,
-        " the next time; he is there now" if not leaving and st["at"]["name"] == name else "", " His phone will ring then." if call else "")
+    there = not leaving and st["at"]["name"] == name
+    said = "Reminder %d set for when he %s %s%s.%s" % (
+        nid, "leaves" if leaving else "gets to", name, " the next time; he is there now" if there else "",
+        " His phone will ring then." if call else "")
+    if there or name not in ("home", "school"):
+        return said                                 # this needs a word more, so the model says it
+    tr = {"home": ("Eve gelince", "Evden çıkarken"), "school": ("Okula varınca", "Okuldan çıkarken")}[name][bool(leaving)]
+    return words.done(said, ["%s hatırlatırım efendim." % tr, "%s söylerim efendim." % tr],
+                      ["I'll remind you when you %s, sir." % {("home", False): "get home", ("home", True): "leave home"}.get(
+                          (name, bool(leaving)), "leave school" if leaving else "get to school")])
 
 
 def _add(item):
+    from .. import brain
+    if brain.CURRENT.get("text"):
+        item = {**item, "tr": words.turkish()}
     with storage.lock(REM):
         items = storage.load(REM, [])
         nid = max([i["id"] for i in items] + [0]) + 1
-        items.append({"id": nid, "sent": False, **item})
+        items = [i for i in items if not i["sent"] or i.get("sent_at", 0) > time.time() - 60 * 86400 or i["id"] == nid - 1]
+        items.append({"id": nid, "sent": False, "made": time.time(), **item})
         storage.save(REM, items)
     return nid
 
@@ -121,7 +248,9 @@ def say_now(text, whole, wait, spot):
 
 
 def _at(i):
-    return i["when"][:16].replace("T", " ") if "when" in i else "when he %s %s" % ("leaves" if i.get("leaving") else "gets to", i["place"])
+    if "when" not in i:
+        return "when he %s %s" % ("leaves" if i.get("leaving") else "gets to", i["place"])
+    return i["when"][:16].replace("T", " ") + (" and then " + EACH[i["repeat"]] if i.get("repeat") else "")
 
 
 def _places():
@@ -144,22 +273,38 @@ def list_reminders() -> str:
 
 def cancel_reminder(reminder_id: int) -> str:
     """Cancel a pending reminder by its number (call list_reminders first if you do not know it)."""
-    rid = int(reminder_id)
     with storage.lock(REM):
         items = storage.load(REM, [])
-        keep = [i for i in items if i["id"] != rid]
-        storage.save(REM, keep)
-    return "Reminder %d cancelled." % rid if len(keep) != len(items) else "No reminder with that number."
+        hit = _meant([i for i in items if not i["sent"]], reminder_id)
+        if hit:
+            storage.save(REM, [i for i in items if i["id"] != hit["id"]])
+    return "Reminder %d cancelled (%s - %s)." % (hit["id"], _at(hit), hit["text"]) if hit else (
+        "FAILED - nothing was cancelled: no reminder with that number. Pending now:\n" + list_reminders())
+
+
+def _meant(items, which):
+    """The one with this number, or with these words when a small model gives those."""
+    try:
+        return next((i for i in items if i["id"] == int(which)), None)
+    except (TypeError, ValueError):
+        from . import manners
+        want = manners.stems(which)
+        hits = [i for i in items for has in [manners.stems(i["text"])] if want and has and (want <= has or has <= want)]
+        return hits[0] if len(hits) == 1 else None
 
 
 def add_task(text: str) -> str:
     """Add an item to his task list."""
     with storage.lock(TASKS):
         items = storage.load(TASKS, [])
+        if any(not i.get("done") and i["text"].strip().lower() == text.strip().lower() for i in items):
+            return "That stands on his task list already, so nothing was added. Tell him so."
         nid = max([i["id"] for i in items] + [0]) + 1
         items.append({"id": nid, "text": text.strip(), "done": False})
         storage.save(TASKS, items)
-    return "Task %d added." % nid
+    what = text.strip().rstrip(".")
+    return words.done("Task %d added." % nid, ["Yazdım efendim: %s." % what, "Görevlerinize ekledim efendim: %s." % what],
+                      ["It's on your task list, sir: %s." % what, "Written down, sir: %s." % what])
 
 
 def list_tasks() -> str:
@@ -173,14 +318,15 @@ def list_tasks() -> str:
 
 def complete_task(task_id: int) -> str:
     """Mark a task as done by its number."""
-    tid = int(task_id)
     with storage.lock(TASKS):
         items = storage.load(TASKS, [])
-        hit = [i for i in items if i["id"] == tid]
-        for i in hit:
-            i["done"] = True
-        storage.save(TASKS, items)
-    return "Task %d done." % tid if hit else "No task with that number."
+        hit = _meant([i for i in items if not i.get("done")], task_id)
+        if hit:
+            hit["done"] = True
+            storage.save(TASKS, items)
+    return "Task %d done (%s)." % (hit["id"], hit["text"]) if hit else (
+        "FAILED - nothing was marked: no open task with that number. On his list now: %s." % (
+            "; ".join("%d: %s" % (i["id"], i["text"]) for i in open_tasks()) or "nothing"))
 
 
 def open_tasks():
@@ -194,17 +340,34 @@ def _is_due(item, now):
         return False                       # one broken entry must not block the others
 
 
+def _turkish(item):
+    """In which language did he ask for it?"""
+    from .. import brain
+    return item["tr"] if "tr" in item else brain.in_turkish(item.get("text") or "")
+
+
+def _words(item):
+    return "%s%s" % ("Hatırlatıyorum efendim: " if _turkish(item) else "Reminder, sir: ", item.get("text") or "...")
+
+
 def _tick(ctx):
     """Send what is due. A reminder counts as sent only once WhatsApp took it; otherwise it is retried. One he wants to be called for is
     not written too (31 Dec: his phone rang and the message came with it): that comes only when he does not answer, see _ring."""
+    from . import where
     due = [i for i in storage.load(REM, []) if _is_due(i, _now())]
+    for i in [i for i in due if i.get("spot") and where.away_from(i["spot"])]:     # WhatsApp was away, and he has left the shop
+        due.remove(i)
+        _mark(i["id"], sent=True, over=True)
     done = {i["id"] for i in due if i.get("call") or ctx.notify(
-        i.get("whole") or "Reminder, sir: " + i["text"]) is not False}
+        i.get("whole") or _words(i)) is not False}
     if done:
         with storage.lock(REM):
             items = storage.load(REM, [])
-            for i in items:
+            for i in list(items):
                 if i["id"] in done:
+                    if i.get("repeat") and not i["sent"]:
+                        again = {k: i[k] for k in ("text", "call", "tr", "repeat", "whole") if k in i}
+                        items.append({"id": max(x["id"] for x in items) + 1, "sent": False, **again, "when": _next_time(i, _now())})
                     i["sent"], i["sent_at"] = True, time.time()
                     if i.get("call"):
                         i["told"] = False
@@ -241,9 +404,8 @@ def _mark(rid, **what):
 
 def _unanswered(item):
     """He was called and did not answer: now it is written. False: WhatsApp did not take it, try again."""
-    from .. import brain
     from . import phone
-    start = "Aradım ama açmadınız efendim: " if brain.in_turkish(item["text"]) else "I rang you, sir, but you did not answer: "
+    start = "Aradım ama açmadınız efendim: " if _turkish(item) else "I rang you, sir, but you did not answer: "
     return phone.tell(start, item["text"])
 
 
@@ -281,12 +443,32 @@ def start(ctx):
 _ABOUT_TASKS = re.compile(r"\b(?:tasks?|to-?dos?|to do list|g[öo]rev(?:im|ler\w*)?|yap[ıi]lacak\w*)\b", re.I)
 AHEAD = [(lambda text: bool(_ABOUT_TASKS.search(text)), list_tasks)]      # 31 Dec: "what are my next tasks?" was answered with his exams
 TOOLS = [set_reminder, remind_at, list_reminders, cancel_reminder, add_task, list_tasks, complete_task]
-RULE = ("REMINDERS AND TASKS: set a reminder or add a task only when he clearly asks for one. \"In N minutes\" is when=\"+N\"; "
+RULE = ("REMINDERS AND TASKS: set a reminder or add a task only when he clearly asks for one. When he says task, to-do or görev, it "
+        "is add_task, whatever it is about, and when he says remind, a reminder. \"In N minutes\" is when=\"+N\"; "
         "otherwise work out the exact local date and time from the current time below. Say the day when it is not today. "
         "\"When I get home\" and the like is remind_at, not a guessed time.")
-CLAIMS = [claim(r"reminders?|remind", {"set_reminder", "remind_at", "cancel_reminder", "list_reminders"}),
+
+
+class _Promise:
+    """"Yedide arıyorum", "I'll remind you": a promise that needs something set. "Uyanmazsanız ararım" and "shall I ..." are offers."""
+    state = True                                # (asked "when will you ring me" he may say it from his notes)
+    words = re.compile(r"\bI(?:'ll| will| am going to) remind you\b|\bhat[ıi]rlat(?:[ıi]r|aca[ğg]|[ıi]yor)[ıu]m\b|"
+                       r"\b(?:ar[ıi]yorum|arar[ıi]m|arayaca[ğg][ıi]m|uyand[ıi]r(?:[ıi]r|aca[ğg])[ıi]m)\b", re.I)
+    offer = re.compile(r"\?|\b\w+s[ae]n[ıi]z\b|\bif you\b|\bgerekirse\b|\bistersen\b|\w+m[ae]z\b|\bnot\b|n['’]t\b", re.I)
+
+    def search(self, text):
+        return any(self.words.search(s) and not self.offer.search(s) for s in sentences(text))
+
+
+CLAIMS = [state(r"reminders?|remind", {"set_reminder", "remind_at", "cancel_reminder", "list_reminders"}),
+          (_Promise(), {"set_reminder", "remind_at", "list_reminders", "need_to_buy", "bought", "shopping_list", "add_date", "web_search",
+                        "do_in_browser", "nearest_shops", "pc_command", "search_mail", "search_news"}),
+                                # (arıyorum: I am searching, too)
           (re.compile(r"\bI(?:'ll| will| am going to) (?:call|phone|ring|wake) you\b|"
                       r"\b(?:sizi|seni)\b[^.!?\n]{0,40}\b(?:arar|arayaca[ğg]|uyand[ıi]r(?:[ıi]r|aca[ğg]))[ıi]m\b", re.I),
            {"set_reminder", "remind_at", "list_reminders"}),
-          claim(r"tasks?|to-?dos?", {"add_task", "complete_task", "list_tasks"})]
+          state(r"tasks?|to-?dos?", {"add_task", "complete_task", "list_tasks"}),
+          did(r"tasks?|to-?dos?|g[öo]rev\w*|yap[ıi]lacak\w*", {"add_task", "complete_task"}),
+          did(r"reminders?|hat[ıi]rlat\w*|alarms?", {"set_reminder", "remind_at", "cancel_reminder"})]
+READS = {"list_reminders"}
 LIVE = live(r"\b(?:my|any|pending|open)\s+(?:reminders?|tasks?|to-?dos?)\b")

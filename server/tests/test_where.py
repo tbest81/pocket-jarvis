@@ -98,7 +98,8 @@ def test_what_the_phone_notices(phone):
     phone.clock("22:00")
     phone.fix(HOUSE)
     phone.says("sensor.phone_battery_level", "23")
-    phone.says("sensor.phone_next_alarm", "2027-01-06T06:30:00+00:00", Package="com.sec.android.app.clockpackage")
+    phone.says("sensor.phone_next_alarm", "2027-01-06T06:30:00+00:00", Package="com.sec.android.app.clockpackage",
+               **{"Time in Milliseconds": 1})
     phone.says("sensor.phone_ringer_mode", "vibrate")
     alarm = datetime.datetime.fromisoformat("2027-01-06T06:30:00+00:00").astimezone(config.TZ).strftime("%a %H:%M")
     assert where.NOW() == "HIS PHONE (so this is where he is): at home since 08:00; battery 23 %%; set to vibrate; next alarm %s." % alarm
@@ -125,34 +126,162 @@ def test_nonsense_is_left_out(phone):
     assert where._load()["phone"]["battery"] == [50.0, phone.now]                        # a wrong clock
 
 
+def _uses(phone, *rows):
+    """("23:40", "23:59") or ("08:20", "08:40", 1) for the next day: times at which the screen was on."""
+    for on, off, *day in rows:
+        phone.clock(on, *day).says("binary_sensor.phone_interactive", "on")
+        phone.clock(off, *day).says("binary_sensor.phone_interactive", "off")
+
+
 def test_how_long_he_slept(phone, monkeypatch):
     _home(phone)
-
-    def screen(on, off, day=0):
-        phone.clock(on, day).says("binary_sensor.phone_interactive", "on")
-        phone.clock(off, day).says("binary_sensor.phone_interactive", "off")
     assert where.night() is None
-    screen("21:00", "21:30")
-    screen("23:40", "23:59")
-    screen("03:10", "03:11", 1)                                                          # he looks at the clock
-    screen("08:20", "08:40", 1)
+    _uses(phone, ("21:00", "21:30"), ("23:40", "23:59"), ("03:10", "03:11", 1), ("08:20", "08:40", 1))     # at three he looks at the clock
     phone.fix(HOUSE)
-    assert "He slept about Tue 23:59 to 08:20, 8 h 21 min." in where.NOW() and ("Slept", "about 8.5 h") in where.rows()
+    assert "He slept about Tue 23:59 to 08:20, 8 h 21 min in all." in where.NOW() and ("Slept", "about 8.5 h") in where.rows()
     laptop = [[phone.day + 86400 - 60, phone.day + 86400 + 2 * 3600, "video", "x"]]          # until two he watched something on the laptop
     monkeypatch.setattr(activity, "_load", lambda: {"on": True, "days": {activity._day(phone.day + 86400): laptop}})
     a, b = where.night()
     assert where._clock(a) == "02:00" and where._clock(b) == "08:20"
-    screen("08:50", "09:00", 1)
-    screen("17:00", "17:10", 1)                                                          # eight hours in class are no night
+    _uses(phone, ("08:50", "09:00", 1), ("17:00", "17:10", 1))                           # eight hours in class are no night
     assert where._clock(where.night()[0]) == "02:00"
     phone.clock("06:00", 2)
     assert where.night() is None                                                         # the night before is long over
 
 
+def test_a_night_in_two_parts(phone):
+    """1 Jan, as his phone told it: to bed after three, two looks at the clock, up at eight for 23 minutes, and then slept on until eleven.
+    Until then only the longer part counted, and "he slept 4 h 51 min"."""
+    _home(phone)
+    _uses(phone, ("21:00", "21:30"), ("23:00", "23:30"), ("00:20", "00:31", 1), ("01:10", "01:20", 1), ("02:10", "02:40", 1),
+          ("03:04", "03:07", 1), ("07:17", "07:18", 1), ("07:19", "07:20", 1), ("07:58", "08:04", 1), ("08:05", "08:09", 1),
+          ("08:15", "08:21", 1), ("11:11", "11:12", 1), ("11:33", "11:45", 1), ("12:46", "13:22", 1))
+    phone.fix(HOUSE)
+    assert where.about_sleep() == "He slept about 03:07 to 11:11, 7 h 41 min in all; up in between for 23 min at 07:58."
+    assert ("Slept", "about 7.5 h") in where.rows()
+
+
+def test_a_last_look_in_bed_and_a_morning_of_short_looks(phone):
+    _home(phone)
+    _uses(phone, ("23:00", "23:30"), ("00:50", "00:59", 1), ("02:01", "02:02", 1), ("12:21", "12:23", 1), ("12:52", "12:53", 1))
+    phone.fix(HOUSE)
+    assert "He slept about 02:01 to 12:21" in where.about_sleep()
+    _uses(phone, ("23:00", "23:30", 1), ("08:10", "08:20", 2), ("09:05", "09:06", 2), ("10:55", "11:10", 2))
+    phone.fix(HOUSE)
+    assert "up in between" in where.about_sleep() and " to 10:55" in where.about_sleep()
+
+
+def test_a_very_short_night(phone):
+    _home(phone)
+    _uses(phone, ("21:00", "21:10"), ("23:50", "23:58", 0))
+    phone.fix(HOUSE)
+    assert where.about_sleep() == ""                                                     # two and a half hours in the evening are no night
+    _uses(phone, ("00:30", "04:10", 1), ("06:50", "07:10", 1))
+    phone.fix(HOUSE)
+    assert "He slept about 04:10 to 06:50, 2 h 40 min in all." in where.about_sleep()
+
+
+def test_he_comes_home_and_goes_to_bed(phone):
+    """The phone is last used on the way; he comes home half an hour later. Until then the coming home counted as the getting up."""
+    _home(phone)
+    phone.clock("19:00").fix(SCHOOL)
+    _uses(phone, ("23:10", "23:28"))
+    phone.clock("23:58").fix(SCHOOL)
+    phone.clock("00:05", 1).fix(HOUSE)
+    _uses(phone, ("11:29", "11:31", 1), ("11:40", "11:47", 1))
+    phone.clock("12:00", 1).fix(HOUSE)
+    assert "He slept about 00:05 to 11:29" in where.about_sleep()
+
+
+def test_a_lecture_is_no_sleep(phone):
+    _home(phone)
+    _uses(phone, ("23:00", "23:50"), ("07:00", "07:20", 1))
+    phone.clock("08:30", 1).fix(SCHOOL)
+    where.name_this_place("school")
+    _uses(phone, ("08:31", "08:35", 1))
+    for hour in range(9, 13):
+        phone.clock("%02d:00" % hour, 1).fix(SCHOOL)
+    _uses(phone, ("12:30", "12:40", 1))
+    assert "Tue 23:50 to 07:00, 7 h 10 min" in where.about_sleep()
+    _uses(phone, ("13:00", "13:10", 1), ("19:00", "19:10", 1))                           # a long afternoon without the phone is none either
+    assert "Tue 23:50 to 07:00, 7 h 10 min" in where.about_sleep()
+
+
+def test_what_he_says_about_his_night_counts(phone):
+    _home(phone)
+    _uses(phone, ("23:00", "23:50"), ("10:00", "10:20", 1))
+    phone.fix(HOUSE)
+    assert where.i_slept("2027-01-06T02:00", "2027-01-06T10:00") == "Noted: He slept 02:00 to 10:00, 8 h 00 min in all."
+    assert ("Slept", "8 h") in where.rows() and "He slept 02:00" in where.NOW()
+    for a, b in (("x", "y"), ("2027-01-06T10:00", "2027-01-06T02:00"), ("2027-01-01T02:00", "2027-01-01T10:00"),
+                 ("2027-01-06T02:00", "2027-01-06T23:00")):
+        assert where.i_slept(a, b).startswith("Error"), (a, b)
+    _uses(phone, ("23:30", "23:55", 1), ("07:00", "07:20", 2))                           # the next night is a new one
+    phone.clock("07:30", 2)
+    assert "to 07:00" in where.about_sleep()
+
+
+def test_only_his_own_alarm(phone):
+    """Android names the next wake-up of any app: on 1 Jan "your alarm" was at 01:06:45."""
+    clock, alarm = "com.sec.android.app.clockpackage", "sensor.phone_next_alarm"
+    _home(phone)
+    phone.clock("22:00").says(alarm, "2027-01-06T06:30:00+00:00", Package=clock, **{"Time in Milliseconds": 1})
+    assert "next alarm Wed" in where.NOW()
+    phone.says(alarm, "2027-01-05T23:06:45+00:00", Package="com.some.app", **{"Time in Milliseconds": 1})
+    assert "next alarm Wed 0" in where.NOW()                                             # his is still set behind it
+    phone.says(alarm, "2027-01-07T00:06:45+00:00", Package="com.some.app", **{"Time in Milliseconds": 1})
+    assert "alarm" not in where.NOW()                                                    # his would have come first: it is switched off
+    phone.says(alarm, "2027-01-06T06:30:00+00:00", Package=clock, **{"Time in Milliseconds": 1})
+    phone.says(alarm, "unavailable", Package="", **{"Local Time": "", "Time in Milliseconds": 0})
+    assert "alarm" not in where.NOW()
+    phone.says(alarm, "2027-01-06T06:30:00+00:00", Package=clock, **{"Time in Milliseconds": 1})
+    phone.says(alarm, "unavailable")                                                     # only the line is down
+    assert "next alarm Wed" in where.NOW()
+
+
+def test_the_steps_of_a_day(phone):
+    """The phone counts from its last start on."""
+    _home(phone)
+    for clock, steps, day in (("08:00", 9000, 0), ("09:00", 9400, 0), ("12:00", 11000, 0), ("18:00", 300, 0), ("23:59", 500, 0),
+                              ("03:00", 700, 1)):
+        phone.clock(clock, day).says("sensor.phone_steps_sensor", str(steps))
+    phone.fix(HOUSE)
+    assert ("Walked", "2,700 steps") in where.rows() and "about 2700 steps today" in where.his_phone()      # three at night is still today
+    phone.clock("08:00", 1).says("sensor.phone_steps_sensor", "750")
+    assert not any(name == "Walked" for name, _ in where.rows())
+
+
+def test_a_leap_without_a_step(phone):
+    """A good position that is suddenly somewhere else, while the phone notices no movement: 1 Jan he was "out" for eight minutes."""
+    _home(phone)
+    phone.says("sensor.phone_detected_activity", "still")
+    phone.clock("13:58").fix(HOUSE)
+    for clock in ("13:59", "14:02", "14:06"):
+        assert phone.clock(clock).fix(HOUSE, 2500, 15)["name"] == "home"
+    assert phone.clock("14:07").fix(HOUSE)["name"] == "home" and where._load()["doubt"] is None and "since 08:00" in where.NOW()
+    phone.clock("15:00").fix(HOUSE, 2500, 15)
+    phone.clock("15:10").says("sensor.phone_detected_activity", "walking")                # told late: he did go
+    assert phone.clock("15:11").fix(HOUSE, 2500, 15)["since"] == phone.day + 15 * 3600
+    phone.clock("16:00").fix(HOUSE)
+    phone.says("sensor.phone_detected_activity", "still")
+    phone.clock("20:00").fix(HOUSE)
+    phone.clock("20:01").fix(HOUSE, 2500, 15)
+    assert phone.clock("20:22").fix(HOUSE, 2500, 15)["name"] is None                      # for twenty minutes, not for ever
+
+
+def test_he_walks_out_and_it_is_known_at_once(phone):
+    _home(phone)
+    phone.says("sensor.phone_detected_activity", "still")
+    phone.clock("10:00").fix(HOUSE)
+    for minute, off in ((2, 100), (4, 230)):
+        phone.clock("10:%02d" % minute).fix(HOUSE, off, 15)
+    assert phone.clock("10:06").fix(HOUSE, 400, 15)["name"] is None                       # nobody needs the sensors for that
+
+
 def test_he_names_a_place(phone):
     assert "no exact position" in brain.ask("this is home", store=False) and "net konum" in brain.ask("burası ev", store=False)
     phone.clock("08:00").fix(HOUSE)
-    assert brain.ask("Burası ev", store=False) == "Tamam efendim, burayı “ev” olarak hatırlayacağım."
+    assert brain.ask("Burası ev", store=False) == "Tamam, sir, burayı “ev” olarak hatırlayacağım."
     assert [p["name"] for p in where._load()["places"]] == ["home"] and "at home" in where.NOW()
     phone.clock("10:00").fix(SCHOOL)
     assert brain.ask("Jarvis, this is my school", store=False) == "Good, sir. I will remember this place as school."

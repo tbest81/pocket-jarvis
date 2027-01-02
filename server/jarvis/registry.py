@@ -3,10 +3,12 @@
     TOOLS     functions Gemini may call (docstring = description, type hints = parameters)
     RULE      one paragraph added to the system prompt
     NOW       fn() -> str: one line on the present state, asked again for every prompt
+    BESIDE    fn() -> str: something to be put next to his message, e.g. what Jarvis asked him by himself a while ago
     AHEAD     [(fn(text) -> bool, tool)]  the model would call this tool anyway: it is run before the model is asked, one round less
               (it returns what the tool says, or a list of message parts: a picture)
     COMMANDS  [(compiled regex, handler(text, match) -> reply)]   answered directly, no model involved
     CLAIMS    [(compiled regex, {tool names})]  "the reply says X happened" -> one of these tools must have run
+    READS     {tool names} that only look something up: after them alone nothing was "added" or "set"
     LIVE      compiled regex: questions that must be answered with a fresh tool call
     SHOWS     {tool names} that put his screen before the model: "Spotify is playing" is then no claim that Jarvis did it
     INSTEAD   fn(text) -> reply or None: does what he asks for when the model has twice only said that it does
@@ -47,22 +49,23 @@ def _timed(fn):
     return wrapper
 
 ORDER = ["reminders", "school", "activity", "where", "shopping", "weather", "market", "bingx", "news", "web", "mail", "pc", "screen",
-         "errand", "browser", "voice", "scribe", "phone", "docs", "quiz", "trader_words", "copytrade", "autotrade", "telegram_watch",
+         "errand", "browser", "voice", "scribe", "phone", "docs", "quiz", "manners", "mind", "coach", "foresight", "spending", "welcome",
+                 "trader_words", "copytrade", "autotrade", "telegram_watch",
          "usage", "health", "briefing", "window", "update", "life"]
 
 AHEAD_WAIT = 2.5             # seconds he waits for such a tool at most; then the model is asked without it and can still call it
 _pool = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="ahead")
 skills = []
-NOWS = []
+NOWS, NOTES = [], []
 AHEAD = []
-SHOWS = set()
+SHOWS, READS = set(), {"recent_alerts", "bingx_market", "bingx_trade_status", "bingx_risk", "copy_trades"}
 TOOLS, RULES, COMMANDS, CLAIMS, LIVE, ROUTES, STATUS = [], [], [], [], [], {}, {}
 
 
 def load(names=None):
     """(Re)load the skills; safe to call again (everything is rebuilt from scratch)."""
     from . import brain, memory, notify
-    del skills[:], NOWS[:], AHEAD[:], TOOLS[:], RULES[:], COMMANDS[:], CLAIMS[:], LIVE[:]
+    del skills[:], NOWS[:], NOTES[:], AHEAD[:], TOOLS[:], RULES[:], COMMANDS[:], CLAIMS[:], LIVE[:]
     ROUTES.clear()
     STATUS.clear()
     SHOWS.clear()
@@ -80,8 +83,11 @@ def load(names=None):
             RULES.append(mod.RULE)
         if getattr(mod, "NOW", None):
             NOWS.append(mod.NOW)
+        if getattr(mod, "BESIDE", None):
+            NOTES.append(mod.BESIDE)
         AHEAD.extend((wanted, _timed(tool)) for wanted, tool in getattr(mod, "AHEAD", []))
         SHOWS.update(getattr(mod, "SHOWS", ()))
+        READS.update(getattr(mod, "READS", ()), (tool.__name__ for _, tool in getattr(mod, "AHEAD", [])))
         COMMANDS.extend(getattr(mod, "COMMANDS", []))
         CLAIMS.extend(getattr(mod, "CLAIMS", []))
         if getattr(mod, "LIVE", None) is not None:
@@ -103,6 +109,16 @@ def rules():
         except Exception as e:                      # a broken state file must not stop him from getting an answer
             log("skills", "no state from", fn.__module__, str(e)[:100])
     return out
+
+
+def notes():
+    out = []
+    for fn in NOTES:
+        try:
+            out.append(fn())
+        except Exception as e:
+            log("skills", "no note from", fn.__module__, str(e)[:100])
+    return [x for x in out if x]
 
 
 def ahead(text):

@@ -163,5 +163,6 @@ def start(ctx):
 
 
 TOOLS = [usage_report]
+READS = {"usage_report"}
 COMMANDS = [(re.compile(r"^\W*(?:usage|credits?|kullan[ıi]m|kota|limits?|quota)\W*$|\b(?:my|our|system)\s+(?:usage|credits?)\b",
                         re.I), _cmd_usage)]

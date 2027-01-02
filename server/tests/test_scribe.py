@@ -74,7 +74,7 @@ def test_the_names_he_says_are_known(eleven, monkeypatch):
     assert "“Dante Alighieri”" in say("isim ekle  dante   alighieri").replace("dante alighieri", "Dante Alighieri")
     say("isim ekle Dante Alighieri")
     say("add name: Lvbel <C5>")
-    assert scribe._added() == ["Dante Alighieri", "Lvbel C5"] and say("isimler") == "Öğrettiğin isimler: Dante Alighieri, Lvbel C5."
+    assert scribe._added() == ["Dante Alighieri", "Lvbel C5"] and say("isimler") == "Öğrettiğiniz isimler: Dante Alighieri, Lvbel C5."
     assert scribe._names().index("Dante Alighieri") < scribe._names().index("Ezhel") and scribe._names().count("Lvbel C5") == 1
     assert "en fazla" in say("isim ekle a b c d e f") and len(scribe._added()) == 2
     for i in range(120):

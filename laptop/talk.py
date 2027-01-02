@@ -72,6 +72,10 @@ def show(chat, notices, data, seen):
         chat.push("Jarvis: " + r["a"].replace("*", ""), when(r["t"]))
     if data.get("talk") is not None:
         seen["talk"] = max([seen.get("talk", 0)] + [r["t"] for r in rows])
+    back = data.get("welcome") or {}
+    if back.get("t", 0) > seen.get("welcome", 0) and back.get("text"):          # he has sat down again: on the screen, without a sound
+        seen["welcome"] = back["t"]
+        chat.push("Jarvis: " + str(back["text"]).replace("*", ""), when(time.time()))
     for t, text in data.get("alerts") or []:
         text = " ".join(text.split())[:300]
         if t <= seen.get("alerts", 0) or time.time() - t < 20:      # a fresh one is on its way by itself
