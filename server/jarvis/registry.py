@@ -50,7 +50,7 @@ def _timed(fn):
     return wrapper
 
 ORDER = ["reminders", "school", "activity", "where", "shopping", "weather", "market", "bingx", "news", "web", "mail", "pc", "screen",
-         "errand", "browser", "voice", "scribe", "phone", "docs", "quiz", "manners", "mind", "coach", "foresight", "spending", "welcome",
+         "errand", "browser", "voice", "scribe", "phone", "docs", "quiz", "manners", "mind", "foresight", "spending", "welcome",
                  "trader_words", "copytrade", "autotrade", "telegram_watch",
          "usage", "health", "briefing", "window", "update", "life"]
 

@@ -101,8 +101,8 @@ def tools_answer_the_model(monkeypatch, request):
 def no_past():
     """Nor what he was asked or told by himself, what is on his mind, what he has spent or learned in the test before."""
     from jarvis import brain, config, llm
-    from jarvis.skills import coach, foresight, manners, mind, spending, welcome
-    for name in (manners.STATE, mind.STATE, coach.STATE, coach.ASKED, foresight.STATE, foresight.SEEN, spending.BOOK, brain.HIST,
+    from jarvis.skills import foresight, manners, mind, spending, welcome
+    for name in (manners.STATE, mind.STATE, foresight.STATE, foresight.SEEN, spending.BOOK, brain.HIST,
                  brain.ARCHIVE):
         if os.path.exists(config.data_path(name)):
             os.remove(config.data_path(name))

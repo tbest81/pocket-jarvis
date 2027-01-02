@@ -13,7 +13,7 @@ import time
 
 from .. import brain, config, holidays, storage
 from ..log import log
-from . import activity, coach, mind, phone, reminders, school, spending, where, window
+from . import activity, mind, phone, reminders, school, spending, where, window
 
 SAID, LONG = 30, 110             # so many of his sentences, and letters of each
 OWN = 6                          # messages Jarvis sent him by himself
@@ -144,8 +144,6 @@ def _mind(now):
     return mind.in_short(now)
 
 
-def _learns(now):
-    return coach.in_short(now)
 
 
 def _spent(now):
@@ -153,7 +151,7 @@ def _spent(now):
 
 
 PARTS = (("TODAY SO FAR", (_slept, _places, _laptop, _calls, _own, _said, _spent)),
-         ("AHEAD", (_ahead, _holiday, _mind, _learns, _outside)))
+         ("AHEAD", (_ahead, _holiday, _mind, _outside)))
 
 
 def NOW():

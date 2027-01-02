@@ -288,10 +288,12 @@ def _generate(contents, deep, spoken_to=False):
 
 
 # 24 Dec: spoken to on the laptop, the model said "we are talking on WhatsApp": both send the same /ask
-PC_NOTE = ("(Channel: he is talking to you by voice on his laptop right now, not on WhatsApp. Your answer is read "
-           "aloud there and shown on the laptop screen; keep it short and speakable. What he said was written down by a machine and may "
-           "hold a misheard word, above all a name, a coin or a Turkish word: take it as he must have meant it and do not mention it; "
-           "if it makes no sense at all, ask him in one short sentence what he meant.)")
+PC_NOTE = (
+    "(Channel: he is talking to you by voice on his laptop right now, not on WhatsApp. Your answer is read aloud there and shown on the "
+    "laptop screen; keep it short and speakable. Ask back only when you need the answer to do what he wants: a question keeps the "
+    "microphone open, and he has to answer before he is rid of you. What he said was written down by a machine and may hold a misheard "
+    "word, above all a name, a coin or a Turkish word: take it as he must have meant it and do not mention it; if it makes no sense at "
+    "all, ask him in one short sentence what he meant.)")
 TYPED_NOTE = ("(Channel: he is typing to you in the Jarvis window on his laptop right now, not on WhatsApp. Your answer is "
               "shown in that small window; keep it short.)")
 
@@ -309,7 +311,7 @@ AHEAD_NOTE = ("(Read just now with %s, so do not call it again. It is only for t
 IN_TURKISH = (
     "(His message is in Turkish, so answer in Turkish, even when the messages before it are in English. Speak it, do not write it: short "
     "sentences, the words one says at a table, no semicolon, no dash, no -ecektir, no -mektedir, no \"keyfi\", \"toplam\", \"ortalık "
-    "sakin\", no compliment and no wish at the end. Rather \"Güzel, sir. Hangi film?\" than \"Sinema keyfi iyi gelecektir.\")")
+    "sakin\", no compliment and no wish at the end. Rather \"Soğuk, sir. Atkı alın.\" than \"Hava soğuk olacaktır.\")")
 IN_ENGLISH = ("(His message is in English, so answer in English, even when the messages before it are in Turkish. Only headlines from "
               "Turkey stay as they are.)")
 _PLAIN = str.maketrans("ıİöÖüÜçÇşŞğĞ", "iIoOuUcCsSgG")               # he often types without the Turkish letters

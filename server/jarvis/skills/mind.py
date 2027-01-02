@@ -278,7 +278,9 @@ def _just_said(now):
 RULE = (
     "WHAT HE TELLS YOU IN PASSING (he goes to the dentist tomorrow, he argued with a friend, he starts at the gym) you keep in mind by "
     "yourself and without a tool; it stands below in HIS LIFE from then on, and you ask him later how it went. So do not say that you "
-    "noted it, and do not offer or set a reminder for it unless he asks. Answer as a man does who hears this from a friend: take it up, in "
+    "noted it, and do not offer or set a reminder for it unless he asks. Asked what you have in mind about him or what you remember, "
+    "name just these things, his plans first; not who he is, where he studies or what he did today. Answer as a man does who hears this "
+    "from a friend: take it up, in "
     "one or two sentences.")
 
 

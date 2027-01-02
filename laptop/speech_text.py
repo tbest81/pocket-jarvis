@@ -37,18 +37,39 @@ _OVER = [
      r"|eyvallah", ["Anytime, sir.", "My pleasure, sir.", "You are welcome, sir."]),
     (r"that(?:'?s| is|'?ll be| will be) (?:all|it|enough)|nothing(?: else| more)?|(?:i'?m|i am|we'?re|we are) (?:done|finished)"
      r"|never ?mind|enough|stop listening|(?:you can )?(?:go to sleep|rest|go now)|shut down|bu kadar|hepsi bu(?: kadar)?"
-     r"|ba[şs]ka (?:bir ?[şs]ey )?yok|yeter(?:li)?|bo[şs] ?ver|dinlemeyi b[ıi]rak|sohbet bitti", ["Very well, sir."])]
+     r"|ba[şs]ka (?:bir ?[şs]ey )?yok|yeter(?:li)?|bo[şs] ?ver|dinleme(?:yi (?:b[ıi]rak|kes|bitir|kapat))?|(?:sohbet|konu[şs]ma) bitti"
+     r"|sus(?:abilirsin)?|shut up|be quiet|go away", ["Very well, sir."])]
+_IN_TURKISH = {"Good night, sir.": ["İyi geceler, sir."], "Goodbye, sir.": ["Görüşürüz, sir."], "Anytime, sir.": ["Rica ederim, sir.",
+        "Ne demek, sir."],
+               "Very well, sir.": ["Tamam, sir."]}
+_TURKISH = re.compile(r"te[şs]ekk|\bsa[ğg] ?ol|eyvallah|\biyi (?:gece|uyku)|g[öo]r[üu][şs]|ho[şs][çc]a|kendine|bu kadar|hepsi "
+                      r"bu|\byok|yeter|bo[şs] ?ver|"
+                      r"dinleme|sohbet|konu[şs]|\bsus", re.I)
+# only right after an answer: when he calls for it, he may mean a tab
+_CLOSE = r"kapat(?:abilirsin)?|konu[şs]may[ıi] (?:kapat|bitir|kes)|close|turn off"
 _AROUND = (r"ok(?:ay)?|alright|all right|great|perfect|nice|good(?: job| work)?|cool|well(?: done)?|got it|no|so|oh|then|and"
            r"|for (?:now|today|tonight|that|everything|your (?:help|time)|the help)|sir|man|bro|buddy|my friend"
-           r"|tamam(?:d[ıi]r)?|peki|g[üu]zel|s[üu]per|kanka|knk|[şs]imdilik|bug[üu]nl[üu]k|hay[ıi]r|[çc]ok|o zaman|her [şs]ey i[çc]in")
+           r"|tamam(?:d[ıi]r)?|peki|dedi[kmğ]\w*|ya+|lan|abi|art[ıi]k|hadi|i[şs]te|neyse"
+           r"|g[üu]zel|s[üu]per|kanka|knk|[şs]imdilik|bug[üu]nl[üu]k|hay[ıi]r|[çc]ok|o zaman|her [şs]ey i[çc]in")
 
 
-def farewell(text):
+def ends(text):
+    """Does he say goodbye in the last sentence, after something else? "Wake me at ten. Thanks." is done, and then he listens no longer.
+    2 Jan: "O kadar bilmiyoruz. Teşekkürler şimdilik." was answered, and he listened on until he was thanked once more."""
+    last = [s for s in re.split(r"(?<=[.!?…])\s+", text.strip()) if re.search(r"\w", s)][-1:]
+    return bool(last) and "?" not in last[0] and farewell(last[0], True) is not None
+
+
+def farewell(text, after_answer=False):
     """What to say when he ends the talk with this sentence, or None when he does not."""
     said = WAKE_RE.sub("sir", text.replace("’", "'")).replace("İ", "i").strip()
+    if after_answer and re.fullmatch(r"\W*(?:(?:%s|%s)(?:\W+|$))+" % (_CLOSE, _AROUND), said[:100], re.I) and re.search(
+            r"\b(?:%s)\b" % _CLOSE, said, re.I):
+        return "Very well, sir." if re.search(r"close|turn", said, re.I) else "Tamam, sir."
     if len(said) > 100 or not re.fullmatch(r"\W*(?:(?:%s|%s)(?:\W+|$))+" % ("|".join(w for w, _ in _OVER), _AROUND), said, re.I):
         return None
-    return next((random.choice(answers) for words, answers in _OVER if re.search(r"\b(?:%s)\b" % words, said, re.I)), None)
+    answers = next((some for words, some in _OVER if re.search(r"\b(?:%s)\b" % words, said, re.I)), None)
+    return answers and random.choice(_IN_TURKISH[answers[0]] if _TURKISH.search(said) else answers)
 
 
 def _local_failed(t):
@@ -103,6 +124,7 @@ _MISHEAR = {
     r"\b(prayer|praise|prize)\b": "price",
     r"\ba+\.?a+\.?t+\.?h+\.?\b": "ATH",
     r"\ball time high\b": "ATH",
+    r"\bonun olsun\b": "on olsun",                 # "yok, 10 olsun", said of an alarm (2 Jan)
 }
 
 

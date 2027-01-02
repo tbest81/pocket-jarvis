@@ -59,7 +59,7 @@ class Datetime(_dt.datetime):
 
 time.time, time.sleep, _dt.datetime = (lambda: Clock.now), (lambda s: None), Datetime
 from jarvis import brain, config, llm, notify, registry, storage  # noqa: E402
-from jarvis.skills import activity, briefing, coach, foresight, life, mail, manners, mind, phone, reminders, school  # noqa: E402
+from jarvis.skills import activity, briefing, foresight, life, mail, manners, mind, phone, reminders, school  # noqa: E402
 from jarvis.skills import shopping, spending, telegram_watch, weather, welcome, where, window  # noqa: E402
 
 LOG = []
@@ -128,8 +128,7 @@ RULES = [(re.compile(rx, re.I), tool, args) for rx, tool, args in (          # w
         "when": iso(tomorrow(int(m[1]))), "text": "su iç", **({"repeat": "day"} if rnd.random() < .5 else {})}),
     (r"(\w+) bitmiş", "need_to_buy", lambda m: {"things": m[1]}), (r"hepsini aldım", "bought", lambda m: {"things": "all"}),
     (r"markete (\d+) euro", "spent", lambda m: {"amount": float(m[1]), "what": "market"}),
-    (r"(\w+) konusunu bitirdim", "studied", lambda m: {
-        "topics": m[1], **({"exam": "chemistry"} if rnd.random() < .7 else {})}), (r"sus biraz", "be_quiet", lambda m: {"hours": 3}),
+    (r"sus biraz", "be_quiet", lambda m: {"hours": 3}),
     (r"eve gelince (\w+)", "remind_at", lambda m: {"place": "home", "text": m[1]}),
     (r"görev ekle: (.+)", "add_task", lambda m: {"text": m[1]}))]
 plans, prompts = [], []                                                      # [(his sentence, what a model notes of it)], [length of each]
@@ -396,7 +395,7 @@ THREADS = [("reminders", reminders._places), ("reminders", lambda: reminders._ti
 
 def _look_at_everything():
     "".join(registry.rules())
-    for part in (life.NOW, window._day, welcome.while_away, welcome.welcome, coach.exam_plan, spending.spending, where.his_phone):
+    for part in (life.NOW, window._day, welcome.while_away, welcome.welcome, spending.spending, where.his_phone):
         part()
 
 

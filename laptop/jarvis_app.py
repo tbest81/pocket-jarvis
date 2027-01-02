@@ -31,14 +31,14 @@ from instance import LOCK_PORT, _bring_to_front, _show_requests, _wake_running_c
 from common import SERVER, SR, STATE, TO_SAY, bubble, log, recent  # noqa: E402,F401
 from server_link import ensure_tunnel, think, transcribe, tunnel_watchdog  # noqa: E402,F401
 from speech_text import (CLOSE_DOC_RE, HALLUC, NONSPEECH, SHORT_CMD_RE, WAKE_RE, YES_NO_RE,  # noqa: E402,F401
-                         _fix_misheard, _local_failed, _speakable, _tts_chunks, call_only, farewell, made_up)
+                         _fix_misheard, _local_failed, _speakable, _tts_chunks, call_only, ends, farewell, made_up)
 import jarvis_hud
 try:
     import local_commands as lc
 except Exception as e:
     lc = None
     print("local_commands failed:", e, flush=True)
-FOLLOW_UP = 5  # seconds after a reply in which a follow-up needs no 'hey jarvis'
+FOLLOW_UP = 4  # seconds after a reply in which a follow-up needs no 'hey jarvis'; then he listens no longer, thanked or not
 
 
 def run_text(text):
@@ -144,15 +144,13 @@ def _understood(sound, need, called):
     if not text and WAKE_RE.search(raw or ""):
         # only "hey jarvis" was caught: keep listening for the actual question
         log("heard only the wake word, waiting for the question")
-        STATE["follow"] = True
-        STATE["follow_min"] = 1
-        STATE["follow_until"] = time.time() + FOLLOW_UP
-        STATE["ui"] = "listening"
+        STATE.update(follow=True, follow_min=1, follow_until=time.time() + FOLLOW_UP, ui="listening")
         return None
     said = text.strip(" .,!?")
     short_ok = (SHORT_CMD_RE.fullmatch(said) or lc and lc.browser.knows(said)           # "pause", "durdur", "next tab"... in follow-up
                 or STATE.get("asked") and YES_NO_RE.fullmatch(said))        # or the answer to Jarvis's own question
-    over = farewell(text)          # "okay, thank you": answered, and then he waits to be called again
+    need = min(need, 2) if (like or 0) >= voice_id.SURELY_HIM else need           # "hatırlatmalarım ne?"; 3 words where it may be a film
+    over, STATE["ends"] = farewell(text, not called), ends(text)         # "okay, thank you"; "Wake me at ten. Thanks.": then quiet
     if not over and (not text or not short_ok and (
             len(text.split()) < need or re.sub(r"[^a-z ]", "", text.lower()).strip() in HALLUC)):
         log("heard: <nothing useful>", text[:40])
@@ -163,7 +161,7 @@ def _understood(sound, need, called):
         STATE["ui"] = "idle"
         return None
     log("heard:", text)
-    if called:                                                               # answered: so it was a call of his
+    if called:                          # answered: so it was a call of his
         threading.Thread(target=voice_id.remember, args=(np.concatenate(list(audio_mod._woken_by) or [sound]),), daemon=True).start()
     command = _fix_misheard(text)
     return "close doc" if CLOSE_DOC_RE.match(command) else command, over
@@ -187,9 +185,10 @@ def _carry_out(command, over):
         STATE["ack"] = time.time()
     playing = bool(lc and lc.music_on(local or ""))                          # a song would be heard as his next words
     # What is done here ("pause", "volume 50") ends the talk; he listens on only after an answer, a question or a failure
-    STATE["follow"] = not over and not playing and (local is None or STATE["asked"] or _local_failed(local) or lc.browser.goes_on(local))
+    STATE["follow"] = not (over or STATE.get("ends") or playing) and (
+        local is None or STATE["asked"] or _local_failed(local) or lc.browser.goes_on(local))
     STATE["follow_min"] = 1 if STATE["asked"] else 3                         # "What did you get done?" - "Redox." is an answer
-    STATE["follow_until"] = time.time() + FOLLOW_UP + 3 * STATE["asked"] if STATE["follow"] else 0.0
+    STATE["follow_until"] = time.time() + FOLLOW_UP + 2 * STATE["asked"] if STATE["follow"] else 0.0
     STATE["ui"] = "idle"
 
 

@@ -512,6 +512,24 @@ def test_what_ends_a_talk(said, over):
     assert bool(line) is over and (not over or line.endswith("sir.") and len(line) < 30)
 
 
+@pytest.mark.parametrize("said, after", [
+    ("O kadar bilmiyoruz, Jarvis. Teşekkürler şimdilik.", True), ("Yarın 10'da uyandır. Teşekkürler.", True), ("Wake me at ten. Thanks, "
+            "Jarvis.", True),
+    ("Ya, yaaa. Kapat, Jarvis. Tamam, teşekkürler dedik ya, ya.", True), ("Teşekkürler. Peki yarın ne var?", False),
+    ("Thanks. What about ARC?", False), ("Yarın ne var", False), ("", False), ("Teşekkür ettim ona.", False)])
+def test_a_goodbye_in_the_last_sentence_ends_it_too(said, after):
+    """2 Jan: "I thanked you already!", and he was still listening."""
+    assert load(os.path.join(APP, "jarvis_app.py"), "app_ends").ends(said) is after
+
+
+def test_goodbye_in_his_language():
+    m = load(os.path.join(APP, "jarvis_app.py"), "app_goodbye_tr")
+    assert m.farewell("Teşekkürler Jarvis.") in ("Rica ederim, sir.", "Ne demek, sir.") and m.farewell("iyi geceler") == "İyi geceler, sir."
+    assert m.farewell("Kapat, Jarvis.", True) == "Tamam, sir." and m.farewell("Kapat, Jarvis.") is None        # called, it may be a tab
+    assert m.farewell("Tamam kapat", True) == m.farewell("sus") == m.farewell("dinlemeyi kes") == "Tamam, sir."
+    assert m.farewell("bilgisayarı kapat", True) is None and m.farewell("close", True) == "Very well, sir."
+
+
 def test_the_words_that_end_a_talk_are_checked_quickly():
     m = load(os.path.join(APP, "jarvis_app.py"), "app_farewell_speed")
     t0 = time.time()

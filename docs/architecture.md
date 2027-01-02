@@ -44,7 +44,7 @@ A skill is a plain module that may define:
 
 Mail sending is a command, not a tool: `draft_mail` only stores a draft; "send"/"gönder" from him sends it.
 
-Skills: reminders, school, activity, where, shopping, manners, mind, coach, foresight, spending, welcome, phone, errand, life, weather,
+Skills: reminders, school, activity, where, shopping, manners, mind, foresight, spending, welcome, phone, errand, life, weather,
 market, bingx, news, web, mail, pc, screen, browser, voice, scribe, docs, quiz, trader_words, copytrade,
 autotrade, telegram_watch, usage, health, briefing, window, update.
 
@@ -189,7 +189,7 @@ gives his subjects (from the saved exams, his plan and `ders kelimeleri`). Until
 
 `skills/activity.py` keeps two weeks and makes of it: one line in every prompt (kinds and minutes, no titles), the tool
 `pc_activity`, the answer to "bugün ne yaptım" (code, no model), a word in the evening from `EVENING_TIME` (22:30) on,
-in one message with the coach's question, and nudges: something else in an hour of his own study plan, two hours of something else before an
+with the days to the next exam, and nudges: something else in an hour of his own study plan, two hours of something else before an
 exam, praise when he stops after 90 minutes of study, a break after two and a half hours. All of them pass `manners.py`. Claude shows no topic in
 its window, so that time is given to study or Jarvis by what he said ("ders çalışıyorum"), what was open around it, or his plan;
 otherwise it stays "topic unknown" and is never held against him.
@@ -215,8 +215,9 @@ it takes away. `laptop/record_room.py` records the microphone and the music side
 Whoever says "hey jarvis", in the room or in a film, wakes the detector. `laptop/voice_id.py` compares the two seconds that woke it with the
 owner's own calls: a small speaker model (CAM++ of 3D-Speaker, run on the laptop with onnxruntime, its input computed in numpy) gives 192
 numbers for a voice, and a call that is less than 0.50 alike is not his. It never leaves the laptop: no sound is sent, and `voice.log` has
-the line "somebody else called". After an answer, when Jarvis listens on without a call, only what is clearly not him is ignored (below
-0.25: songs reach 0.20); his ordinary speech has not been measured yet, so its likeness is only written to the log.
+the line "somebody else called". After an answer he listens on without a call for four seconds (six after a question of his); a goodbye or
+thanks, also as the last of several sentences, ends it at once. In that time only what is clearly not him is ignored (below
+0.25: songs reach 0.20); his own words had 0.41 to 0.74 on 2 Jan, and from 0.40 on two words are enough, otherwise three.
 
 His voice is learned once from the recording of `record_room.py`. Tried on 30 Dec with his 20 heard calls and, sent through the same
 room, 940 artificial and 60 real other voices: his calls are 0.75-0.92 alike, over loud music too, the others 0.13-0.28 on average and at
@@ -388,10 +389,8 @@ is gone three days after it is over. `memory.py` is something else: only what he
 **What he sees coming** (`skills/foresight.py`), by code: an exam or appointment before noon tomorrow without an alarm or a call, a nearly empty
 phone that has to wake him, things on the shopping list before a public holiday (`holidays.py`: by the time zone, only for Italy so far), an
 exam that is over. And `oversleeps`: when an exam begins in 75 to 20 minutes and his phone says that he is at
-home and has not got up, he is rung out of bed, asked or not. **The coach** (`skills/coach.py`): topics of each exam, done or to be repeated (with several exams ahead
-"I finished redox" goes where that topic stands, or the model is asked which exam it belongs to, never simply to the next one); what is left is
-divided by the days that are left, the last day is for repeating. What he has learned goes over to the next exam of the same course, and a
-date with nothing but the name of a course is its exam. **Spending** (`skills/spending.py`): what he says, and mails of his bank that
+home and has not got up, he is rung out of bed, asked or not. A date with nothing but
+the name of a course is its exam. **Spending** (`skills/spending.py`): what he says, and mails of his bank that
 are clearly a payment with one single amount; the same amount said and mailed within two days is one payment. A plain payment, its
 correction ("no, it was 4 euros") and the question for the sum never go to the model (`paid.py` reads them): it said "corrected" and had
 corrected nothing. **When he comes back**

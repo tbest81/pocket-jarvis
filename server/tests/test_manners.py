@@ -12,7 +12,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from jarvis import paid, brain, config, holidays, llm, registry, storage  # noqa: E402
-from jarvis.skills import activity, coach, foresight, life, mail, manners, mind, phone, reminders  # noqa: E402
+from jarvis.skills import activity, foresight, life, mail, manners, mind, phone, reminders  # noqa: E402
 from jarvis.skills import school, shopping, spending, welcome, where, window  # noqa: E402
 
 
@@ -470,68 +470,6 @@ def test_how_was_the_exam(him):
     assert not foresight.look(him.send)
 
 
-# ---------------------------------------------------------------- the coach
-def test_what_is_left_is_spread_over_the_days(him):
-    him.exams = [dict(CHEM, days=5)]
-    said = coach.exam_topics("chemistry", "atoms, bonds, gases, thermodynamics, kinetics, acids, redox, organic")
-    assert said == ("Noted for Chemistry mid-term 2 exam. Chemistry mid-term 2 exam is in 5 days. Done 0 of 8. For today: atoms, bonds. "
-                    "After that: gases, thermodynamics, kinetics, acids, redox, organic.")
-    assert "Done 1 of 8: gases. For today: atoms." in coach.studied("gases")
-    assert "Today's share is done. After that" in coach.studied("atoms ve")
-    assert "Done 2 of 8" in coach.studied("bonds", again=True) and coach.share(him.exams[0])[1][-1]["name"] == "bonds"
-    assert "9" in coach.studied("lab safety")                                  # he names one that was not on the list
-    coach.exam_topics("", "redox reactions; atoms")
-    assert len(coach._load()[CHEM["title"]]) == 9
-    him.at("15:00", 6)
-    him.exams[0]["days"] = 1
-    assert "too late to begin all of it" in coach.exam_plan()
-
-
-def test_an_exam_that_does_not_exist(him):
-    assert coach.exam_topics("chemistry", "atoms").startswith("There is no exam ahead") and coach.studied("atoms") == coach.LATER
-    him.exams = [dict(CHEM, days=5)]
-    assert coach.studied("integrals", "calculus").startswith(coach.NONE[:40]) and not coach._load()
-    assert "You do not know its topics yet" in coach.exam_plan("chemistry")
-    assert "None of his exams is called that. They are: Chem" in coach.exam_plan("calculus")
-
-
-def test_the_question_in_the_evening(him):
-    assert coach.question() == ""
-    him.exams = [dict(CHEM, days=6)]
-    assert coach.question() == "Chemistry mid-term 2 exam: 6 gün kaldı efendim. Bugün neyi bitirdiniz?"
-    coach.exam_topics("", "atoms, bonds")
-    assert "Sırada atoms var." in coach.question()
-    coach.studied("atoms")
-    assert coach.question() == ""
-    him.exams[0]["days"] = 1
-    assert "yeni konu açmayın" in coach.question()
-    for days in (0, 15):
-        him.exams[0]["days"] = days
-        assert coach.question() == ""
-    him.exams[0]["days"] = 6
-    him.at("15:00", 6)
-    manners.be_quiet(0, "exam")
-    assert coach.question() == ""
-
-
-def test_who_does_not_answer_is_not_asked_every_evening(him):
-    him.exams = [dict(CHEM, days=12)]
-    asked = []
-    for day in range(5, 15):
-        him.at("22:30", day)
-        him.exams[0]["days"] = 17 - day
-        if day == 12:
-            coach.studied("atoms")
-            him.at("22:30", day + 1)
-            continue
-        if coach.question():
-            asked.append(day)
-            coach.has_asked(him.now)
-    assert asked == [5, 6, 9, 13, 14]                                          # he told something on the 12th: then as before
-    him.exams[0]["days"] = 1
-    assert coach.question()                                                    # the evening before is another thing
-
-
 # ---------------------------------------------------------------- what he spends
 def test_what_he_spends(him):
     assert spending.spending().startswith("Nothing is noted for this month") and spending.in_short(him.now) == ""
@@ -644,27 +582,12 @@ def test_what_is_not_the_same_payment(him):
     assert "kahve 6 EUR (2 times)" in spending.spending("today")
 
 
-def test_the_coach_counts_by_days(him):
-    him.exams = [dict(CHEM, days=5), {"title": "Calculus exam", "days": 9, "ts": at("14:30", 14), "timed": True}]
-    coach.exam_topics("chemistry", "atoms, bonds, gases, acids, redox, kinetics, salts, buffers")
-    coach.studied("atoms, bonds")
-    assert coach.share(him.exams[0])[0] == [] and "Calculus" not in coach.in_short(him.now)
-    him.at("10:00", 6)
-    him.exams = [dict(CHEM, days=4)]
-    assert [r["name"] for r in coach.share(him.exams[0])[0]] == ["gases", "acids"] and coach.question().endswith("Bugün neyi bitirdiniz?")
-    assert "Done 2 of 8: atoms, bonds" in coach.in_short(him.now) and coach.studied("integrals", "calculus").startswith(coach.NONE[:40])
-    him.exams = [dict(CHEM, days=25)]
-    assert "Done 2 of 8" in coach.in_short(him.now)
-    him.exams = [{"title": "Physics exam", "days": 40, "ts": 0}]
-    assert coach.in_short(him.now) == ""
-
-
 def test_an_exam_of_this_morning_is_over(him):
     him.exams = [dict(CHEM, days=0, ts=at("09:00")), {"title": "Calculus exam", "days": 9, "ts": at("14:30", 14), "timed": True}]
     him.at("10:30")
-    assert coach._exams()[0]["title"] == CHEM["title"]
+    assert activity._exams()[0]["title"] == CHEM["title"]
     him.at("11:10")
-    assert coach._exams()[0]["title"] == "Calculus exam" == activity._exams()[0]["title"]
+    assert activity._exams()[0]["title"] == "Calculus exam"
     assert "today at 09:00, that is over" in registry.rules()[-1] or "that is over" in "".join(registry.rules())
 
 
@@ -751,8 +674,6 @@ def test_a_broken_part_of_the_day_hides_nothing_else(him, monkeypatch):
             ["set_price_alert"], False),
     ("bunu not al: kapı kodu 5", "Not aldım, sir.", [], True), ("bunu hatırla", "Aklımda tutacağım, sir.", ["list_tasks"], True),
     ("remember that i like tea", "I've made a note of it, sir.", [], True), ("bunu hatırla", "Not aldım, sir.", ["save_memory"], False),
-    ("redox is done", "I've marked redox as done, sir.", ["exam_plan"], True), ("redox is done", "I've marked redox as done, sir.",
-            ["studied"], False),
     ("görevlerime yaz: çamaşır", "Görevlerinize not aldım, sir.", ["list_tasks"], True)])
 def test_what_needs_a_tool_and_what_he_just_keeps_in_mind(him, said, reply, called, wrong):
     assert ((brain._violation(said, reply, called) or [""])[0] == "claim") is wrong
@@ -927,46 +848,6 @@ def test_he_corrects_a_sum(him, monkeypatch, said, amount, what, left):
             False), ("beni neden aradın", "Süt için arıyordum, sir.", False)])
 def test_what_he_may_say_without_a_tool(him, said, reply, wrong):
     assert bool(brain._violation(said, reply, [])) is wrong, brain._violation(said, reply, [])
-
-
-def test_what_he_finished_goes_to_the_right_exam(him):
-    storage.save(coach.STATE, {})
-    him.exams = [{"title": "Calculus exam", "days": 9, "ts": at("09:00", 14)}, {"title": "Chemistry final", "days": 24, "ts": at("09:00",
-            29)}]
-    said = coach.studied("redox")
-    assert said.startswith("Which exam") and "Calculus exam (in 9 days); Chemistry final (in 24 days)" in said
-    assert not storage.load(coach.STATE, {})
-    assert coach.studied("redox", "chemistry").startswith("Noted for Chemistry final.")
-    assert coach.studied("redox", again=True).startswith("Noted for Chemistry final.")            # it is known by now
-    assert coach.exam_topics("", "integrals, limits").startswith("Which exam") and coach.studied("waves",
-            "physics").startswith(coach.NONE[:40])
-    him.exams = him.exams[:1]
-    assert coach.studied("integrals").startswith("Noted for Calculus exam.")                      # there is only one
-    him.exams = []
-    assert coach.studied("integrals") == coach.LATER
-    storage.save(coach.STATE, {})
-
-
-def test_his_real_january(him):
-    """Five dates, two of them in the same subject."""
-    storage.save(coach.STATE, {})
-    him.exams = [{"title": t, "days": d, "ts": at("08:30", 5) + d * 86400, "timed": True} for t, d in (
-        ("Chemistry mid-term 2", 4), ("Mathematical Analysis 1 (test)", 13), ("Mathematical Analysis 1 (written)", 15),
-        ("Chemistry final (written)", 21), ("Computer Science final", 23))]
-    assert coach.exam_topics("chemistry", "acids and bases, buffers, redox").startswith("Noted for Chemistry mid-term 2. ")
-    assert coach.exam_topics("Chemistry final", "everything").startswith("Noted for Chemistry final (written). ")
-    assert coach._find("chemistry vize")["days"] == 4 and coach._find("chemistry midterm")["days"] == 4
-    assert coach._find("final")["days"] == 21
-    assert coach._find("written analysis")["days"] == 15 and coach._find("")["days"] == 4 and coach._find("physics final") is None
-    assert coach.exam_topics("mathematical analysis", "limits, derivatives").startswith("Noted for Mathematical Analysis 1 (test). ")
-    assert coach.studied("derivatives").startswith("Noted for Mathematical Analysis 1 (test). Mathematical Analysis 1 (test) is in 13 "
-                                                   "days. Done 1")
-    assert coach.studied("redox").startswith("Noted for Chemistry mid-term 2. ") and coach.studied("loops").startswith("Which exam")
-    assert coach.studied("loops", "computer science").startswith("Noted for Computer Science final. ")
-    assert coach.question().startswith("Chemistry mid-term 2: 4 gün kaldı efendim. Sırada") or "Bugün" not in coach.question()
-    him.exams = him.exams[1:]
-    assert coach.studied("limits").count("Done 2 of 2") == 1
-    storage.save(coach.STATE, {})
 
 
 def test_what_a_small_model_writes_for_a_time():
@@ -1167,32 +1048,6 @@ def test_sums_in_several_currencies(him):
     storage.save(spending.BOOK, [])
 
 
-def test_what_he_learned_goes_over_to_the_next_exam_of_the_course(him):
-    """The written part comes two days after the one at the computer: he does not begin at nothing there."""
-    storage.save(coach.STATE, {})
-    pc, written, cs = ({"title": t, "days": d, "ts": at("08:30", 5) + d * 86400, "timed": True} for t, d in (
-        ("Analysis 1 (PC)", 3), ("Analysis 1 (written)", 5), ("Computer Science", 9)))
-    him.exams = [pc, written, cs]
-    coach.exam_topics("analysis", "limits, derivatives, integrals")
-    coach.studied("limits")
-    assert "Done 1 of 3: limits" in coach._plan(written) and "topics of Analysis 1 (PC)" in coach._plan(written)
-    assert coach.in_short(him.now).count("limits") == 1                                         # not twice in every talk
-    assert "Done 1 of 2: limits" in coach.exam_topics("analysis written", "limits, series")      # a list of its own beside it
-    coach.studied("limits", "analysis PC", again=True)
-    assert "limits (again)" in coach._plan(written) and "limits (again)" in coach._plan(pc)
-    storage.save(coach.STATE, {pc["title"]: storage.load(coach.STATE, {})[pc["title"]]})
-    him.exams = [dict(written, days=1), cs]
-    assert coach.in_short(him.now).count("derivatives") == 1
-    assert "Done 1 of 3: derivatives" in coach.studied("derivatives")                           # no question which exam
-    assert set(storage.load(coach.STATE, {})) == {pc["title"], written["title"]}
-    him.exams = [cs]
-    assert "do not know its topics" in coach.exam_plan() and "None of his" in coach.exam_plan("analysis")
-    him.now += 70 * 86400
-    coach.studied("loops")
-    assert set(storage.load(coach.STATE, {})) == {cs["title"]}
-    storage.save(coach.STATE, {})
-
-
 @pytest.mark.parametrize("title, exam, subject", [
     ("Kimya sınavı", True, "chemistry"), ("Chemistry mid-term 2", True, "chemistry"), ("Matematik finali", True, "math"), ("Final exam",
             True, ""),
@@ -1203,12 +1058,6 @@ def test_what_he_learned_goes_over_to_the_next_exam_of_the_course(him):
 ])
 def test_what_is_an_exam(title, exam, subject):
     assert school._is_exam(title) is exam and school.subjects(title) == ({subject} if subject else set())
-
-
-def test_kimya_is_chemistry(him):
-    him.exams = [{"title": "Calculus exam", "days": 9, "ts": at("09:00", 14)}, {"title": "Chemistry mid-term 2", "days": 4,
-            "ts": at("09:00", 9)}]
-    assert coach._find("kimya")["days"] == 4 and coach._find("matematik sınavı")["days"] == 9 and coach._find("fizik") is None
 
 
 def test_a_plan_that_is_over_is_not_held_against_him(monkeypatch):
@@ -1222,16 +1071,6 @@ def test_a_plan_that_is_over_is_not_held_against_him(monkeypatch):
     storage.save(school.FILE, [])
     assert not activity._plan_is_over(activity._load(), at("14:00", 12))                       # he has told no date at all
     storage.save(activity.STATE, {})
-
-
-def test_the_evening_after_an_exam_is_his(him):
-    him.exams = [{"title": "Calculus exam", "days": 9, "ts": at("09:00", 14)}]
-    him.at("22:30")
-    assert coach.question()
-    him.exams = [{"title": "Chemistry mid-term 2", "days": 0, "ts": at("08:30"), "timed": True}] + him.exams
-    assert coach.question() == ""
-    him.exams[1]["days"] = 1
-    assert coach.question().startswith("Yarın Calculus exam")
 
 
 def test_he_is_not_left_asleep_before_an_exam(him, monkeypatch):
@@ -1292,20 +1131,6 @@ def test_in_seven_days_does_not_wake_him(him, monkeypatch):
     assert due(7, "08:30") and not due(7, "08:29")
     up[0] = None
     assert due(7, "08:30")
-
-
-def test_one_finished_topic_is_not_the_whole_exam(him):
-    storage.save(coach.STATE, {})
-    him.exams = [{"title": "Chemistry mid-term 2", "days": 7, "ts": at("08:30", 12)}]
-    coach.studied("redox"), coach.studied("buffers", again=True)
-    for said in (coach.exam_plan(), coach.in_short(him.now)):
-        assert "finished redox; to repeat buffers" in said and "What else it covers you do not know" in said
-    coach.exam_topics("", "redox, buffers, kinetics")
-    assert "Done 1 of 3: redox. Today's share is done. After that: kinetics, buffers (again)." in coach.exam_plan()
-    assert "do not know" not in coach.exam_plan()
-    coach.studied("buffers, kinetics")
-    assert "Nothing new is left" in coach.exam_plan()
-    storage.save(coach.STATE, {})
 
 
 def test_public_holidays(him, monkeypatch):

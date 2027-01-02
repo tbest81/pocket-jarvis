@@ -59,6 +59,22 @@ def test_neither_music_nor_a_goodbye_leaves_him_listening(m):
     assert not m.STATE["follow"] and m.spoken[-1] == "Anytime, sir."
 
 
+def test_thanked_at_the_end_he_does_it_and_listens_no_longer(m, monkeypatch):
+    """2 Jan: "O kadar bilmiyoruz, Jarvis. Teşekkürler şimdilik.", and he listened on until he was thanked once more."""
+    for text, listens in (("Yarın 10'da uyandır. Teşekkürler Jarvis.", False), ("Yarın 10'da uyandır.", True)):
+        monkeypatch.setattr(m, "transcribe", lambda audio, wake=False, text=text: text)
+        m._carry_out(*m._understood(np.full(2 * m.SR, .1, dtype="float32"), 3, False))
+        assert m.STATE["follow"] is listens and m.spoken[-1] == "Fine, sir.", text
+    assert m.STATE["follow_until"] - time.time() < 4.1                                          # unthanked it is over after four seconds
+
+
+@pytest.mark.parametrize("like, taken", [(.53, True), (.3, False), (None, False)])
+def test_two_words_are_enough_when_it_is_surely_him(m, monkeypatch, like, taken):
+    monkeypatch.setattr(m.voice_id, "talk", lambda sound: like)
+    monkeypatch.setattr(m, "transcribe", lambda audio, wake=False: "Hatırlatmalarım ne?")
+    assert bool(m._understood(np.full(2 * m.SR, .1, dtype="float32"), 3, False)) is taken
+
+
 def waits(m, scores):
     """wait_for_wake() with these scores, one per frame of 80 ms; then listening is switched off. -> (woken?, frames it looked at)"""
     seen = []

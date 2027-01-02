@@ -24,7 +24,7 @@ import urllib.request
 BOT = "http://127.0.0.1:8765"
 DATA = "/home/jarvis/jarvis-data"
 RESTORE = ["history.json", "archive.jsonl", "memory.txt", "current_doc.json", "reminders.json", "tasks.json",
-           "price_alerts.json", "shopping.json", "manners.json", "mind.json", "coach.json", "spending.json"]
+           "price_alerts.json", "shopping.json", "manners.json", "mind.json", "spending.json"]
 RESULTS = []
 REPLIES = []          # every reply of the current test; an error reply fails the test whatever else it checks
 ERROR_MARKERS = ("something went wrong", "brain error", "set-up is broken", "cannot reach my language model",

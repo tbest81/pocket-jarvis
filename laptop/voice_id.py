@@ -28,6 +28,7 @@ RECORDING = os.path.join(DATA, "room-test.npz")
 OFF = os.path.join(DATA, "any-voice.txt")        # there while everybody may call (right click on the window)
 LIMIT = 0.50                                     # a call less like his than this is not his
 SURELY, KEEP = 0.55, 40                          # from here on a call is learned from; so many of the newest are kept
+SURELY_HIM = 0.4                                # his own words after an answer have 0.41 to 0.74
 NOT_HIM = 0.25                                   # what is said after an answer, without a call: songs reach 0.20, other people about 0.3
 LEAST, ENOUGH = 1.0, 5                           # seconds of speech that can be compared; calls that make a profile
 _model, _him = [None], [None]

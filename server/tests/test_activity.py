@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from jarvis import brain, config, registry, storage  # noqa: E402
 from jarvis.skills import activity as ac  # noqa: E402
-from jarvis.skills import coach, manners, school, window  # noqa: E402
+from jarvis.skills import manners, school, window  # noqa: E402
 
 EXAM = [{"title": "Chemistry mid-term 2 exam", "days": 10, "ts": 0}]
 
@@ -398,16 +398,7 @@ def test_the_evening_summary_comes_once(day):
     day.tick()
     day.tick()
     assert len(day.told) == 2 and day.told[1].startswith("🌙 Bugün bilgisayarda en az 2 sa 31 dk oturdunuz efendim: 2 sa 31 dk ders.")
-    assert day.told[1].endswith(
-        "Chemistry mid-term 2 exam: 10 gün kaldı efendim. Bugün neyi bitirdiniz?")
-
-
-def test_what_he_has_told_already_is_not_asked_in_the_evening(day):
-    day.did(("20:00", "22:20", "study", "Lecture 12.pdf"))
-    coach._change(EXAM[0], lambda rows, _: rows.append({"name": "redox", "done": day.now, "again": False}))
-    day.now = at("22:40")
-    day.tick()
-    assert len(day.told) == 1 and day.told[0].endswith("En yakın sınav: Chemistry mid-term 2 exam, 10 gün kaldı.")
+    assert day.told[1].endswith("En yakın sınav: Chemistry mid-term 2 exam, 10 gün kaldı.")
 
 
 def test_an_empty_day_has_no_summary(day, monkeypatch):

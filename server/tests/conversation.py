@@ -17,8 +17,7 @@ import selftest
 
 BOT = "http://127.0.0.1:8765"
 DATA = "/home/jarvis/jarvis-data"
-KEEP = ["history.json", "archive.jsonl", "memory.txt", "tasks.json", "shopping.json", "manners.json", "mind.json", "coach.json",
-        "spending.json"]
+KEEP = ["history.json", "archive.jsonl", "memory.txt", "tasks.json", "shopping.json", "manners.json", "mind.json", "spending.json"]
 SAYS = [  # (where, what): None typed on WhatsApp, "pc-voice" aloud at the laptop, "call" on the phone
     (None, "selam naber"), (None, "where am i"), (None, "where is the nearest market, is it open now"),
     (None, "sütüm bitmiş ekmek de lazım"), (None, "what do i need to buy"), (None, "ekmeği aldım"),

@@ -394,7 +394,6 @@ def nudge(st, now):
 
 
 def _tick(ctx, now):
-    from . import coach
     st = _load()
     today = _day(now)
     clock = datetime.datetime.fromtimestamp(now, config.TZ).strftime("%H:%M")
@@ -408,24 +407,19 @@ def _tick(ctx, now):
         text = evening(st, now)
         if text and manners.say(ctx.notify, "evening", text, now):
             _change(lambda s: s.update(evening=today))
-            if text.endswith("?"):
-                coach.has_asked(now)
 
 
 def evening(st, now):
-    """His day in a few words, and what he got done for the next exam. "" when there is nothing to tell or to ask."""
-    from . import coach
-    day, ask = _day(now), coach.question(now)
+    """His day at the laptop in a few words, and how long it is to the next exam. "" when there is nothing to tell."""
+    day, tr = _day(now), manners.in_turkish()
     rows = totals(spans(day, st)) if st["on"] and seen(day, st)[1] else {}
-    if sum(rows.values()) < 30 * 60 and not ask:
+    if sum(rows.values()) < 30 * 60:
         return ""
-    told, tr = "", manners.in_turkish()
-    if sum(rows.values()) >= 30 * 60:
-        long, some = (_long, SAID) if tr else (_hours, {})
-        parts = ["%s %s" % (long(v), some.get(k) or _plain(k)) for k, v in rows.items() if v >= 300][:4]
-        told = ("🌙 Bugün bilgisayarda %s oturdunuz efendim: %s." if tr else "🌙 You were at the laptop for %s today, sir: %s.") % (
-            ("en az " if tr else "at least ") * any(from_when(day, st)) + long(sum(rows.values())), ", ".join(parts))
-    return "\n".join(x for x in (told, ask or _exam_words().strip()) if x)
+    long, some = (_long, SAID) if tr else (_hours, {})
+    parts = ["%s %s" % (long(v), some.get(k) or _plain(k)) for k, v in rows.items() if v >= 300][:4]
+    told = ("🌙 Bugün bilgisayarda %s oturdunuz efendim: %s." if tr else "🌙 You were at the laptop for %s today, sir: %s.") % (
+        ("en az " if tr else "at least ") * any(from_when(day, st)) + long(sum(rows.values())), ", ".join(parts))
+    return "\n".join(x for x in (told, _exam_words().strip()) if x)
 
 
 def _hours(seconds):
