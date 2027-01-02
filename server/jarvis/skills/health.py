@@ -115,9 +115,10 @@ def _check_telegram():
 
 
 def _check_model():
-    fails = events.since(1800, "model")
-    if len(fails) >= 3 and fails[-1][0] > events.last_ok("model"):
-        return {"model": "Gemini has not answered %d times in the last 30 min (Google busy or quota used up)"
+    """Only what lasts: a minute with too many questions is over before he has read it, and then he has been told already (2 Jan)."""
+    fails = events.since(3600, "model")
+    if len(fails) >= 3 and fails[-1][0] - fails[0][0] > 900 and fails[-1][0] > events.last_ok("model"):
+        return {"model": "Gemini has not answered %d times in the last hour (Google busy or quota used up)"
                 % len(fails)}
     return {}
 

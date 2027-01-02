@@ -240,7 +240,7 @@ def test_his_answer_is_understood_as_one(him, monkeypatch):
     ("Very well, I'll be quiet, sir.", True), ("Tamam efendim, bir daha sormam.", True), ("I won't ask again, sir.", True),
     ("It will be quiet outside tonight, sir.", False), ("You won't need a coat, sir.", False)])
 def test_a_promise_to_be_quiet_needs_the_deed(him, said, wrong):
-    assert bool(brain._violation("leave me alone", said, [])) is wrong and not brain._violation("leave me alone", said, ["be_quiet"])
+    assert bool(brain._violation("hm", said, [])) is wrong and not brain._violation("hm", said, ["be_quiet"])
 
 
 def test_the_language_he_writes_in(him):
@@ -1016,6 +1016,19 @@ def test_numbers_and_words_for_tasks_and_reminders(him):
     assert reminders.cancel_reminder("").endswith("No pending reminders.") and reminders.list_reminders() == "No pending reminders."
     for name in (reminders.REM, reminders.TASKS):
         storage.save(name, [])
+
+
+@pytest.mark.parametrize("text, answers, told", [
+    ("bana bugün bi şey sorma ya", ["Emredersiniz, sir.", "Peki, sir."], "Peki, sir."),
+    ("leave me alone", ["Fine, sir."] * 2, "Very well, sir.")])
+def test_he_is_left_alone_whatever_the_model_does(him, monkeypatch, text, answers, told):
+    """2 Jan: it said "as you wish", called nothing, and would have gone on asking."""
+    storage.save(manners.STATE, {})
+    left = list(answers)
+    monkeypatch.setattr(llm, "run", lambda contents, **k: llm.Result(left.pop(0), [], "m"))
+    assert brain.ask(text, store=False) == told and not left
+    assert manners._load()["quiet"] > him.now + 2 * 3600
+    storage.save(manners.STATE, {})
 
 
 def test_one_exam_in_two_languages(him):

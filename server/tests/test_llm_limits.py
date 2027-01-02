@@ -32,7 +32,8 @@ class Models:
 @pytest.fixture
 def fake():
     saved = llm._client, dict(llm._resting), config.QUOTA_REST, config.MODEL_WAIT
-    llm._resting.clear()
+    for kept in (llm._resting, llm._rests, llm._asked_at, llm._slow, llm._told):
+        kept.clear()
 
     def use(behaviour):
         m = Models(behaviour)
@@ -41,7 +42,8 @@ def fake():
 
     yield use
     llm._client = saved[0]
-    llm._resting.clear()
+    for kept in (llm._resting, llm._rests, llm._asked_at, llm._slow, llm._told):
+        kept.clear()
     llm._resting.update(saved[1])
     config.QUOTA_REST, config.MODEL_WAIT = saved[2], saved[3]
 
@@ -82,6 +84,62 @@ def test_all_models_resting_still_tries_them(fake):
         with pytest.raises(llm.LLMUnavailable):
             ask()
     assert m.calls.count("a") == 2                         # never left with nothing to ask
+
+
+def limit(per, delay):
+    """As Google writes it (the library puts the whole answer into the error)."""
+    return RuntimeError("429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota. Please retry in "
+                        "%ss.', "
+                        "'details': [{'violations': [{'quotaId': 'GenerateRequestsPer%sPerProjectPerModel-FreeTier'}]}, "
+                        "{'retryDelay': '%ss'}]}}" % (delay, per, delay))
+
+
+@pytest.mark.parametrize("msg, times, secs", [
+    (str(limit("Minute", 23)), 0, 24), (str(limit("Minute", "0.4")), 0, 3), (str(limit("Day", 23)), 0, 600),
+            ("429 Please retry in 1m5.5s", 0, 66.5),
+    ("429 RESOURCE_EXHAUSTED", 0, 60), ("429 RESOURCE_EXHAUSTED", 2, 240), ("429 RESOURCE_EXHAUSTED", 99, 600)])
+def test_how_long_a_model_rests(msg, times, secs):
+    """2 Jan: the limit of a minute put both small models aside for ten, and he heard "Google is not answering" for five."""
+    assert llm._how_long(msg, times) == secs
+
+
+def test_the_limit_of_a_minute_is_waited_for(fake, monkeypatch):
+    monkeypatch.setattr(llm, "_how_long", lambda msg, times: 0.3)
+    m = fake({"a": limit("Minute", 1), "b": limit("Minute", 1)})
+    with pytest.raises(llm.LLMUnavailable) as e:                                 # whoever does not wait is told for how long
+        llm.run(["hi"], models=["a", "b"], deadline_s=10, system="s", tools=[])
+    assert 0 < e.value.again <= 0.3
+    slept = []
+
+    def sleep(s, real=time.sleep):
+        slept.append(s)
+        m.behaviour.update(a=0)
+        real(s)
+    monkeypatch.setattr(llm.time, "sleep", lambda s: sleep(s) if s else None)
+    assert llm.run(["hi"], models=["a", "b"], deadline_s=10, system="s", tools=[], patience=5).text == "answer from a" and len(slept) == 1
+
+
+def test_the_limit_of_the_day_is_not_waited_for(fake):
+    fake({"a": limit("Day", 20), "b": limit("Day", 20)})
+    t0 = time.monotonic()
+    with pytest.raises(llm.LLMUnavailable) as e:
+        llm.run(["hi"], models=["a", "b"], deadline_s=10, system="s", tools=[], patience=40)
+    assert e.value.again == 0 and time.monotonic() - t0 < 1
+
+
+def test_a_model_whose_minute_is_over_joins_while_another_hangs(fake):
+    m = fake({"a": 0, "b": 3})
+    llm._resting["a"] = time.monotonic() + 0.4
+    t0 = time.monotonic()
+    assert llm.run(["hi"], models=["a", "b"], deadline_s=10, system="s", tools=[], hedge_after=0.1).text == "answer from a"
+    assert m.calls == ["b", "a"] and 0.3 < time.monotonic() - t0 < 1.5
+
+
+def test_the_questions_of_a_minute_are_shared_out(fake):
+    m = fake({"a-lite": 0, "b-lite": 0})
+    for _ in range(llm.A_MINUTE + 3):
+        llm.run(["hi"], models=llm.quick(["a-lite", "b-lite"]), deadline_s=10, system="s", tools=[])
+    assert m.calls == ["a-lite"] * llm.A_MINUTE + ["b-lite"] * 3
 
 
 def test_slow_step_gives_up_after_model_wait(fake):

@@ -7,7 +7,8 @@ main.py              loads the skills, starts their background jobs, serves the 
 jarvis/config.py     settings (all personal values come from DATA/.env), model chains, time limits
 jarvis/api.py        local HTTP API: POST /ask, GET /status (laptop HUD), plus routes added by skills
 jarvis/brain.py      one question -> one answer: direct commands, prompt, model + tools, honesty checks, history
-jarvis/llm.py        Gemini: racing several models, skipping models whose quota ran out, our own tool loop; a request that is never
+jarvis/llm.py        Gemini: racing several models, skipping models whose quota ran out (the one of a day for ten minutes, the one of a
+                     minute for as long as Google says: a typed question waits for it), our own tool loop; a request that is never
                      answered ends after 100 s (the library itself would wait for ever); a broken connection or half an answer
                      means the next model, only a request Google refuses is an error of ours
 jarvis/prompt.py     the single system prompt, built in a fixed order from the persona, rules, skills and memory

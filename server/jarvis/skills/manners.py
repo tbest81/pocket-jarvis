@@ -233,6 +233,24 @@ def NOW():
     return " ".join(out)
 
 
+# What can mean nothing else. 2 Jan: "bana bugün bi şey sorma ya" was answered "as you wish", and nothing was noted.
+_LEAVE_ME = re.compile(
+    r"\b(?:leave me alone|be quiet|shut up|stop (?:asking|messaging|texting|nudging|bothering|disturbing) me|"
+    r"do(?:n['’]?t| not) (?:bother|disturb|text|message|nudge) me|do(?:n['’]?t| not) ask me (?:any ?(?:thing|more)|again)|"
+    r"(?:sus|susar m[ıi]s[ıi]n|sessiz ol|rahat b[ıi]rak|rahats[ıi]z etme)\b(?! (?:diye|dedi))|"
+    r"(?:bug[üu]n|bi(?:r)? ?daha|art[ıi]k|[şs]u ?an|bi(?:r)? s[üu]re|sabah|ak[şs]am)\b(?: \w+){0,3} (?:sorma|yazma|konu[şs]ma)\b)", re.I)
+
+
+def INSTEAD(text):
+    """The model has twice only said that it will be quiet."""
+    if not _LEAVE_ME.search(text):
+        return None
+    from .. import brain
+    be_quiet(12 if re.search(r"bug[üu]n|today", text, re.I) else 3)
+    return "Peki, sir." if brain.in_turkish(text) else "Very well, sir."
+
+
+MUST = [(_LEAVE_ME, "be_quiet")]
 TOOLS = [be_quiet, speak_again]
 RULE = (
     "SPEAKING UNASKED: a few times a day you write to him by yourself (how something went, a hint, a nudge). When he shows in any "

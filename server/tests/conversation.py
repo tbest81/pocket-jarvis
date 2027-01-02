@@ -13,6 +13,8 @@ import sys
 import time
 import urllib.request
 
+import selftest
+
 BOT = "http://127.0.0.1:8765"
 DATA = "/home/jarvis/jarvis-data"
 KEEP = ["history.json", "archive.jsonl", "memory.txt", "tasks.json", "shopping.json", "manners.json", "mind.json", "coach.json",
@@ -71,13 +73,17 @@ def main():
     took = []
     try:
         for via, text in SAYS:
-            t0 = time.time()
-            try:
-                reply = ask(text, via)
-            except Exception as e:
-                reply = "### " + str(e)[:150]
+            for again in (True, False):
+                selftest.breathe()
+                t0 = time.time()
+                try:
+                    reply = ask(text, via)
+                except Exception as e:
+                    reply = "### " + str(e)[:150]
+                if not (again and selftest.no_answer(reply)):
+                    break
+                time.sleep(60)
             took.append(time.time() - t0)
-            time.sleep(3)                                     # Google counts the questions of a minute: he would never ask that fast
             print("%-5s %s\n %4.1fs  %s\n        [%s]\n" % ({"pc-voice": "PC", "call": "TEL"}.get(via, "WA"), text, took[-1],
                                                           reply.replace("\n", "\n        "), used(t0)), flush=True)
     finally:

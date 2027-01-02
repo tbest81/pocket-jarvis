@@ -10,6 +10,7 @@
     CLAIMS    [(compiled regex, {tool names})]  "the reply says X happened" -> one of these tools must have run
     READS     {tool names} that only look something up: after them alone nothing was "added" or "set"
     LIVE      compiled regex: questions that must be answered with a fresh tool call
+    MUST      [(compiled regex, tool name)]  he says this -> the tool has to run, or the answer does not count
     SHOWS     {tool names} that put his screen before the model: "Spotify is playing" is then no claim that Jarvis did it
     INSTEAD   fn(text) -> reply or None: does what he asks for when the model has twice only said that it does
     ROUTES    {"POST /path": handler(request_dict) -> response_dict}   extra HTTP endpoints
@@ -60,12 +61,13 @@ NOWS, NOTES = [], []
 AHEAD = []
 SHOWS, READS = set(), {"recent_alerts", "bingx_market", "bingx_trade_status", "bingx_risk", "copy_trades"}
 TOOLS, RULES, COMMANDS, CLAIMS, LIVE, ROUTES, STATUS = [], [], [], [], [], {}, {}
+MUST = []
 
 
 def load(names=None):
     """(Re)load the skills; safe to call again (everything is rebuilt from scratch)."""
     from . import brain, memory, notify
-    del skills[:], NOWS[:], NOTES[:], AHEAD[:], TOOLS[:], RULES[:], COMMANDS[:], CLAIMS[:], LIVE[:]
+    del skills[:], NOWS[:], NOTES[:], AHEAD[:], TOOLS[:], RULES[:], COMMANDS[:], CLAIMS[:], LIVE[:], MUST[:]
     ROUTES.clear()
     STATUS.clear()
     SHOWS.clear()
@@ -90,6 +92,7 @@ def load(names=None):
         READS.update(getattr(mod, "READS", ()), (tool.__name__ for _, tool in getattr(mod, "AHEAD", [])))
         COMMANDS.extend(getattr(mod, "COMMANDS", []))
         CLAIMS.extend(getattr(mod, "CLAIMS", []))
+        MUST.extend(getattr(mod, "MUST", []))
         if getattr(mod, "LIVE", None) is not None:
             LIVE.append(mod.LIVE)
         ROUTES.update(getattr(mod, "ROUTES", {}))

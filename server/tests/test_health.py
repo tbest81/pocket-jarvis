@@ -208,11 +208,12 @@ def test_a_trading_key_that_is_no_longer_taken_is_found_before_the_next_trade(cl
 
 
 def test_model_outage_needs_three_failures_and_clears_on_success(clean):
-    events.record("model", "busy")
-    events.record("model", "busy")
-    assert "model" not in health.problems()
-    events.record("model", "busy")
-    assert "3 times" in health.problems()["model"]
+    for _ in range(5):
+        events.record("model", "busy")
+    assert "model" not in health.problems()                                    # a busy minute is no outage (2 Jan)
+    with events._lock:
+        events._events[0] = (time.time() - 1000, *events._events[0][1:])
+    assert "5 times" in health.problems()["model"]
     time.sleep(0.01)
     events.ok("model")
     assert "model" not in health.problems()

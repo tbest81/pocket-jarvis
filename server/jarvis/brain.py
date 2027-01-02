@@ -66,6 +66,11 @@ HONEST_FAIL = "I am sorry, sir, I could not actually do that just now. Please as
 HONEST_FAIL_TR = "Kusura bakmayın, sir, bunu şu an yapamadım. Birazdan tekrar söyler misiniz?"
 BRAIN_DOWN = "Forgive me, sir, Google is not answering me just now. Ask me again in a minute."
 BRAIN_DOWN_TR = "Kusura bakmayın, sir, Google şu an bana cevap vermiyor. Bir dakika sonra tekrar sorun."
+TOO_FAST = "That was quicker than Google lets me think, sir. Give me %d seconds and ask again."
+TOO_FAST_TR = "Google'ın izin verdiğinden hızlı gittik, sir. %d saniye sonra tekrar yazar mısınız?"
+# In the history such an answer must not pass for a deed. 2 Jan: "wake me at nine" got none, and later he heard of "the call you asked for".
+_UNDONE = tuple(x.split("%")[0].split(", sir")[0] for x in (HONEST_FAIL, HONEST_FAIL_TR, BRAIN_DOWN, TOO_FAST, TOO_FAST_TR))
+NOTHING_DONE = " (You did not get to this: nothing was set, added or looked up.)"
 
 
 def needs_thinking(text):
@@ -141,7 +146,8 @@ def _contents(text, doc_part=None):
     recent = [r for i, r in enumerate(rows) if i not in said and i + 1 not in said][-(config.HISTORY_MESSAGES - 1):]
     while recent and recent[0][0] == "model":
         recent.pop(0)
-    contents = [llm.content(r, t) for r, t in recent] + [llm.content("user", text)]
+    contents = [llm.content(r, t + NOTHING_DONE if r == "model" and t.startswith(_UNDONE) else t) for r, t in recent]
+    contents.append(llm.content("user", text))
     if doc_part is not None:
         contents[-1].parts.insert(0, doc_part)
     return contents
@@ -222,6 +228,9 @@ def _violation(question, reply, called):
         if rx.search(reply) and not (called & tools):
             return "claim", "claims an action without calling " + "/".join(sorted(tools)) if tools else (
                 "says you changed how you work, which nothing in this chat can do")
+    for rx, tool in registry.MUST:
+        if rx.search(question) and tool not in called:
+            return "claim", "does not do what he asks for: call %s" % tool
     if not called - registry.READS and any(_YAPTIM.search(s) and not claims.LONG_AGO.search(s) for s in claims.sentences(reply)):
         return "claim", "says in Turkish that something was done, without calling a tool that does it"
     if not called - registry.READS and _KEPT.search(reply) and (_TO_KEEP.search(question) or memory.ASKED.search(question)):
@@ -255,19 +264,20 @@ def _generate(contents, deep, spoken_to=False):
     joining later as backups; if a fast model ends up answering, the strong ones rest for a while.
     spoken_to: he stands there and waits, so the fast models join after the first strong one (not for the MARKET)."""
     system, step = prompt.build(registry.rules()), SPOKEN_WAIT if spoken_to else None
+    patience = config.PATIENCE if CURRENT.get("via") is None else 5
     if deep and time.time() >= _strong_rest_until[0]:
         # two strong models first, then the fast ones join: a stalled strong chain costs at most ~8 s, spoken ~4 s
         fast = [m for m in llm.quick(config.FAST_MODELS) if m not in config.STRONG_MODELS]
         first = 1 if spoken_to else 2             # (30 Dec: "what's your opinion?" was answered after ten seconds)
         chain = config.STRONG_MODELS[:first] + fast + config.STRONG_MODELS[first:]
         res = llm.run(contents, models=chain, deadline_s=config.FAST_DEADLINE, system=system, tools=registry.TOOLS,
-                      hedge_after=config.SPOKEN_HEDGE if spoken_to else config.DEEP_HEDGE, step_s=step)
+                      hedge_after=config.SPOKEN_HEDGE if spoken_to else config.DEEP_HEDGE, step_s=step, patience=patience)
         if res.model not in config.STRONG_MODELS and not spoken_to:
             _strong_rest_until[0] = time.time() + config.STRONG_REST
             log("brain", "strong models too slow (%s answered); strong rest %d min" % (res.model, config.STRONG_REST // 60))
         return res
     return llm.run(contents, models=llm.quick(config.FAST_MODELS), deadline_s=config.FAST_DEADLINE,
-                   system=system, tools=registry.TOOLS, hedge_after=config.CHAT_HEDGE, step_s=step)
+                   system=system, tools=registry.TOOLS, hedge_after=config.CHAT_HEDGE, step_s=step, patience=patience)
 
 
 # 24 Dec: spoken to on the laptop, the model said "we are talking on WhatsApp": both send the same /ask
@@ -484,7 +494,8 @@ def _ask(text, store, doc_part, via):
     except llm.LLMUnavailable as e:
         log("brain", "no model answered:", e)
         events.record("model", str(e))
-        reply = BRAIN_DOWN_TR if in_turkish(text) else BRAIN_DOWN
+        secs = int(-(-e.again // 5) * 5)                                       # in round numbers
+        reply = (TOO_FAST_TR if in_turkish(text) else TOO_FAST) % secs if secs else BRAIN_DOWN_TR if in_turkish(text) else BRAIN_DOWN
     except llm.LLMBadRequest:
         reply = "Something in my set-up is broken (the request was rejected), sir. I have logged it."
     except Exception as e:

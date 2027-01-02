@@ -343,6 +343,18 @@ def test_whether_the_tools_did_it_is_noticed(monkeypatch):
         False, True, False, False, True]
 
 
+def test_an_unanswered_question_is_no_deed_later(monkeypatch):
+    storage.save(brain.HIST, [])
+
+    def nobody(contents, **k):
+        raise llm.LLMUnavailable("429", 22.4)
+    monkeypatch.setattr(llm, "run", nobody)
+    assert "25 seconds" in brain.ask("call me at nine") and "25 saniye" in brain.ask("yarın 9 da beni uyandır")
+    told = [c.parts[0].text for c in brain._contents("did you call me") if c.role == "model"]
+    assert len(told) == 2 and all(t.endswith(brain.NOTHING_DONE) for t in told)
+    storage.save(brain.HIST, [])
+
+
 def test_a_look_at_the_list_does_not_make_it_done():
     """cancel_reminder found nothing, list_reminders worked, and the model said "Cancelled, sir."."""
     def res(reply, *did):

@@ -28,7 +28,23 @@ RESTORE = ["history.json", "archive.jsonl", "memory.txt", "current_doc.json", "r
 RESULTS = []
 REPLIES = []          # every reply of the current test; an error reply fails the test whatever else it checks
 ERROR_MARKERS = ("something went wrong", "brain error", "set-up is broken", "cannot reach my language model",
-                 "could not actually do that", "traceback", "tool failed")
+                 "could not actually do that", "traceback", "tool failed",
+                 "google is not answering", "google şu an bana cevap vermiyor",
+                 "quicker than google", "izin verdiğinden hızlı")
+NO_ANSWER = ERROR_MARKERS[-4:]
+PACE = 8              # questions in a minute: Google counts, and each one is two or three requests to it (2 Jan: 25 at once were too many)
+_asked = []
+
+
+def breathe():
+    """Waits until this question is no more than the eighth of the last minute."""
+    while len(_asked) >= PACE and time.time() - _asked[-PACE] < 60:
+        time.sleep(1)
+    _asked.append(time.time())
+
+
+def no_answer(reply):
+    return any(x in reply.lower() for x in NO_ANSWER)
 
 
 # ---------------------------------------------------------------- helpers
@@ -40,8 +56,14 @@ def http(path, body=None, timeout=90):
 
 
 def ask(text, timeout=90):
-    t0 = time.time()
-    reply = http("/ask", {"text": text}, timeout).get("reply", "")
+    for again in (True, False):
+        breathe()
+        t0 = time.time()
+        reply = http("/ask", {"text": text}, timeout).get("reply", "")
+        if not (again and no_answer(reply)):
+            break
+        print("      ... Google says: too many questions, going on in a minute", flush=True)
+        time.sleep(60)
     REPLIES.append(reply)
     return reply, time.time() - t0
 
@@ -340,7 +362,6 @@ def main():
             if only and name not in only:
                 continue
             del REPLIES[:]
-            time.sleep(3)                     # Google counts the questions of a minute: nobody would ask that fast
             try:
                 t()
             except Exception as e:

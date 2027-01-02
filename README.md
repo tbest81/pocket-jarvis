@@ -55,7 +55,8 @@ parts I find most interesting:
 
 - **Racing models instead of waiting.** The free Gemini tier is often slow or "busy". Each request starts on the
   first model; if it has not answered within 2.5 s the next model joins, and the first good answer wins. A model
-  whose quota is used up is skipped for 10 minutes. One step never waits more than 25 s.
+  whose quota of the day is used up is skipped for 10 minutes; at the limit of a minute it is skipped for as long as Google says, and what I
+  typed waits for it instead of being turned away. One step never waits more than 25 s.
 - **Tools run exactly once.** Gemini only *asks* for tool calls; my own loop runs each one once and hands back the
   result, so racing two models can never, say, set the same alarm twice.
 - **It may not claim what it did not do.** If a reply says "I've set the reminder" but no reminder tool ran, or
