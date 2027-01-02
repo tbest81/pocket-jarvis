@@ -10,7 +10,7 @@
     CLAIMS    [(compiled regex, {tool names})]  "the reply says X happened" -> one of these tools must have run
     READS     {tool names} that only look something up: after them alone nothing was "added" or "set"
     LIVE      compiled regex: questions that must be answered with a fresh tool call
-    MUST      [(compiled regex, tool name)]  he says this -> the tool has to run, or the answer does not count
+    MUST      [(compiled regex, {tool names})]  he says this -> the tool has to run, or the answer does not count
     SHOWS     {tool names} that put his screen before the model: "Spotify is playing" is then no claim that Jarvis did it
     INSTEAD   fn(text) -> reply or None: does what he asks for when the model has twice only said that it does
     ROUTES    {"POST /path": handler(request_dict) -> response_dict}   extra HTTP endpoints

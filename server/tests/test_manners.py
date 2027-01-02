@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from jarvis import brain, config, holidays, llm, registry, storage  # noqa: E402
+from jarvis import paid, brain, config, holidays, llm, registry, storage  # noqa: E402
 from jarvis.skills import activity, coach, foresight, life, mail, manners, mind, phone, reminders  # noqa: E402
 from jarvis.skills import school, shopping, spending, welcome, where, window  # noqa: E402
 
@@ -755,7 +755,7 @@ def test_a_broken_part_of_the_day_hides_nothing_else(him, monkeypatch):
             ["studied"], False),
     ("görevlerime yaz: çamaşır", "Görevlerinize not aldım, sir.", ["list_tasks"], True)])
 def test_what_needs_a_tool_and_what_he_just_keeps_in_mind(him, said, reply, called, wrong):
-    assert bool(brain._violation(said, reply, called)) is wrong
+    assert ((brain._violation(said, reply, called) or [""])[0] == "claim") is wrong
 
 
 @pytest.mark.parametrize("answer", [5, "no json", [1], {"new": 5}, {"new": [5, None]}, {"over": 3}, {"new": None, "over": None}, "", "null",
@@ -1091,6 +1091,63 @@ def test_a_date_with_the_wrong_year(him):
         school.add_date(t, (datetime.date.today() + datetime.timedelta(days=9)).isoformat())
     assert school.remove_date("chemistry") == "Removed: Chemistry."                       # the one of exactly this name
     storage.save(school.FILE, [])
+
+
+@pytest.mark.parametrize("said, want", [
+    ("markete 5 euro para verdim.", (5, "market", "today")), ("kahveye 2,50 euro verdim", (2.5, "kahve", "today")),
+    ("dün yemeğe 12 euro ödedim", (12, "yemek", "yesterday")), ("netflix'e 23.40€ verdim", (23.4, "netflix", "today")),
+    ("5 euro markete verdim", (5, "market", "today")), ("markete yirmi beş euro verdim", (25, "market", "today")),
+    ("berber 15 euro tuttu", (15, "berber", "today")), ("otobüs biletine 2 euro verdim", (2, "otobüs bileti", "today")),
+    ("markete 1.200 tl verdim", (1200, "market", "today")), ("I paid 12.50 euros for lunch yesterday", (12.5, "lunch", "yesterday")),
+    ("20 euro harcadım", (20, "", "today")), ("i spent $5 on coffee", (5, "coffee", "today")),
+    ("i paid 3 times", None), ("ona 5 euro verdim", None), ("bitcoine 50 dolar verdim", None), ("babam 50 euro verdi", None),
+    ("markete 5 euro verdim mi", None), ("markete 5 euro mu verdim?", None), ("bugün çok para harcadım", None), ("kahve 1.50", None)])
+def test_a_payment_read_by_the_code(said, want):
+    got = paid.read(said)
+    assert (got and (got["n"], got["what"], got["day"])) == want
+
+
+@pytest.mark.parametrize("said, want", [
+    ("yok 4 euroydu", (4, True)), ("Yok, dört euroydu.", (4, True)), ("12 değil 10 euroydu", (10, True)), ("no, it was 4 euros", (4, True)),
+    ("4 euro, not 5", (4, True)), ("pardon 21 di", (21, False)), ("yok 10 olsun", (10, False)), ("dört buçuk euroydu", (4.5, True)),
+    ("5 euro", None), ("saat 10 olsun", None), ("yok", None), ("4 euro mu?", None)])
+def test_a_correction_read_by_the_code(said, want):
+    got = paid.mends(said)
+    assert (got and (got["n"], got["sure"])) == want
+
+
+@pytest.mark.parametrize("via", [None, "pc-voice", "call"])
+def test_payments_need_no_model(him, monkeypatch, via):
+    """2 Jan, by voice: "Noted, sir", "Corrected, sir", and then "you have noted nothing this month". On WhatsApp the same day it said
+    "corrected, 4 euros in all", and the Today box still showed the 5."""
+    storage.save(spending.BOOK, []), storage.save(brain.HIST, [])
+
+    def nobody(contents, **k):
+        raise AssertionError("the model was asked")
+    monkeypatch.setattr(llm, "run", nobody)
+    say, book = lambda t: brain.ask(t, via=via), lambda: [(r["what"], r["amount"]) for r in storage.load(spending.BOOK, [])]  # noqa: E731
+    assert "market, 5 euro" in say("markete 5 euro para verdim.") and book() == [("market", 5)]
+    assert say("Yok, dört euroydu.") == "Düzelttim, sir: market, 4 euro." and book() == [("market", 4)]
+    assert say("Bu ay ne kadar harcadım?") == "Bu ay 4 euro, sir. Hepsi market." and spending.today() == "4 EUR"
+    assert say("no it was 6 euros") == "Corrected, sir: market, 6 euros." and "Bugün 8 euro" in say("kahveye 2 euro verdim")
+    assert say("yok 3") == "Düzelttim, sir: kahve, 3 euro." and book()[-1] == ("kahve", 3)
+    assert say("how much did i spend today") == "9 euros today, sir. Most of it for market, 6 euros."
+    assert say("son harcamayı sil").startswith("Sildim, sir: kahve") and book() == [("market", 6)]
+    assert "söylemediniz" in say("geçen ay ne kadar harcadım") and "Öyle bir" in say("99 euroyu sil") and book() == [("market", 6)]
+    storage.save(spending.BOOK, []), storage.save(brain.HIST, [])
+
+
+def test_what_only_the_model_understands_is_noted_all_the_same(him, monkeypatch):
+    storage.save(spending.BOOK, []), storage.save(brain.HIST, [])
+    asked = []
+    monkeypatch.setattr(llm, "run", lambda contents, **k: asked.append(contents) or llm.Result("Not ettim, sir.", [], "m"))
+    assert "30 euro" in brain.ask("arkadaşlarla yemek yedik, toplam 30 euro ödedim yani") and len(asked) == 2          # it only said so
+    assert [r["amount"] for r in storage.load(spending.BOOK, [])] == [30]
+    assert brain.ask("redoksu bitirdim sonunda") == "Anladım, sir."          # nothing noted, nothing claimed
+    assert brain.ask("yok 10 olsun") == "Anladım, sir." and spending.today() == "30 EUR"                 # an alarm
+    monkeypatch.setattr(llm, "run", lambda contents, **k: llm.Result("Düzelttim, sir.", [], "m"))
+    assert brain.ask("yok 10 olsun") == brain.HONEST_FAIL_TR
+    storage.save(spending.BOOK, []), storage.save(brain.HIST, [])
 
 
 @pytest.mark.parametrize("said, cur", [

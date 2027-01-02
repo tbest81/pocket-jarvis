@@ -45,13 +45,16 @@ def simple():
     return bool(text) and len(text.split()) <= 14 and not MORE.search(text)
 
 
-def done(tool_says, in_turkish, in_english):
-    """The answer for him, one of some, not the same twice in a row; or what the tool says, for the model, when he wants more than this."""
-    if not simple():
-        return tool_says
+def one_of(in_turkish, in_english):
+    """One of some answers in his language, not the same twice in a row."""
     some = in_turkish if turkish() else in_english
     _last[0] = random.choice([x for x in some if x != _last[0]] or some)
-    return llm.Answer(_last[0])
+    return _last[0]
+
+
+def done(tool_says, in_turkish, in_english):
+    """The answer for him; or what the tool says, for the model, when he wants more than this."""
+    return llm.Answer(one_of(in_turkish, in_english)) if simple() else tool_says
 
 
 def de(clock):

@@ -251,7 +251,7 @@ def INSTEAD(text):
     return "Peki, sir." if brain.in_turkish(text) else "Very well, sir."
 
 
-MUST = [(_LEAVE_ME, "be_quiet")]
+MUST = [(_LEAVE_ME, {"be_quiet"})]
 TOOLS = [be_quiet, speak_again]
 RULE = (
     "SPEAKING UNASKED: a few times a day you write to him by yourself (how something went, a hint, a nudge). When he shows in any "

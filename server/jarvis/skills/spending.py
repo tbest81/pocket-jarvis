@@ -8,7 +8,7 @@ import os
 import re
 import time
 
-from .. import brain, config, storage, words
+from .. import brain, config, paid, storage, words
 from ..claims import did
 from ..log import log
 
@@ -229,6 +229,136 @@ def in_short(now):
     return "Spent, as far as he told you: %s Last: %s for %s." % (_sums(now), _money(last["amount"], last["cur"]), last["what"])
 
 
+# ---------------------------------------------------------------- what the code does by itself (paid.py says why)
+def _euros(n, cur):
+    return _aloud(_money(n, cur), words.turkish())
+
+
+def _one_of(in_turkish, in_english):
+    return str(words.one_of(in_turkish, in_english))
+
+
+def _note(n, cur, what, day):
+    """Writes one payment down and says so."""
+    what = what or NOTHING
+    _change(lambda rows: _put(rows, {"t": _when(day), "amount": round(n, 2), "cur": cur, "what": what, "by": "him"}))
+    log("spending", "noted by code")
+    sum_, rows = _euros(n, cur), [r for r in _rows() if _start("today", time.time()) <= r["t"]]
+    if len(rows) > 1 and day == "today":
+        total = _aloud(_total(rows).replace(" and ", " ve " if words.turkish() else " and "), words.turkish())
+        return _one_of(["Yazdım efendim. Bugün %s oldu." % total], ["Noted, sir. That makes %s today." % total])
+    of = "" if what == NOTHING else what + ", "
+    return _one_of(["Not ettim efendim: %s%s." % (of, sum_), "Yazdım efendim: %s%s." % (of, sum_)], ["Noted, sir: %s%s." % (of, sum_)])
+
+
+class _When:
+    """Stands where a command has its regex: search(text) finds something only when it is meant, no other command's words."""
+    def __init__(self, search):
+        self.search = search
+
+
+def _paid(text):
+    got = paid.read(text)
+    return got if got and _currency(got["cur"]) and 0 < got["n"] < 100000 else None
+
+
+def _cmd_paid(text, got):
+    return _note(got["n"], _currency(got["cur"]), got["what"], got["day"])
+
+
+def _last(within):
+    last = max(_rows(), key=lambda r: r["id"], default=None)
+    return last if last and last["by"] == "him" and time.time() - last.get("made", last["t"]) < within else None
+
+
+def _mends(text):
+    """"yok 4 euroydu", right after a payment. Without a word of money ("yok 10 olsun") only when the payment was the last thing he said: it
+    may be an alarm that he moves."""
+    got = paid.mends(text)
+    last = _last(1800) if got else None
+    if not last or not 0 < got["n"] < 100000:
+        return None
+    before = next((r[1] for r in reversed(storage.load(brain.HIST, [])) if r[0] == "user"), "")
+    if not got["sure"] and not (paid.read(before) or (paid.mends(before) or {}).get("sure") or _SAYS.search(before)):
+        return None
+    new = {"amount": round(got["n"], 2), "cur": _currency(got["cur"]) if got["cur"] else last["cur"]}
+    return (new, last) if new["cur"] else None
+
+
+def _cmd_mend(text, got):
+    new, last = got
+    _change(lambda rows: [r.update(new, made=time.time()) for r in rows if r["id"] == last["id"]])
+    log("spending", "corrected by code")
+    of = "" if last["what"] == NOTHING else last["what"] + ", "
+    return _one_of(["Düzelttim efendim: %s%s." % (of, _euros(new["amount"], new["cur"]))],
+                   ["Corrected, sir: %s%s." % (of, _euros(new["amount"], new["cur"]))])
+
+
+_PERIODS = (("today", r"bug[üu]n|today", "Bugün", "today"), ("yesterday", r"d[üu]n|yesterday", "Dün", "yesterday"),
+            ("week", r"bu hafta|this week", "Bu hafta", "this week"), ("month", r"bu ay|this month", "Bu ay", "this month"),
+            ("year", r"bu (?:y[ıi]l|sene)|this year", "Bu yıl", "this year"), ("last", r"ge[çc]en ay|last month", "Geçen ay", "last month"))
+_WHEN = r"(?:%s)" % "|".join(x[1] for x in _PERIODS)
+HOW_MUCH = re.compile(r"^\W*(?:(?:jarvis|peki|so|and|ee|e)\W+)*(?:%s\W+)?(?:toplam )?(?:(?:ne kadar|ka[çc])(?: (?:para|euro|lira|tl))? "
+                      r"harcad[ıi]m|"
+                      r"how much (?:money )?(?:did|have) i (?:spen[dt]|paid|pay))(?: (?:so far|%s|toplam))*\W*$" % (_WHEN, _WHEN), re.I)
+
+
+def _cmd_how_much(text, m):
+    """The sum itself never goes through the model. 2 Jan: the notes said 5, and he was told 4."""
+    key, _, tr, en = next((x for x in _PERIODS if re.search(r"\b(?:%s)\b" % x[1], text, re.I)), _PERIODS[3])
+    now = time.time()
+    first = datetime.date.fromisoformat(config.his_day(now)).replace(day=1)
+    days = {"yesterday": config.his_day(now - 86400), "year": config.his_day(now)[:4],
+            "last": (first - datetime.timedelta(days=1)).isoformat()[:7]}
+    rows = [r for r in _rows() if (config.his_day(r["t"]).startswith(days[key]) if key in days else _start(key, now) <= r["t"] <= now)]
+    if not rows:
+        return _one_of(["%s bana bir harcama söylemediniz efendim." % tr], ["You have told me of nothing %s, sir." % en])
+    total = _aloud(_total(rows).replace(" and ", " ve " if words.turkish() else " and "), words.turkish())
+    kinds = {}
+    for r in rows:
+        kinds.setdefault((r["what"].lower(), r["cur"]), []).append(r)
+    most = max(kinds.values(), key=lambda some: (some[0]["cur"] == HOME, sum(r["amount"] for r in some)))
+    what, its = most[0]["what"], _aloud(_total(most), words.turkish())
+    if what == NOTHING:
+        return _one_of(["%s %s efendim." % (tr, total)], ["%s %s, sir." % (words.up(total), en)])
+    if len(kinds) == 1:
+        return _one_of(["%s %s efendim. Hepsi %s." % (tr, total, what)], ["%s %s, sir, all of it for %s." % (words.up(total), en, what)])
+    return _one_of(["%s %s efendim. En çok %s, %s." % (tr, total, what, its)],
+                   ["%s %s, sir. Most of it for %s, %s." % (words.up(total), en, what, its)])
+
+
+DROP = re.compile(r"^\W*(?:jarvis\W+)?(?:(?:en )?son(?:uncu)?\s+)?(?:(?:harcama|[öo]deme)(?:y[ıi]|m[ıi]|n[ıi])?|(?P<n>%s) "
+                  r"?%s(?:y?[uıi]|luk \w+)?)"
+                  r"\s+(?:sil|iptal et|geri al|[çc][ıi]kar)\W*$|"
+                  r"^\W*(?:delete|remove|undo|cancel) (?:my |the )?last (?:payment|expense|spending)\W*$" % (paid.NUM, paid.CUR), re.I)
+
+
+def _cmd_drop(text, m):
+    n, last = paid.number(m["n"]) if m["n"] else None, _last(30 * 86400)
+    hit = last if n is None else next((r for r in reversed(_rows()) if abs(r["amount"] - n) < .005), None)
+    if not hit:
+        return _one_of(["Öyle bir harcama yazmamıştım efendim."], ["I have no such payment, sir."])
+    _change(lambda rows: rows.remove(next(r for r in rows if r["id"] == hit["id"])))
+    of = "" if hit["what"] == NOTHING else hit["what"] + ", "
+    return _one_of(["Sildim efendim: %s%s." % (of, _euros(hit["amount"], hit["cur"]))],
+                   ["Gone, sir: %s%s." % (of, _euros(hit["amount"], hit["cur"]))])
+
+
+def INSTEAD(text):
+    """The model has twice only said that it noted it."""
+    got = paid.rough(text) if _SAYS.search(text) else None
+    cur = got and _currency(got[1])
+    return _note(got[0], cur, "", "yesterday" if re.search(r"\bd[üu]n\b|\byesterday\b", text, re.I) else "today") if cur else None
+
+
+class _SAYS:                                            # he says that he paid, in whatever words: then the tool has to run
+    @staticmethod
+    def search(text):
+        return bool(paid.SAYS.search(text)) and not paid.TRADING.search(text) and "?" not in text
+
+
+COMMANDS = [(_When(_paid), _cmd_paid), (_When(_mends), _cmd_mend), (HOW_MUCH, _cmd_how_much), (DROP, _cmd_drop)]
+MUST = [(_SAYS, {"spent", "not_spent"})]
 TOOLS = [spent, not_spent, spending]
 READS = {"spending"}
 _ASKS = re.compile(r"\bhow much (?:did|have) i (?:spen[dt]|paid|pay)|\bmy spending\b|\bwhat did i spend\b|"

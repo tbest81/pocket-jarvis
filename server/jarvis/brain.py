@@ -160,10 +160,13 @@ _I_DID = re.compile(r"\bI(?:'ve)?\b|^\W*(?:done|all set)\b", re.I)
 # task or a payment, claims.did wants the right one.
 _YAPTIM = re.compile(r"\b(?:kurdum|ayarlad[ıi]m|ekledim|kaydettim|sildim|iptal ettim|g[öo]nderdim|a[çc]t[ıi]m|kapatt[ıi]m|ba[şs]latt[ıi]m|"
                      r"durdurdum|olu[şs]turdum|i[şs]aretledim|hat[ıi]rlataca[ğg][ıi]m|"
-                     r"t[ıi]klad[ıi]m|de[ğg]i[şs]tirdim|tamamlad[ıi]m)\b", re.I)
+                     r"t[ıi]klad[ıi]m|de[ğg]i[şs]tirdim|tamamlad[ıi]m|d[üu]zeltti[mk]|d[üu]zeltildi|g[üu]ncelledi[mk]|"
+                     r"g[üu]ncellendi)\b|\bi(?:['’]ve| have)? (?:just )?(?:corrected|fixed|updated|changed|adjusted) "
+                     r"(?:it|that|the|your)\b", re.I)
 # ... but when he asked for it to be written down, it has to be
 _KEPT = re.compile(r"\b(?:not (?:ald[ıi]m|ettim)|akl[ıi]mda tutaca[ğg][ıi]m|"
                    r"i(?:['’]ve| have)? (?:just )?(?:noted|written|made a note))\b", re.I)
+_NOTED = re.compile(r"\bnot (?:ald[ıi]m|ettim)\b|\bnoted\b|\bwritten (?:it |that )?down\b", re.I)
 _TO_KEEP = re.compile(r"\bnot (?:al|et|d[üu][şs])\w*|\b(?:kaydet|yaz)\b|\bnote (?:this|that|it|down)|"
                       r"\bwrite (?:this|that|it) down|\bmake a note", re.I)
 # "I will let you know when it is done" with nothing started: he would wait for ever. ("... when he opens a trade" is true, though.)
@@ -194,7 +197,8 @@ _A_QUESTION = re.compile(r"\?\s*$|\b(?:ne|neler|neyim|ka[çc]\w*|hangi\w*|kim|ne
 _A_REQUEST = re.compile(r"\b(?:can|could|will|would) you\b|\bplease\b|\bl[üu]tfen\b|\w+[ae]?[ıiuü]?r m[ıiuü]s[ıiuü]n",
         re.I)     # "can you wake me?"
 _BARE = re.compile(r"^\W*(?:(?:very well|certainly|of course|tamam|sir)\W+)*(?:added|opened|cancel+ed|removed|deleted|sent|saved|set|"
-                   r"closed|booked|scheduled|paused|resumed|muted|unmuted|played|locked)(?: it)?(?: now)?\W*(?:sir)?\W*$", re.I)
+                   r"closed|booked|scheduled|paused|resumed|muted|unmuted|played|locked|corrected|fixed|updated|changed|adjusted)(?: "
+                   r"it)?(?: now)?\W*(?:sir)?\W*$", re.I)
 
 
 def asks_what(text):
@@ -228,13 +232,16 @@ def _violation(question, reply, called):
         if rx.search(reply) and not (called & tools):
             return "claim", "claims an action without calling " + "/".join(sorted(tools)) if tools else (
                 "says you changed how you work, which nothing in this chat can do")
-    for rx, tool in registry.MUST:
-        if rx.search(question) and tool not in called:
-            return "claim", "does not do what he asks for: call %s" % tool
+    for rx, tools in registry.MUST:
+        if rx.search(question) and not called & tools:
+            return "claim", "does not do what has to be done here: call " + " or ".join(sorted(tools))
     if not called - registry.READS and any(_YAPTIM.search(s) and not claims.LONG_AGO.search(s) for s in claims.sentences(reply)):
         return "claim", "says in Turkish that something was done, without calling a tool that does it"
-    if not called - registry.READS and _KEPT.search(reply) and (_TO_KEEP.search(question) or memory.ASKED.search(question)):
-        return "claim", "says that it was written down, without calling a tool that does it"
+    if not called - registry.READS and _KEPT.search(reply):
+        if _TO_KEEP.search(question) or memory.ASKED.search(question):
+            return "claim", "says that it was written down, without calling a tool that does it"
+        if _NOTED.search(reply):          # he cannot know that it was not done: once more, and then that sentence goes out (answer)
+            return "live", "says that it was noted, without a tool: call the one for it, or answer without saying so"
     if not called:
         if _BARE.search(reply):
             return "claim", "says that it is done, but no tool was called, so nothing happened"
@@ -431,6 +438,9 @@ def answer(text, doc_part=None, deep=None, via=None):
     reply2, called2 = res2.text, called + res2.called
     problem2 = _violation(text, reply2, called2) or _hides_a_failure(res2)
     if reply2 and (problem2 is None or problem2[0] == "live"):
+        if problem2 and _NOTED.search(reply2):
+            reply2 = " ".join(s for s in claims.sentences(reply2) if not _NOTED.search(s)) or (
+                "Anladım, sir." if in_turkish(text) else "I see, sir.")
         return _plain(in_language(want, reply2, text), text)
     begun = None if res.called + res2.called else registry.instead(text)
     log("brain", "still claims an action without a tool after retry -> " + ("begun by code" if begun else "honest failure"))

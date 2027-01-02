@@ -392,7 +392,9 @@ home and has not got up, he is rung out of bed, asked or not. **The coach** (`sk
 "I finished redox" goes where that topic stands, or the model is asked which exam it belongs to, never simply to the next one); what is left is
 divided by the days that are left, the last day is for repeating. What he has learned goes over to the next exam of the same course, and a
 date with nothing but the name of a course is its exam. **Spending** (`skills/spending.py`): what he says, and mails of his bank that
-are clearly a payment with one single amount; the same amount said and mailed within two days is one payment. **When he comes back**
+are clearly a payment with one single amount; the same amount said and mailed within two days is one payment. A plain payment, its
+correction ("no, it was 4 euros") and the question for the sum never go to the model (`paid.py` reads them): it said "corrected" and had
+corrected nothing. **When he comes back**
 (`skills/welcome.py`): `/status` has a line for the window once after 45 minutes away; told aloud only when he asks.
 
 **Small deeds** (`words.py`). After a reminder, a thing for the shop, a task or a payment the answer is written in the code and goes out at
