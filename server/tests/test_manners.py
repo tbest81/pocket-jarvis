@@ -199,7 +199,7 @@ def test_not_now(him):
     manners.speak_again()
     assert him.say()
     for wrong in ("x", None, -5, float("nan"), float("inf"), 1e12):
-        assert "say nothing unasked" in manners.be_quiet(wrong)
+        assert "write nothing by yourself" in manners.be_quiet(wrong)
 
 
 @pytest.mark.parametrize("about", ["trades", "işlem bildirimleri", "price alerts", "banka mailleri"])
@@ -1029,6 +1029,31 @@ def test_he_is_left_alone_whatever_the_model_does(him, monkeypatch, text, answer
     assert brain.ask(text, store=False) == told and not left
     assert manners._load()["quiet"] > him.now + 2 * 3600
     storage.save(manners.STATE, {})
+
+
+@pytest.mark.parametrize("wrote, says", [
+    ("Sinema iyi gelecektir, sir; umarım film güzeldir.", "Sinema iyi gelecek, sir. Umarım film güzeldir."),
+    ("Ben programım, sir—biraz kahve içmiş bir program.", "Ben programım, sir, biraz kahve içmiş bir program."),
+    ("Yarın hava açacaktır, sir; ısınacaktır.", "Yarın hava açacak, sir. Isınacak."),
+    ("It is open, sir; it closes at nine.", "It is open, sir. It closes at nine."),
+    ("Süt; ekmek; yumurta, sir.", "Süt; ekmek; yumurta, sir."), ("10:00 – 12:00 ders, sir.", "10:00 – 12:00 ders, sir.")])
+def test_it_is_spoken_not_written(wrote, says):
+    from jarvis import words
+    assert words.natural(wrote) == says
+
+
+def test_what_he_has_just_said_about_tomorrow(him, monkeypatch):
+    """2 Jan: "we go to the cinema tomorrow evening", and ten minutes later there was nothing on tomorrow."""
+    storage.save(mind.STATE, {})
+    rows = [(him.now - 600 + i, t, "ok") for i, t in enumerate((
+        "yarın akşam arkadaşlarla sinemaya gidiyoruz", "yarın 9 da beni uyandır", "yarın ne var", "redoksu bitirdim bugün",
+                "i have a date on friday"))]
+    monkeypatch.setattr(mind, "_said", lambda since: [r for r in rows if r[0] > since])
+    said = mind.in_short(him.now)
+    assert "sinemaya" in said and "a date on friday" in said and not any(x in said for x in ("uyandır", "ne var", "redoks"))
+    mind._change(lambda st: st.update(read=him.now))                    # read by then: it stands there in its own words
+    assert mind.in_short(him.now) == ""
+    storage.save(mind.STATE, {})
 
 
 def test_one_exam_in_two_languages(him):

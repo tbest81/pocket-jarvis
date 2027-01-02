@@ -255,6 +255,12 @@ def day_text(day=None):
     return "\n".join(out)
 
 
+# 2 Jan: from "nothing yet today" the model made "you have not touched your computer", while he had sat at it since ten
+NOT_OPEN = ("UNKNOWN. You only see it while the Jarvis app is open there, and it was not open %s. So do not say that he was not at the "
+            "laptop "
+            "or did nothing there; say nothing of it, or that the app was closed")
+
+
 def pc_activity(day: str = "today") -> str:
     """What he has been doing on his laptop: time per kind (studying, working on Jarvis or code, markets, videos, games,
     messages ...), what is in front now and since when he sits there. day: "today", "yesterday" or YYYY-MM-DD (two weeks are
@@ -267,7 +273,8 @@ def pc_activity(day: str = "today") -> str:
         return "Error: day is today, yesterday or YYYY-MM-DD."
     rows = spans(d, st)
     if not rows:
-        return "Nothing is recorded for %s.%s" % (d, "" if st["on"] else " The tracking is switched off ('takibi başlat' starts it).")
+        return NOT_OPEN % ("on " + d) + "." if st["on"] else (
+            "Nothing is recorded: the tracking is switched off ('takibi başlat' starts it).")
     there, whole = seen(d, st)
     if not whole:
         return ("UNKNOWN: what he does at the laptop is only measured while the Jarvis app is open there, and on %s that was %d minutes in "
@@ -307,7 +314,7 @@ def NOW():
         return ""
     rows = spans(st=st)
     if not rows:
-        return "ON HIS LAPTOP: nothing yet today."
+        return "ON HIS LAPTOP: " + NOT_OPEN % "today" + "."
     there, whole = seen(st=st)
     if not whole:                                    # (what is in front at this moment is right all the same)
         return "ON HIS LAPTOP: %s How long he was there today you do not know: the Jarvis app was open for only %d minutes." % (

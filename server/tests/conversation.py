@@ -34,6 +34,11 @@ SAYS = [  # (where, what): None typed on WhatsApp, "pc-voice" aloud at the lapto
             "ben yatıyorum iyi geceler")]
 
 
+TALK = ["selam naber", "napıyon", "yarın akşam arkadaşlarla sinemaya gidiyoruz", "yarın ne var", "bugün ne yaptım", "çok yoruldum ya",
+        "canım sıkıldı", "markete 12 euro verdim", "bu ay ne kadar harcadım", "sen kimsin aslında", "ben geldim", "bugün hiç çalışasım yok",
+        "where am i", "i'm bored", "sence bu akşam ne yapayım", "ben yatıyorum iyi geceler"]                 # bash deploy.sh try talk
+
+
 def ask(text, via):
     req = urllib.request.Request(BOT + "/ask", data=json.dumps({"text": text, "via": via}).encode(),
                                  headers={"Content-Type": "application/json"})
@@ -72,9 +77,10 @@ def main():
     before = reminders()
     took = []
     try:
-        for via, text in SAYS:
+        for via, text in [(None, x) for x in TALK] if "talk" in sys.argv[1:] else SAYS:
             for again in (True, False):
                 selftest.breathe()
+                time.sleep(1.1)                               # the log is read by the second: no tools of the last answer
                 t0 = time.time()
                 try:
                     reply = ask(text, via)

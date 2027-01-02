@@ -94,7 +94,7 @@ and a fake WhatsApp, so they need no keys and touch no real data; a test that as
 - the research backtests in `tools/` (hand-made candles, so every fill and fee can be checked by hand)
 
 Each important check was verified by deliberately breaking the code and confirming the test fails.
-`bash deploy.sh check` tries every feature on the running server and says PASS or FAIL. `bash deploy.sh try` says thirty everyday sentences to it and
+`bash deploy.sh check` tries every feature on the running server and says PASS or FAIL. `bash deploy.sh try` (`try talk`: small talk only) says thirty everyday sentences to it and
 prints the answers, to read how he sounds; nothing of it stays.
 
 ## Layout

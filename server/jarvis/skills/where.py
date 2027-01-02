@@ -500,7 +500,9 @@ def his_phone() -> str:
         return "His phone has not told where it is yet: the Home Assistant app on it sends nothing."
     out = [NOW()]
     try:
-        out.append("The street: %s (within %d m)." % (_street(st["fix"]), max(10, st["fix"]["acc"])))
+        what = "The street" if not (st["at"] or {}).get("name") else (          # at home he does not want to hear a street
+            "The nearest street on the map, only if he asks for the street")
+        out.append("%s: about %s (within %d m)." % (what, _street(st["fix"]), max(10, st["fix"]["acc"])))
     except Exception as e:
         log("where", "no street:", repr(e)[:100])
     seen = [v for v in st["visits"] if config.his_day(v["to"]) == config.his_day(now)][-12:]

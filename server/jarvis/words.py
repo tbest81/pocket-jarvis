@@ -122,9 +122,21 @@ _ENDS = re.compile(r"(?<=[.!?])\s+(?:(?:please )?let me know if|is there anythin
 _SIR = re.compile(r"\b(?:sir|efendim)\b", re.I)
 
 
+_WRITTEN = re.compile(r"(\w[ae]ca[kğ]|\w[ae]ce[kğ])t[ıi]r\b")                      # "iyi gelecektir" is on paper, "iyi gelecek" is said
+
+
+def _spoken(text):
+    """Two sentences instead of a semicolon, a comma instead of a dash: what is said has neither."""
+    if len(text) < 400 and text.count(";") == 1:
+        a, b = (x.strip() for x in text.split(";"))
+        small = {"i": "İ", "ı": "I"} if re.search("[ığşöüç]", text) else {}
+        text = a + ". " + (small.get(b[:1], b[:1].upper()) + b[1:] if b else "")
+    return _WRITTEN.sub(r"\1", re.sub(r"(?<=\w)\s*—\s*(?=\w)", ", ", text)).strip()
+
+
 def natural(reply):
     """Without "Certainly, sir." in front and "Let me know if you need anything else" behind."""
-    out = _ENDS.sub("", reply)
+    out = _ENDS.sub("", _spoken(reply))
     m = _BEGINS.match(out)
     if m and len(out) - m.end() > 12:
         out = out[m.end():]

@@ -106,7 +106,7 @@ check)
   python3 "$SRC/tests/selftest.py"
   ;;
 try)
-  python3 "$SRC/tests/conversation.py"
+  python3 "$SRC/tests/conversation.py" ${2:+"$2"}
   ;;
 home)
   H=/opt/jarvis-home; D=/var/lib/jarvis-home; HA=2026.12.4          # the version that was tried; a newer one is chosen by hand

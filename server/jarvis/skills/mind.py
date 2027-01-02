@@ -248,7 +248,22 @@ def in_short(now):
         when = "%s%s" % (_clock(x["when"]), ", over" if x["when"] < now else "") if x["when"] else ""
         out.append("%s (%s)" % (x["what"], "; ".join(y for y in (when, "said %s" % _clock(x["t"]), "you have asked him how it went" if
                                                                  x.get("asked") else "") if y)))
+    out += ['"%s" (said %s)' % (u[:120], _clock(t)) for t, u in _just_said(now)]
     return "On his mind, he told you in passing: %s." % " / ".join(out) if out else ""
+
+
+_AHEAD = re.compile(r"\b(?:yar[ıi]n\w*|bu "
+                    r"(?:ak[şs]am|gece|hafta\w*)|ak[şs]ama?|haftaya|(?:pazartesi|sal[ıi]|[çc]ar[şs]amba|per[şs]embe|cuma|cumartesi|pazar)"
+                    r"(?: g[üu]n[üu])?|tomorrow|tonight|this (?:evening|week\w*)|next \w+|on "
+                    r"(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b", re.I)
+_AN_ORDER = re.compile(r"\b(?:hat[ıi]rlat\w*|uyand[ıi]r\w*|ara|kur|ekle|sil|iptal|remind|wake|call me|ring me|add|set|cancel)\b", re.I)
+
+
+def _just_said(now):
+    """What he has said about a day to come since the last reading. 2 Jan: "we go to the cinema tomorrow evening", and ten minutes later, on
+    "what's on tomorrow", he heard that there was nothing."""
+    return [(t, u) for t, u, _ in _worth(_said(max(_load()["read"], now - 86400))) if _AHEAD.search(u) and not _AN_ORDER.search(u)
+            and not life_has_it(u)][-4:]
 
 
 RULE = (

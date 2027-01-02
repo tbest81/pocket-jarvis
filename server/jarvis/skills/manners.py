@@ -201,7 +201,7 @@ def be_quiet(hours: float, about: str = "") -> str:
             "until %s" % datetime.datetime.fromtimestamp(until, config.TZ).strftime("%a %H:%M") if hours else "any more", what)
     until = now + (hours or 24 * 365) * 3600
     _change(lambda st: st.update(quiet=until, studying=False))
-    return "You say nothing unasked %s. Reminders, calls, trades and mails still come." % (
+    return "You write nothing by yourself %s. Reminders, calls, trades and mails still come, and what he asks you answer as ever." % (
         "until %s" % datetime.datetime.fromtimestamp(until, config.TZ).strftime("%a %H:%M") if hours else "until he wants it again")
 
 
@@ -226,7 +226,8 @@ def speak_again(about: str = "") -> str:
 def NOW():
     st, now, out = _load(), time.time(), []
     if now < st["quiet"]:
-        out.append("He asked you to be quiet, so you say nothing unasked until %s." % (
+        out.append("He asked you to be quiet, so you write nothing by yourself until %s. What he asks you answer as ever, "
+                   "without a word about that." % (
             datetime.datetime.fromtimestamp(st["quiet"], config.TZ).strftime("%a %d %b %H:%M")))
     if _never(st):
         out.append("He does not want you to bring up by yourself: %s." % ", ".join(_never(st)))

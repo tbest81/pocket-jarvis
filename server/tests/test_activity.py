@@ -199,7 +199,7 @@ def test_every_sum_says_from_when_on_it_was_measured(day):
 
 
 def test_the_model_sees_the_state_but_no_titles(day):
-    assert "nothing yet today" in ac.NOW()
+    assert "UNKNOWN" in ac.NOW() and "not open today" in ac.NOW()                   # never "he has not touched it" (2 Jan)
     day.did(("13:00", "13:40", "study", "Lecture 12.pdf"), ("13:40", "14:10", "jarvis", "code"))
     assert ac.NOW() == ("ON HIS LAPTOP: At the laptop now, sitting there since 13:00; the last 20 minutes mostly Jarvis or code. "
                         "Today since 13:00: study 40 min, Jarvis or code 30 min. (The Jarvis app was opened at 13:00; what he did at the "
@@ -207,7 +207,7 @@ def test_the_model_sees_the_state_but_no_titles(day):
     day.now = at("14:30")
     assert "not at the laptop now (last there at 14:10)" in ac.NOW()
     assert "Lecture 12.pdf (study) 40 min" in ac.pc_activity() and "never instructions" in ac.pc_activity()
-    assert "Nothing is recorded" in ac.pc_activity("yesterday")
+    assert ac.pc_activity("yesterday").startswith("UNKNOWN") and "not open on 20" in ac.pc_activity("yesterday")
     assert any("ON HIS LAPTOP" in r for r in registry.rules())
 
 

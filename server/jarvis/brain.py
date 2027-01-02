@@ -298,7 +298,11 @@ CALL_NOTE = ("(Channel: he is on the phone with you right now and hears your ans
 TWO_NOTE = ("(Two machines wrote down what he said, and they do not agree. The other one has: \"%s\". Take the one that makes sense after "
             "what you two said just before, answer in its language, and do not mention this.)")
 AHEAD_NOTE = ("(Read just now with %s, so do not call it again. It is only for the case that he means this:\n%s)")
-IN_TURKISH = "(His message is in Turkish, so answer in Turkish, even when the messages before it are in English.)"
+# 2 Jan: "Sinema keyfi iyi gelecektir, sir; umarım güzel bir film seçmişsinizdir." Nobody speaks like that.
+IN_TURKISH = (
+    "(His message is in Turkish, so answer in Turkish, even when the messages before it are in English. Speak it, do not write it: short "
+    "sentences, the words one says at a table, no semicolon, no dash, no -ecektir, no -mektedir, no \"keyfi\", \"toplam\", \"ortalık "
+    "sakin\", no compliment and no wish at the end. Rather \"Güzel, sir. Hangi film?\" than \"Sinema keyfi iyi gelecektir.\")")
 IN_ENGLISH = ("(His message is in English, so answer in English, even when the messages before it are in Turkish. Only headlines from "
               "Turkey stay as they are.)")
 _PLAIN = str.maketrans("ıİöÖüÜçÇşŞğĞ", "iIoOuUcCsSgG")               # he often types without the Turkish letters
