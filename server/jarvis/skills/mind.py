@@ -248,7 +248,7 @@ def in_short(now):
         when = "%s%s" % (_clock(x["when"]), ", over" if x["when"] < now else "") if x["when"] else ""
         out.append("%s (%s)" % (x["what"], "; ".join(y for y in (when, "said %s" % _clock(x["t"]), "you have asked him how it went" if
                                                                  x.get("asked") else "") if y)))
-    out += ['"%s" (said %s)' % (u[:120], _clock(t)) for t, u in _just_said(now)]
+    out += ['"%s" (said %s%s)' % (u[:120], _clock(t), _meant(t, u)) for t, u in _just_said(now)]
     return "On his mind, he told you in passing: %s." % " / ".join(out) if out else ""
 
 
@@ -257,6 +257,15 @@ _AHEAD = re.compile(r"\b(?:yar[ıi]n\w*|bu "
                     r"(?: g[üu]n[üu])?|tomorrow|tonight|this (?:evening|week\w*)|next \w+|on "
                     r"(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b", re.I)
 _AN_ORDER = re.compile(r"\b(?:hat[ıi]rlat\w*|uyand[ıi]r\w*|ara|kur|ekle|sil|iptal|remind|wake|call me|ring me|add|set|cancel)\b", re.I)
+
+
+def _meant(t, said):
+    """Which day "tomorrow" is. 2 Jan: "what shall I do tonight?" - "go to the cinema, sir", and that was tomorrow."""
+    if not re.search(r"\byar[ıi]n\b|\btomorrow\b", said, re.I):
+        return ""
+    day = datetime.datetime.fromtimestamp(t, config.TZ)
+    day = day if where.still_up(t) else day + datetime.timedelta(days=1)
+    return ", so that is on %s and on no other day" % day.strftime("%A %d %B")
 
 
 def _just_said(now):

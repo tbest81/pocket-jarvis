@@ -38,7 +38,9 @@ def _short(text, n=LONG):
 
 # ---------------------------------------------------------------- behind him
 def _slept(now):
-    return where.about_sleep(now) if where._load()["on"] else ""
+    said = where.about_sleep(now) if where._load()["on"] else ""
+    # 2 Jan: "nine and a half hours", and half an hour later "over ten"
+    return said and said + " (When you speak of it, this is the number of hours; do not reckon one yourself.)"
 
 
 def _places(now):

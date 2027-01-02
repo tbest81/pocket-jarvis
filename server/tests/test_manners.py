@@ -1050,6 +1050,8 @@ def test_what_he_has_just_said_about_tomorrow(him, monkeypatch):
                 "i have a date on friday"))]
     monkeypatch.setattr(mind, "_said", lambda since: [r for r in rows if r[0] > since])
     said = mind.in_short(him.now)
+    day = datetime.datetime.fromtimestamp(him.now, config.TZ) + datetime.timedelta(days=1)
+    assert "so that is on %s and" % day.strftime("%A %d %B") in said and said.count("so that is") == 1
     assert "sinemaya" in said and "a date on friday" in said and not any(x in said for x in ("uyandır", "ne var", "redoks"))
     mind._change(lambda st: st.update(read=him.now))                    # read by then: it stands there in its own words
     assert mind.in_short(him.now) == ""
